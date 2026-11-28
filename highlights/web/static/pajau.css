@@ -38,6 +38,16 @@ body { background: var(--pj-bg); color: #e8ebf1; font-family: "Inter", system-ui
 .drop:hover, .drop.over { border-color: var(--pj-orange); background: rgba(249,115,22,.05); }
 .drop.ok { border-style: solid; border-color: #2f6b45; background: rgba(47,107,69,.08); }
 .drop .big { font-size: 2rem; }
+.btn-pick { border: 2px dashed #334; background: #12151c; color: #fff; font-weight: 700; border-radius: 14px; padding: 1.1rem; }
+.btn-pick:hover { border-color: var(--pj-orange); background: rgba(249,115,22,.06); color: #fff; }
+.recent-videos { display: grid; gap: .35rem; }
+.recent-video { display: flex; justify-content: space-between; align-items: center; gap: 1rem; text-align: left; background: #0f1218;
+                border: 1px solid var(--pj-line); border-radius: 10px; padding: .55rem .8rem; color: #cdd3de; width: 100%; min-width: 0; }
+.recent-video .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-video .where { font-size: .75rem; color: var(--pj-muted); }
+.recent-video:hover { border-color: var(--pj-orange); color: #fff; }
+.chosen-file { border: 1px solid #2f6b45; background: rgba(47,107,69,.1); border-radius: 10px; padding: .6rem .9rem;
+               margin-bottom: .5rem; font-weight: 600; word-break: break-all; }
 .seg { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
 .seg .opt { border: 1px solid var(--pj-line); border-radius: 12px; padding: .8rem 1rem; background: #0f1218; cursor: pointer; margin: 0; }
 .seg .opt input { display: none; }

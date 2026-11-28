@@ -20,10 +20,10 @@ from ..export.covers import COLORS, FONT_NAMES, FONTS, load_covers, restyle_cove
 from ..export.shorts import CORNERS, load_settings, preview_frame, save_settings
 from ..export.transitions import TRANSITIONS, make_preview
 from . import jobs
-from .logic import (DURATION, LIVES_DIR, TRANSITION_NAMES, ai_label, briefing, clean_path, friendly_reason,
+from .logic import (DURATION, TRANSITION_NAMES, ai_label, briefing, clean_path, friendly_reason,
                     kept_items, live_dir, load_review, new_cut, parse_intervals, previous_lives, project_dir,
                     publication_parts, web_name,
-                    safe_upload_name, save_review, target_seconds, time_text, total_seconds)
+                    save_review, target_seconds, time_text, total_seconds)
 
 HERE = Path(__file__).resolve().parent
 app = FastAPI(title="Pajau", docs_url=None, redoc_url=None)
@@ -70,27 +70,18 @@ def home(request: Request, live: str = ""):
                 short=load_settings(), DURATION=DURATION, CORNERS=CORNERS)
 
 
-@app.get("/enviar/existe")
-def upload_exists(nome: str, tamanho: int):
-    """A mesma live já foi enviada antes? (mesmo tamanho e mesmo nome, sem ligar para acentos e símbolos)"""
-    key = lambda text: "".join(ch for ch in Path(text).stem.lower() if ch.isalnum())
-    for path in LIVES_DIR.glob("*") if LIVES_DIR.exists() else []:
-        if path.is_file() and path.stat().st_size == tamanho and key(path.name) == key(nome):
-            return JSONResponse({"caminho": str(path.resolve()), "nome": path.name})
-    return JSONResponse({})
+@app.post("/escolher-arquivo")
+def pick_file():
+    """Abre a janela "Abrir arquivo" do sistema, aqui no seu PC. O vídeo não é copiado."""
+    from .files import choose_file
+    path = choose_file()
+    return JSONResponse({"caminho": path, "nome": Path(path).name if path else ""})
 
 
-@app.put("/enviar")
-async def upload(request: Request, nome: str):
-    """Recebe a live direto no disco (data/lives), aos pedaços: funciona com arquivos de vários GB."""
-    LIVES_DIR.mkdir(parents=True, exist_ok=True)
-    target = LIVES_DIR / safe_upload_name(nome)
-    partial = target.with_suffix(target.suffix + ".parcial")
-    with partial.open("wb") as out:
-        async for chunk in request.stream():
-            out.write(chunk)
-    partial.replace(target)
-    return JSONResponse({"caminho": str(target.resolve()), "nome": target.name})
+@app.get("/videos-recentes", response_class=HTMLResponse)
+def recent(request: Request):
+    from .files import recent_videos
+    return templates.TemplateResponse(request, "_recentes.html", {"videos": recent_videos()})
 
 
 def _shorts_from_form(form) -> dict:

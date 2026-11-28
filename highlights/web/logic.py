@@ -14,7 +14,6 @@ from ..ai.style import compose_briefing
 from ..pipeline import publication_text, video_path
 
 OUTPUT_DIR = Path("output")
-LIVES_DIR = Path("data") / "lives"
 
 # Durações sugeridas por formato (fontes no README: "Quanto tempo deve ter o vídeo").
 DURATION = {
@@ -42,13 +41,6 @@ def windows_para_wsl(caminho: str) -> str:
 
 def clean_path(text: str) -> str:
     return windows_para_wsl((text or "").strip().strip("'\""))
-
-
-def safe_upload_name(name: str) -> str:
-    """Nome do arquivo enviado, sem pastas nem caracteres que atrapalhem."""
-    name = Path(name or "live.mp4").name
-    name = re.sub(r"[^\w.\- ()À-ÿ]", "_", name).strip() or "live.mp4"
-    return name if Path(name).suffix.lower() in {".mp4", ".mkv", ".mov", ".webm"} else name + ".mp4"
 
 
 def target_seconds(duration, aspect: str) -> float:

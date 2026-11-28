@@ -8,83 +8,50 @@ Você diz o que quer em poucas palavras, a IA escolhe os trechos, você confere 
 
 ## Instalar
 
-Não precisa saber programar: é só copiar e colar os comandos, um de cada vez. Abra o guia do seu computador:
+### Windows
+
+1. **Baixe o Pajau:** no topo desta página, clique no botão verde **Code → Download ZIP** e descompacte numa pasta, por exemplo `Documentos\Pajau`.
+2. **Dê dois cliques em `instalar.bat`.**
+   - Se aparecer *"O Windows protegeu o computador"*, clique em **Mais informações → Executar assim mesmo**. É o aviso padrão para arquivos baixados da internet.
+   - Ele instala o **Python** e o **FFmpeg** (só se faltarem) e prepara o Pajau dentro da pasta. Na primeira vez leva alguns minutos.
+   - No final, pergunta qual IA usar. Escolha **1 (assinatura do Claude)**: ele instala o **Claude Code** e abre o navegador para você entrar com a sua conta. Depois de entrar, digite `/exit` e aperte Enter.
+3. **Para usar, dê dois cliques em `Pajau.bat`.** O navegador abre sozinho. Deixe a janela preta aberta enquanto usa.
+
+O que fica instalado no Windows: Python, FFmpeg, Git e Claude Code, programas comuns que saem pelo "Adicionar ou remover programas". O resto fica dentro da pasta do Pajau: apagar a pasta remove tudo.
+
+> O instalador do Windows é novo. Se algo der errado, abra uma [issue](../../issues) com o que apareceu na janela.
 
 <details>
-<summary><b>Windows</b></summary>
+<summary><b>Linux e Mac</b></summary>
 
-O Pajau roda no Windows pelo **WSL**, um Linux que a Microsoft oferece de graça dentro do Windows.
-
-1. Clique no menu Iniciar, digite **PowerShell**, clique com o botão direito e escolha **Executar como administrador**.
-2. Cole e aperte Enter:
+1. Instale o básico:
+   ```bash
+   sudo apt update && sudo apt install -y git make ffmpeg python3-venv   # Linux (Ubuntu/Debian)
+   brew install git ffmpeg python                                        # Mac (com Homebrew)
    ```
-   wsl --install
-   ```
-3. **Reinicie o computador.**
-4. No menu Iniciar, abra **Ubuntu**. Na primeira vez ele pede um nome de usuário e uma senha (a senha não aparece enquanto você digita, é normal).
-5. Na janela do Ubuntu, siga o guia **Linux** logo abaixo.
-
-Para abrir o Pajau nas próximas vezes: abra o **Ubuntu** e rode `cd editor-video-pajau && make ui`.
-
-</details>
-
-<details>
-<summary><b>Mac</b></summary>
-
-1. Aperte <kbd>Cmd</kbd> + <kbd>Espaço</kbd>, digite **Terminal** e aperte Enter.
-2. Instale o Homebrew (pode pedir a senha do Mac):
-   ```
-   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-   ```
-   No final, ele mostra uns comandos em **Next steps**: copie e rode esses também.
-3. Instale o que o Pajau usa:
-   ```
-   brew install git ffmpeg python
-   ```
-4. Baixe e instale o Pajau:
-   ```
+2. Baixe e instale:
+   ```bash
    git clone https://github.com/FabricioPatrocinio/editor-video-pajau.git
    cd editor-video-pajau
    make instalar
    ```
+3. Para usar: `make ui`.
 
 </details>
 
-<details>
-<summary><b>Linux</b> (e Windows pelo Ubuntu)</summary>
+### Usar a sua assinatura do Claude
 
-1. Instale o que o Pajau usa (pede a sua senha):
-   ```
-   sudo apt update && sudo apt install -y git make ffmpeg python3-venv
-   ```
-2. Baixe e instale o Pajau:
-   ```
-   git clone https://github.com/FabricioPatrocinio/editor-video-pajau.git
-   cd editor-video-pajau
-   make instalar
-   ```
+Você **não precisa de chave nem de créditos**. O Pajau usa o **Claude Code** logado na sua conta (plano Pro ou Max), e o gasto sai do limite do seu plano.
 
-</details>
-
-No final ele pergunta qual IA você vai usar. Escolha uma:
-
-| Opção | O que você precisa |
-|---|---|
-| **1. Assinatura do Claude** (recomendado) | Plano Pro ou Max e o [Claude Code](https://claude.com/claude-code) instalado e logado |
-| 2. Claude com créditos | Uma chave em [platform.claude.com](https://platform.claude.com/settings/keys) |
-| 3. OpenAI com créditos | Uma chave em [platform.openai.com](https://platform.openai.com/api-keys) |
-
-Mudou de ideia? Rode `make setup` para escolher de novo.
+- O instalador já faz tudo quando você escolhe a opção **1**: instala o Claude Code e abre o login.
+- No arquivo `.env`, quem decide é a linha `PAJAU_CLAUDE_VIA=assinatura`. Se ela não existir, o padrão também é a assinatura.
+- Para trocar de opção depois (assinatura, chave do Claude ou da OpenAI), rode o `instalar.bat` de novo (ou `make setup` no Linux/Mac).
 
 ## Usar
 
-```bash
-make ui
-```
+Dois cliques no `Pajau.bat` (ou `make ui` no Linux/Mac). O navegador abre sozinho; se não abrir, acesse http://127.0.0.1:7860.
 
-O navegador abre sozinho (ou acesse http://127.0.0.1:7860).
-
-**1. Pedido** · envie a live, escolha Vídeo ou Short e diga o que quer.
+**1. Pedido** · escolha o vídeo no PC (ele é lido onde está, sem copiar), Vídeo ou Short, e diga o que quer.
 
 ![Pedido](docs/img/1-pedido.jpg)
 
@@ -123,11 +90,11 @@ Valores medidos antes de uma otimização recente; a tendência é ficarem menor
 
 ## Deu problema?
 
-- **"claude: command not found"**: instale o Claude Code com `curl -fsSL https://claude.ai/install.sh | bash`, feche e abra o terminal, rode `claude` uma vez para fazer login e depois `make setup`.
-- **"ffmpeg not found"**: volte ao passo 1.
-- **Outra coisa**: abra uma [issue](../../issues) contando o que apareceu na tela.
+- **"O Windows protegeu o computador"** ao abrir o `.bat`: clique em **Mais informações → Executar assim mesmo**.
+- **A IA não responde ou pede login:** rode o `instalar.bat` de novo e escolha a opção 1 (no Linux/Mac, `make setup`).
+- **Outra coisa:** abra uma [issue](../../issues) contando o que apareceu na tela.
 
-Configurações avançadas ficam no arquivo `.env`, com a explicação de cada uma em [`.env.example`](.env.example).
+Configurações avançadas ficam no arquivo `.env`, explicadas em [`.env.example`](.env.example).
 
 ## Apoie
 

@@ -12,14 +12,13 @@
   </div>
   {% endif %}
   <div class="label">Sua live</div>
-  <label class="drop mb-2{% if chosen and chosen.path %} d-none{% endif %}" id="drop">
-    <input type="file" id="arquivo" accept=".mp4,.mkv,.mov,.webm" hidden>
-    <div class="big">⬆️</div>
-    <div class="fw-semibold text-light" id="drop-title">Arraste a live aqui</div>
-    <small id="drop-sub">ou clique para escolher · .mp4, .mkv, .mov</small>
-    <div class="progress mt-3 d-none" id="drop-bar"><div class="progress-bar"></div></div>
-  </label>
-  <input class="form-control mb-4" name="caminho" id="caminho" value="{{ chosen.path if chosen else '' }}" placeholder="…ou cole o caminho: /home/voce/Vídeos/live.mp4">
+  <div class="pick mb-2{% if chosen and chosen.path %} d-none{% endif %}" id="pick">
+    <button type="button" class="btn btn-pick w-100" id="escolher">📂 Escolher o vídeo no PC</button>
+    <div id="recentes" hx-get="/videos-recentes" hx-trigger="load"></div>
+  </div>
+  <div class="chosen-file d-none" id="escolhido"></div>
+  <input class="form-control mb-1" name="caminho" id="caminho" value="{{ chosen.path if chosen else '' }}" placeholder="…ou cole o caminho do vídeo">
+  <small class="muted d-block mb-4">O vídeo é lido onde ele está, sem copiar nada.</small>
 
   <div class="label">Formato</div>
   <div class="seg mb-3">
