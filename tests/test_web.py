@@ -32,14 +32,16 @@ def test_pagina_inicial_abre():
     assert page.status_code == 200 and "Analisar a live" in page.text
 
 
-def test_envio_da_live_vai_para_o_disco(tmp_path, monkeypatch):
-    monkeypatch.setattr(web, "LIVES_DIR", tmp_path / "lives")
-    answer = TestClient(web.app).put("/enviar?nome=../x.mp4", content=b"video").json()
-    assert answer["nome"] == "x.mp4" and (tmp_path / "lives" / "x.mp4").read_bytes() == b"video"
-    # Mandar a mesma live de novo (nome com outro símbolo) reaproveita o arquivo que já existe.
-    client = TestClient(web.app)
-    assert client.get("/enviar/existe", params={"nome": "x–.mp4", "tamanho": 5}).json()["nome"] == "x.mp4"
-    assert client.get("/enviar/existe", params={"nome": "x.mp4", "tamanho": 6}).json() == {}
+def test_escolher_video_nao_copia_nada(tmp_path, monkeypatch):
+    from highlights.web import files
+    monkeypatch.setattr(files, "choose_file", lambda: "/videos/minha live.mkv")
+    answer = TestClient(web.app).post("/escolher-arquivo").json()
+    assert answer == {"caminho": "/videos/minha live.mkv", "nome": "minha live.mkv"}
+    video = tmp_path / "gravacao.mp4"
+    video.write_bytes(b"x" * 10)
+    monkeypatch.setattr(files, "MIN_SIZE", 1)
+    monkeypatch.setattr(files, "video_folders", lambda: [tmp_path])
+    assert "gravacao.mp4" in TestClient(web.app).get("/videos-recentes").text
 
 
 def test_conferir_liga_desliga_e_ajusta(project):

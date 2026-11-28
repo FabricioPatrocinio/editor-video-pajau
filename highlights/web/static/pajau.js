@@ -20,41 +20,26 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 function setupRequest(form) {
-  const drop = document.getElementById("drop"), file = document.getElementById("arquivo");
   const path = document.getElementById("caminho"), button = document.getElementById("analisar");
-  const title = document.getElementById("drop-title"), sub = document.getElementById("drop-sub");
-  const bar = document.getElementById("drop-bar");
+  const pick = document.getElementById("escolher"), shown = document.getElementById("escolhido");
 
-  const ready = (answer, text) => {
-    path.value = answer.caminho; drop.classList.add("ok");
-    title.textContent = "✅ " + answer.nome; sub.textContent = text;
+  // Mostra o vídeo escolhido; o caminho fica no campo (é ele que vai para a análise).
+  const use = (fullPath) => {
+    if (!fullPath) return;
+    path.value = fullPath;
+    shown.textContent = "✅ " + fullPath.split(/[\\/]/).pop();
+    shown.classList.remove("d-none");
   };
-  const send = async (chosen) => {
-    if (!chosen) return;
-    // A mesma live já está no Pajau? Então não precisa enviar de novo (são vários GB).
-    const known = await fetch(`/enviar/existe?nome=${encodeURIComponent(chosen.name)}&tamanho=${chosen.size}`).then((r) => r.json()).catch(() => ({}));
-    if (known.caminho) { ready(known, "Já estava no Pajau, não precisou enviar de novo"); return; }
-    const request = new XMLHttpRequest();
-    request.open("PUT", "/enviar?nome=" + encodeURIComponent(chosen.name));
-    bar.classList.remove("d-none"); button.disabled = true;
-    title.textContent = "Enviando " + chosen.name + "…";
-    request.upload.onprogress = (e) => {
-      if (!e.lengthComputable) return;
-      const pct = Math.round((e.loaded / e.total) * 100);
-      bar.firstElementChild.style.width = pct + "%"; sub.textContent = pct + "% de " + (e.total / 1e9).toFixed(2) + " GB";
-    };
-    request.onload = () => {
-      button.disabled = false; bar.classList.add("d-none");
-      if (request.status !== 200) { title.textContent = "Não deu para enviar. Tente de novo."; return; }
-      ready(JSON.parse(request.responseText), "Pronta para analisar");
-    };
-    request.onerror = () => { button.disabled = false; title.textContent = "Falhou o envio. Tente de novo."; };
-    request.send(chosen);
-  };
-  file.addEventListener("change", () => send(file.files[0]));
-  ["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
-  ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
-  drop.addEventListener("drop", (e) => send(e.dataTransfer.files[0]));
+  pick.addEventListener("click", async () => {
+    pick.disabled = true; pick.textContent = "Escolha o vídeo na janela que abriu…";
+    const answer = await fetch("/escolher-arquivo", { method: "POST" }).then((r) => r.json()).catch(() => ({}));
+    pick.disabled = false; pick.textContent = "📂 Escolher o vídeo no PC";
+    if (answer.caminho) use(answer.caminho);
+  });
+  document.getElementById("recentes").addEventListener("click", (e) => {
+    const item = e.target.closest("[data-path]");
+    if (item) use(item.dataset.path);
+  });
 
   // Formato: a duração muda de unidade e o bloco do Short aparece.
   const duration = document.getElementById("duracao");
@@ -78,7 +63,7 @@ function setupRequest(form) {
   }));
 
   form.addEventListener("submit", (e) => {
-    if (!path.value.trim()) { e.preventDefault(); title.textContent = "⚠️ Escolha a live primeiro"; drop.classList.add("over"); return; }
+    if (!path.value.trim()) { e.preventDefault(); shown.textContent = "⚠️ Escolha a live primeiro"; shown.classList.remove("d-none"); return; }
     button.disabled = true; button.textContent = "Começando…";
   });
 }
