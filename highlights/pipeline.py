@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import shutil
 import os
 import time
 from dataclasses import asdict
@@ -275,9 +276,13 @@ def export_plan(output: Path, items: list[PlanItem] | list[dict], aspect: str, s
         from .export.shorts import load_settings
         shorts = load_settings()
     focuses = [float(row.get("focus", 0.5)) for row in rows]
-    clips = export_cuts(project["video_path"], cuts, output / f"clips-{stamp}", aspect, "precise",
+    clips_dir = output / f"clips-{stamp}"
+    clips = export_cuts(project["video_path"], cuts, clips_dir, aspect, "precise",
                         focuses=focuses, shorts=shorts, notes=notes, progress=progress)
-    return join_with_transitions(clips, [row.get("transition", "corte") for row in rows], output / f"video-final-{stamp}.mp4")
+    final = join_with_transitions(clips, [row.get("transition", "corte") for row in rows], output / f"video-final-{stamp}.mp4")
+    # Os cortes soltos só servem para montar o vídeo final: apagar economiza o mesmo tanto de disco que o vídeo.
+    shutil.rmtree(clips_dir, ignore_errors=True)
+    return final
 
 
 HISTORY = Path("data") / "historico.md"
