@@ -17,9 +17,10 @@ LAYOUTS = {
     "Jogo em destaque": "jogo",
     "Câmera em cima, jogo embaixo": "camera",
 }
-CORNERS = ["inferior direito", "inferior esquerdo", "superior direito", "superior esquerdo"]
+AUTO = "detectar sozinho"
+CORNERS = [AUTO, "inferior direito", "inferior esquerdo", "superior direito", "superior esquerdo"]
 # zoom: 0 = vídeo inteiro (faixa no meio), 100 = tela cheia. follow = o recorte acompanha a ação.
-DEFAULTS = {"layout": "jogo", "zoom": 35, "follow": True, "corner": "inferior direito", "camera_size": 25,
+DEFAULTS = {"layout": "jogo", "zoom": 35, "follow": True, "corner": AUTO, "camera_size": 25,
             "subtitles": True, "punch": True, "aspect": "16:9"}  # aspect: o último formato escolhido na tela
 
 W, H = 1080, 1920
@@ -29,6 +30,20 @@ SUBTITLE_BOTTOM_MARGIN = 560
 SUBTITLE_SIDE_MARGIN = 140
 
 
+def with_camera(video: str | Path, settings: dict, notes: list[str] | None = None) -> dict:
+    """No layout câmera com "detectar sozinho", acha a câmera na gravação. Se não achar, usa um canto e avisa."""
+    settings = _clean(settings)
+    if settings["layout"] != "camera" or settings["corner"] != AUTO:
+        return settings
+    from ..analysis.camera import camera_for
+    box = camera_for(video)
+    if box:
+        return {**settings, "camera_box": box}
+    if notes is not None:
+        notes.append("Não achei a câmera na gravação: usei o canto inferior direito. Escolha o canto certo no Pedido.")
+    return settings
+
+
 def _clean(data: dict) -> dict:
     data = dict(data)
     # Layouts antigos viram o "jogo" com o zoom equivalente.
@@ -36,7 +51,10 @@ def _clean(data: dict) -> dict:
         data.update(layout="jogo", zoom=100)
     elif data.get("layout") == "inteiro":
         data.update(layout="jogo", zoom=0)
-    return {**DEFAULTS, **{k: v for k, v in data.items() if k in DEFAULTS}}
+    clean = {**DEFAULTS, **{k: v for k, v in data.items() if k in DEFAULTS}}
+    if data.get("camera_box"):
+        clean["camera_box"] = data["camera_box"]
+    return clean
 
 
 def load_settings() -> dict:
@@ -172,7 +190,13 @@ def vertical_graph(width: int, height: int, settings: dict, focus: float = 0.5, 
     """Filtro do FFmpeg que sai em [v], 1080x1920, a partir de [0:v]."""
     settings = _clean(settings)
     if settings["layout"] == "camera":
-        x, y, cam_w, cam_h = camera_rect(width, height, settings["corner"], float(settings["camera_size"]))
+        box = settings.get("camera_box")
+        if box:  # câmera achada na gravação (frações da tela)
+            x, y = _even(box["x"] * width), _even(box["y"] * height)
+            cam_w, cam_h = min(width - x, _even(box["w"] * width)), min(height - y, _even(box["h"] * height))
+        else:
+            corner = settings["corner"] if settings["corner"] != AUTO else "inferior direito"
+            x, y, cam_w, cam_h = camera_rect(width, height, corner, float(settings["camera_size"]))
         # Recorta o centro da câmera no formato da faixa de cima, sem distorcer.
         target = W / CAMERA_HEIGHT
         if cam_w / cam_h > target:
@@ -293,7 +317,7 @@ def copy_fonts(folder: Path) -> None:
 def preview_frame(video: str | Path, seconds: float, settings: dict, output: Path, focus: float = 0.5) -> Path:
     """Uma foto de como o Short vai ficar, para conferir o layout antes de gerar."""
     width, height = video_size(video)
-    settings = _clean(settings)
+    settings = with_camera(video, settings)
     track = None
     if settings["follow"]:
         # Mede o movimento nos 3 segundos antes da foto, como no vídeo de verdade.

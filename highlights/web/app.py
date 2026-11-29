@@ -99,8 +99,15 @@ async def short_preview(request: Request):
         return HTMLResponse('<p class="text-warning small mb-0">Escolha a live primeiro para ver a prévia.</p>')
     from ..download.youtube import probe_video
     out = Path("data") / "previa-short.jpg"
-    preview_frame(source, probe_video(source)["duration"] / 3, _shorts_from_form(form), out)
-    return HTMLResponse(f'<img src="/previa-short.jpg?v={int(out.stat().st_mtime)}" class="pj-short-preview">')
+    settings = _shorts_from_form(form)
+    preview_frame(source, probe_video(source)["duration"] / 3, settings, out)
+    note = ""
+    if settings["layout"] == "camera" and settings["corner"] == "detectar sozinho":
+        from ..analysis.camera import camera_for
+        note = ("📷 Câmera encontrada na gravação." if camera_for(source) else
+                "Não achei a câmera: escolha o canto onde ela fica.")
+        note = f'<small class="muted d-block mt-2">{note}</small>'
+    return HTMLResponse(f'<img src="/previa-short.jpg?v={int(out.stat().st_mtime)}" class="pj-short-preview">{note}')
 
 
 @app.get("/previa-short.jpg")

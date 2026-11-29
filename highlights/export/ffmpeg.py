@@ -27,6 +27,9 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
     ffmpeg = _ffmpeg()
     vertical = aspect == "9:16"
     shorts = _clean({"subtitles": False, **(shorts or {})})
+    if vertical and mode != "fast":
+        from .shorts import with_camera
+        shorts = with_camera(video, shorts, notes)
     width, height = video_size(video) if vertical and mode != "fast" else (0, 0)
     want_subtitles = vertical and mode != "fast" and bool(shorts.get("subtitles"))
     paths: list[Path] = []

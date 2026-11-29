@@ -55,7 +55,7 @@
         </select>
       </div>
       <div class="col-md-6 cam-box {% if short.layout != 'camera' %}d-none{% endif %}">
-        <div class="label d-flex justify-content-between">Largura da câmera <span id="cam-val">{{ short.camera_size|int }}%</span></div>
+        <div class="label d-flex justify-content-between">Largura da câmera <span class="text-lowercase fw-normal">(se escolher o canto)</span> <span id="cam-val">{{ short.camera_size|int }}%</span></div>
         <input type="range" class="form-range" name="camera" min="10" max="50" value="{{ short.camera_size|int }}">
       </div>
       <div class="col-12 d-flex flex-wrap gap-4">
