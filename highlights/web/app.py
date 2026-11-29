@@ -28,6 +28,7 @@ from .logic import (DURATION, TRANSITION_NAMES, ai_label, briefing, clean_path, 
 HERE = Path(__file__).resolve().parent
 app = FastAPI(title="Pajau", docs_url=None, redoc_url=None)
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+app.mount("/fonts", StaticFiles(directory=HERE.parent / "assets" / "fonts"), name="fonts")
 templates = Jinja2Templates(directory=HERE / "templates")
 templates.env.globals.update(time_text=time_text, quote=quote, friendly_reason=friendly_reason,
                              TRANSITION_NAMES=TRANSITION_NAMES, COLORS=COLORS, FONT_NAMES=FONT_NAMES)
@@ -129,42 +130,78 @@ async def analyze(request: Request):
     save_settings({**load_settings(), **shorts, "aspect": aspect})
     reuse_map = form.get("refazer_mapa") != "on"
 
+    count = max(1, min(5, int(form.get("quantidade") or 1))) if aspect == "9:16" else 1
+
     def work(job: jobs.Job) -> str:
+        from datetime import datetime
+
         from ..ai.config import check_ai_ready
-        from ..pipeline import analysis_mode, find_candidates, find_segments_with_map, muted_warning, plan_with_ai
+        from ..pipeline import analysis_mode, find_candidates, find_segments_with_map, muted_warning
         if not source or not Path(source).exists():
-            raise RuntimeError("Não achei a live. Envie o arquivo ou cole o caminho de novo.")
+            raise RuntimeError("Não achei a live. Escolha o vídeo ou cole o caminho de novo.")
         problem = check_ai_ready()
         if problem:
             raise RuntimeError(problem)
         target, brief = target_seconds(duration, aspect), briefing(game, request_text, aspect, duration)
+        if count > 1:
+            brief += (f" Quero {count} Shorts diferentes desta live: ache {count} momentos fortes e independentes, "
+                      f"cada um de até {target:.0f} s e que se entenda sozinho.")
+        report = lambda f, t: job.report(f * 0.9, t)
         if analysis_mode() == "mapa":
-            output, candidates, summary = find_segments_with_map(
-                source, brief, avoid, target, skip, progress=lambda f, t: job.report(f * 0.9, t), reuse_map=reuse_map)
+            output, candidates, summary = find_segments_with_map(source, brief, avoid, target * count, skip,
+                                                                 progress=report, reuse_map=reuse_map)
             if not candidates:
                 raise RuntimeError(f"A IA não achou trechos para o pedido. {summary}")
         else:
-            output, candidates = find_candidates(source, target, skip, progress=lambda f, t: job.report(f * 0.9, t))
-        job.report(0.92, "A IA está montando o vídeo…")
+            output, candidates = find_candidates(source, target * count, skip, progress=report)
+            candidates = sorted(candidates, key=lambda c: c.score, reverse=True)
         live = Path(output).resolve()
-        # Cada vídeo é um corte próprio da live: o próximo Short não apaga este.
-        folder = new_cut(live, {"pedido": request_text, "jogo": game, "aspect": aspect, "duracao": duration})
-        from dataclasses import asdict
-        (folder / "candidates.json").write_text(json.dumps([asdict(c) for c in candidates], ensure_ascii=False),
-                                                encoding="utf-8")
-        plan = plan_with_ai(folder, candidates, brief, avoid, target, aspect)
-        if not plan.items:
-            shutil.rmtree(folder, ignore_errors=True)
-            raise RuntimeError(f"A IA não escolheu nenhum trecho. {plan.summary}")
-        review = load_review(folder)
-        warning = muted_warning(live)
-        review.update(aspect=aspect, duration=duration, shorts=shorts, usage=plan.usage,
-                      summary=(f"⚠️ {warning} " if warning else "") + plan.summary)
-        save_review(folder, review)
-        return f"/conferir/{quote(web_name(folder))}"
+        info = {"pedido": request_text, "jogo": game, "aspect": aspect, "duracao": duration}
+        extra = {"aspect": aspect, "duration": duration, "shorts": shorts, "warning": muted_warning(live)}
+        if count == 1:
+            job.report(0.92, "A IA está montando o vídeo…")
+            folder = _make_cut(live, candidates, brief, avoid, target, info, extra)
+            return f"/conferir/{quote(web_name(folder))}"
+
+        # Vários Shorts: cada momento achado vira um Short com plano, gancho e capa próprios.
+        batch = datetime.now().strftime("%Y%m%d-%H%M%S")
+        single = briefing(game, request_text, aspect, duration) + " Este Short usa um momento só."
+        chosen = sorted(candidates[:count], key=lambda c: c.start)
+        made = 0
+        for number, candidate in enumerate(chosen, 1):
+            job.report(0.9 + 0.09 * (number - 1) / len(chosen), f"A IA está montando o Short {number} de {len(chosen)}…")
+            try:
+                _make_cut(live, [candidate], single, avoid, target,
+                          {**info, "pedido": f"{request_text} · Short {number}", "lote": batch}, extra)
+                made += 1
+            except RuntimeError:
+                continue  # a IA não aproveitou esse momento; segue com os outros
+        if not made:
+            raise RuntimeError("A IA não conseguiu montar nenhum Short com esses momentos.")
+        return f"/lote/{quote(live.name)}/{batch}"
 
     job_id = jobs.start("Analisando a sua live", jobs.ANALYSIS_STEPS, work)
     return RedirectResponse(f"/progresso/{job_id}", status_code=303)
+
+
+def _make_cut(live: Path, candidates: list, brief: str, avoid: str, target: float, info: dict, extra: dict) -> Path:
+    """Um vídeo novo da live: pasta própria, plano da IA e o estado da conferência."""
+    from dataclasses import asdict
+
+    from ..pipeline import plan_with_ai
+    folder = new_cut(live, info)
+    (folder / "candidates.json").write_text(json.dumps([asdict(c) for c in candidates], ensure_ascii=False),
+                                            encoding="utf-8")
+    plan = plan_with_ai(folder, candidates, brief, avoid, target, info["aspect"])
+    if not plan.items:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise RuntimeError(f"A IA não escolheu nenhum trecho. {plan.summary}")
+    review = load_review(folder)
+    warning = extra.get("warning")
+    review.update(aspect=extra["aspect"], duration=extra["duration"], shorts=extra["shorts"], usage=plan.usage,
+                  summary=(f"⚠️ {warning} " if warning else "") + plan.summary)
+    save_review(folder, review)
+    return folder
 
 
 # ---------------- Progresso ----------------
@@ -282,30 +319,78 @@ def save_hook(name: str, gancho: str = Form("")):
                         '<small class="muted">Sem gancho neste Short.</small>')
 
 
+def export_cut(folder: Path, report) -> None:
+    """Gera o vídeo de um corte (com o que está ligado na conferência), as capas e o resultado."""
+    from ..pipeline import export_plan, make_publication_covers, write_publication
+    review = load_review(folder)
+    items, aspect = kept_items(review), review.get("aspect", "16:9")
+    if not items:
+        raise RuntimeError("Todos os trechos estão desligados. Ligue pelo menos um.")
+    notes: list[str] = []
+    step = lambda done, total, text: report(0.85 * done / max(1, total), f"{text}: trecho {min(done + 1, total)} de {total}")
+    path = export_plan(folder, items, aspect, review.get("shorts") if aspect == "9:16" else None, notes, step,
+                       hook=review.get("hook", "") if aspect == "9:16" else "")
+    write_publication(folder, review.get("publication") or {}, items, aspect)
+    report(0.9, "A IA está escolhendo as capas…")
+    make_publication_covers(folder, review.get("publication") or {}, items, aspect, notes)
+    report(0.98, "Finalizando…")
+    (folder / "resultado.json").write_text(json.dumps({"video": str(path), "notes": notes}, ensure_ascii=False),
+                                           encoding="utf-8")
+
+
 @app.post("/gerar/{name}")
 def generate(name: str):
     folder = folder_of(name)
 
     def work(job: jobs.Job) -> str:
-        from ..pipeline import export_plan, make_publication_covers, write_publication
-        review = load_review(folder)
-        items, aspect = kept_items(review), review.get("aspect", "16:9")
-        if not items:
-            raise RuntimeError("Todos os trechos estão desligados. Ligue pelo menos um.")
-        notes: list[str] = []
-        step = lambda done, total, text: job.report(0.85 * done / max(1, total),
-                                                    f"{text}: trecho {min(done + 1, total)} de {total}")
-        path = export_plan(folder, items, aspect, review.get("shorts") if aspect == "9:16" else None, notes, step,
-                           hook=review.get("hook", "") if aspect == "9:16" else "")
-        write_publication(folder, review.get("publication") or {}, items, aspect)
-        job.report(0.9, "A IA está escolhendo as capas…")
-        make_publication_covers(folder, review.get("publication") or {}, items, aspect, notes)
-        job.report(0.98, "Finalizando…")
-        (folder / "resultado.json").write_text(json.dumps({"video": str(path), "notes": notes}, ensure_ascii=False),
-                                               encoding="utf-8")
+        export_cut(folder, job.report)
         return f"/pronto/{quote(web_name(folder))}"
 
     job_id = jobs.start("Gerando o seu vídeo", jobs.EXPORT_STEPS, work)
+    return RedirectResponse(f"/progresso/{job_id}", status_code=303)
+
+
+# ---------------- Vários Shorts de uma vez ----------------
+
+def _batch(live_name: str, batch: str) -> list[Path]:
+    try:
+        live = live_dir(live_name)
+    except FileNotFoundError:
+        raise HTTPException(404, "Live não encontrada.")
+    cuts = []
+    for asked in sorted((live / "cortes").glob("*/pedido.json")):
+        if json.loads(asked.read_text(encoding="utf-8")).get("lote") == batch and (asked.parent / "ia-plan.json").exists():
+            cuts.append(asked.parent)
+    if not cuts:
+        raise HTTPException(404, "Shorts não encontrados.")
+    return cuts
+
+
+@app.get("/lote/{live_name}/{batch}", response_class=HTMLResponse)
+def batch_page(request: Request, live_name: str, batch: str):
+    cards = []
+    for folder in _batch(live_name, batch):
+        review = load_review(folder)
+        kept = kept_items(review)
+        titles = (review.get("publication") or {}).get("titles") or []
+        cards.append({"name": web_name(folder), "hook": review.get("hook") or "", "title": titles[0] if titles else "",
+                      "time": time_text(total_seconds(kept)), "ready": (folder / "resultado.json").exists(),
+                      "chapter": (kept[0].get("chapter") if kept else "") or ""})
+    pending = sum(not card["ready"] for card in cards)
+    return page(request, "lote.html", step=2, cards=cards, live_name=live_name, batch=batch, pending=pending)
+
+
+@app.post("/lote/{live_name}/{batch}/gerar")
+def batch_generate(live_name: str, batch: str):
+    cuts = [folder for folder in _batch(live_name, batch) if not (folder / "resultado.json").exists()]
+
+    def work(job: jobs.Job) -> str:
+        for number, folder in enumerate(cuts, 1):
+            low, high = (number - 1) / len(cuts), number / len(cuts)
+            export_cut(folder, lambda f, t: job.report(low + (high - low) * f, f"Short {number} de {len(cuts)} · {t}"))
+        return f"/lote/{quote(live_name)}/{batch}"
+
+    job_id = jobs.start(f"Gerando {len(cuts)} Shorts", jobs.EXPORT_STEPS, work)
     return RedirectResponse(f"/progresso/{job_id}", status_code=303)
 
 

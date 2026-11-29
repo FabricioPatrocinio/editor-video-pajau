@@ -35,6 +35,11 @@
 
   <div id="short-opts" class="short-box mb-4 {% if short.aspect != '9:16' %}d-none{% endif %}">
     <div class="row g-3 align-items-center">
+      <div class="col-12 d-flex align-items-center gap-3">
+        <div class="label mb-0">Quantos Shorts?</div>
+        <input class="form-control" type="number" name="quantidade" value="1" min="1" max="5" style="max-width: 90px">
+        <small class="muted">Com mais de 1, a IA acha momentos diferentes e cada um vira um Short.</small>
+      </div>
       <div class="col-12">
         <div class="label">Layout</div>
         <div class="btn-group w-100" role="group">
