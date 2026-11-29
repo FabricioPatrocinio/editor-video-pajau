@@ -69,7 +69,8 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
         command += ["-filter_complex", graph, "-map", "[v]", "-map", "0:a?",
                     "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-ar", "48000",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-c:a", "aac", "-b:a", "160k",
-                    "-movflags", "+faststart", str(path)]
+                    # Mantém o fps da gravação (60 do OBS continua 60); acima de 60, limita em 60.
+                    "-fpsmax", "60", "-movflags", "+faststart", str(path)]
         # Roda dentro da pasta dos cortes: o filtro da legenda recebe só o nome do arquivo, sem caminho.
         subprocess.run(command, check=True, cwd=output_dir)
         paths.append(path)

@@ -18,11 +18,20 @@ TRANSITIONS: dict[str, tuple[str, float] | None] = {
 def _probe(clip: Path) -> tuple[float, bool]:
     ffprobe = shutil.which("ffprobe") or "ffprobe"
     data = json.loads(subprocess.run(
-        [ffprobe, "-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", str(clip)],
+        [ffprobe, "-v", "error", "-show_entries", "format=duration:stream=codec_type,r_frame_rate", "-of", "json",
+         str(clip)],
         check=True, capture_output=True, text=True,
     ).stdout)
     has_audio = any(stream.get("codec_type") == "audio" for stream in data.get("streams", []))
     return float(data["format"]["duration"]), has_audio
+
+
+def _frame_rate(clip: Path) -> str:
+    """fps do clipe como o FFmpeg escreve (ex.: "60/1", "60000/1001"), para não mudar o fps da gravação."""
+    ffprobe = shutil.which("ffprobe") or "ffprobe"
+    rate = subprocess.run([ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate",
+                           "-of", "csv=p=0", str(clip)], capture_output=True, text=True).stdout.strip()
+    return rate if rate and rate != "0/0" else "30"
 
 
 def join_with_transitions(clips: list[Path], transitions: list[str], output: Path) -> Path:
@@ -40,10 +49,12 @@ def join_with_transitions(clips: list[Path], transitions: list[str], output: Pat
         return output
 
     command = [ffmpeg, "-y", "-v", "error"]
+    rate = _frame_rate(clips[0])
     filters = []
     for index, clip in enumerate(clips):
         command += ["-i", str(clip)]
-        filters.append(f"[{index}:v]fps=30,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v{index}]")
+        # O xfade exige o mesmo fps em todos os clipes: usa o da gravação (já limitado a 60 no corte).
+        filters.append(f"[{index}:v]fps={rate},format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v{index}]")
         filters.append(f"[{index}:a]aformat=sample_rates=48000:channel_layouts=stereo,asetpts=PTS-STARTPTS[a{index}]")
 
     video, audio, length = "[v0]", "[a0]", probes[0][0]
