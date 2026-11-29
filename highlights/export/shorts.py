@@ -20,7 +20,7 @@ LAYOUTS = {
 CORNERS = ["inferior direito", "inferior esquerdo", "superior direito", "superior esquerdo"]
 # zoom: 0 = vídeo inteiro (faixa no meio), 100 = tela cheia. follow = o recorte acompanha a ação.
 DEFAULTS = {"layout": "jogo", "zoom": 35, "follow": True, "corner": "inferior direito", "camera_size": 25,
-            "subtitles": True, "aspect": "16:9"}  # aspect: o último formato escolhido na tela
+            "subtitles": True, "punch": True, "aspect": "16:9"}  # aspect: o último formato escolhido na tela
 
 W, H = 1080, 1920
 CAMERA_HEIGHT = 640  # parte de cima no layout "câmera"; o jogo fica com os 1280 de baixo
@@ -96,6 +96,42 @@ def track_action(video: str | Path, start: float, end: float, prior: float = 0.5
         previous = points[i - 1][1]
         points[i] = (t, previous + max(-0.15, min(0.15, value - previous)))
     return points
+
+
+def reaction_peaks(video: str | Path, start: float, end: float, max_peaks: int = 2) -> list[float]:
+    """Momentos de reação (grito, explosão, risada): o volume dispara bem acima do normal do trecho.
+    Devolve os segundos, contados do início do trecho. Só mede o áudio, no PC."""
+    ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+    raw = subprocess.run([ffmpeg, "-v", "error", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", str(video),
+                          "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], capture_output=True).stdout
+    samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    window = 400  # 50 ms
+    if samples.size < window * 40:
+        return []
+    rms = np.sqrt(np.convolve(samples[: samples.size // window * window].reshape(-1, window).__pow__(2).mean(axis=1),
+                              np.ones(3) / 3, mode="same"))
+    loud = 20 * np.log10(np.maximum(rms, 1e-5))
+    base, spread = np.median(loud), loud.std()
+    # Pico de verdade: bem acima do normal do trecho e alto de fato (não só um barulhinho num trecho calado).
+    candidates = np.where((loud > base + max(6.0, 2.2 * spread)) & (loud > -28))[0]
+    peaks: list[float] = []
+    for index in candidates[np.argsort(loud[candidates])[::-1]]:
+        moment = index * window / 8000
+        if 0.6 <= moment <= (end - start) - 0.8 and all(abs(moment - p) >= 4 for p in peaks):
+            peaks.append(round(float(moment), 2))
+            if len(peaks) == max_peaks:
+                break
+    return sorted(peaks)
+
+
+def punch_filter(peaks: list[float], strength: float = 0.14) -> str:
+    """Zoom rápido (~14%) que entra e sai suave em volta de cada pico, centrado na tela."""
+    if not peaks:
+        return ""
+    bump = "+".join(f"exp(-pow((t-{p:.2f})/0.22,2))" for p in peaks)
+    zoom = f"(1+{strength}*({bump}))"
+    return (f"scale=w='trunc(iw*{zoom}/2)*2':h='trunc(ih*{zoom}/2)*2':eval=frame:flags=bicubic,"
+            f"crop={W}:{H},setsar=1")
 
 
 def _crop_x(width: int, crop_w: int, focus: float, track: list[tuple[float, float]] | None) -> str:

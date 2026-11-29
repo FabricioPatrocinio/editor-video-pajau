@@ -18,7 +18,8 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
                 focuses: list[float] | None = None, shorts: dict | None = None, notes: list[str] | None = None,
                 progress=None, hook: str = "") -> list[Path]:
     """Corta cada trecho. No 9:16 aplica o layout do Short e, se ligada, a legenda. Áudio sempre normalizado."""
-    from .shorts import _clean, caption_top, copy_fonts, subtitles_ass, track_action, vertical_graph, video_size
+    from .shorts import (_clean, caption_top, copy_fonts, punch_filter, reaction_peaks, subtitles_ass, track_action,
+                         vertical_graph, video_size)
 
     output_dir = Path(output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -50,6 +51,10 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
                     progress(index - 1, len(cuts), "Seguindo a ação")
                 track = track_action(video, cut.start, cut.end, focus)
             graph = vertical_graph(width, height, shorts, focus, track)
+            if shorts.get("punch"):
+                punch = punch_filter(reaction_peaks(video, cut.start, cut.end))
+                if punch:
+                    graph = graph[:-3] + f"[pre];[pre]{punch}[v]"
         else:
             # Mantém a resolução da live (até 1080p): nunca piora um vídeo que já é bom.
             graph = "[0:v]scale=-2:'min(ih,1080)',setsar=1[v]"

@@ -87,6 +87,7 @@ def recent(request: Request):
 def _shorts_from_form(form) -> dict:
     return {"layout": form.get("layout", "jogo"), "zoom": float(form.get("zoom") or 35),
             "follow": form.get("seguir") == "on", "subtitles": form.get("legenda") == "on",
+            "punch": form.get("reacoes") == "on",
             "corner": form.get("canto", CORNERS[0]), "camera_size": float(form.get("camera") or 25)}
 
 
