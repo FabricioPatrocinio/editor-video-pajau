@@ -23,3 +23,11 @@ def test_legenda_quebra_na_pontuacao_e_em_blocos_curtos():
 
 def test_foco_da_ia_sempre_entre_0_e_1():
     assert _focus(1.7) == 1.0 and _focus(-2) == 0.0 and _focus(None) == 0.5 and _focus("0.3") == 0.3
+
+
+def test_gancho_no_topo_so_nos_3_primeiros_segundos(tmp_path):
+    from highlights.export.shorts import subtitles_ass
+    text = subtitles_ass([], tmp_path / "a.ass", hook="ele não esperava isso").read_text(encoding="utf-8")
+    hook = [line for line in text.splitlines() if ",Gancho," in line and line.startswith("Dialogue")]
+    assert len(hook) == 1 and "0:00:00.00,0:00:03.00" in hook[0] and "ISSO" in hook[0]
+    assert not [l for l in subtitles_ass([], tmp_path / "b.ass", hook="  ").read_text().splitlines() if l.startswith("Dialogue")]

@@ -264,6 +264,16 @@ def adjust_clip(request: Request, name: str, index: int, campo: str = Form(""), 
     return _player(request, folder, review, index)
 
 
+@app.post("/conferir/{name}/gancho", response_class=HTMLResponse)
+def save_hook(name: str, gancho: str = Form("")):
+    folder = folder_of(name)
+    review = load_review(folder)
+    review["hook"] = " ".join(gancho.split())[:60]
+    save_review(folder, review)
+    return HTMLResponse('<small class="muted">✓ salvo</small>' if review["hook"] else
+                        '<small class="muted">Sem gancho neste Short.</small>')
+
+
 @app.post("/gerar/{name}")
 def generate(name: str):
     folder = folder_of(name)
@@ -277,7 +287,8 @@ def generate(name: str):
         notes: list[str] = []
         step = lambda done, total, text: job.report(0.85 * done / max(1, total),
                                                     f"{text}: trecho {min(done + 1, total)} de {total}")
-        path = export_plan(folder, items, aspect, review.get("shorts") if aspect == "9:16" else None, notes, step)
+        path = export_plan(folder, items, aspect, review.get("shorts") if aspect == "9:16" else None, notes, step,
+                           hook=review.get("hook", "") if aspect == "9:16" else "")
         write_publication(folder, review.get("publication") or {}, items, aspect)
         job.report(0.9, "A IA está escolhendo as capas…")
         make_publication_covers(folder, review.get("publication") or {}, items, aspect, notes)

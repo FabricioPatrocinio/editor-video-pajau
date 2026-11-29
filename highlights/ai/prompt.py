@@ -50,6 +50,8 @@ Publicação (campo "publication"), para o vídeo montado, em português do Bras
   acontece no vídeo e convide a comentar ou acompanhar as lives. Não escreva capítulos nem horários,
   eles são gerados à parte.
 - "hashtags": 3 a 6, sem espaço, começando com #.
+- "hook": gancho que aparece grande no topo nos 3 primeiros segundos de um Short, para quem está rolando o feed
+  parar: até 6 palavras, curiosidade ou emoção, sem contar o final e sem repetir o título.
 - "covers": 3 ideias de capa diferentes entre si. Cada uma tem:
   "time": o segundo exato de uma foto que você viu de um trecho aprovado (use o t= quando a foto mostrar;
   senão, o início, o meio ou o fim do candidato). Prefira cena com ação clara, rosto ou reação, cores fortes
@@ -117,6 +119,7 @@ PLAN_SCHEMA["properties"]["publication"] = {
         "titles": {"type": "array", "items": {"type": "string"}},
         "description": {"type": "string"},
         "hashtags": {"type": "array", "items": {"type": "string"}},
+        "hook": {"type": "string"},
         "covers": {
             "type": "array",
             "items": {
@@ -127,7 +130,7 @@ PLAN_SCHEMA["properties"]["publication"] = {
             },
         },
     },
-    "required": ["titles", "description", "hashtags", "covers"],
+    "required": ["titles", "description", "hashtags", "hook", "covers"],
     "additionalProperties": False,
 }
 
@@ -136,7 +139,7 @@ Responda somente com um objeto JSON válido, sem texto antes ou depois, neste fo
 {"summary": "...", "approved": [{"id": "...", "start": 0, "end": 0, "order": 1, "kind": "...",
 "reason": "...", "confidence": 0.0,
 "transition": "corte", "chapter": "...", "focus": 0.5}], "rejected": [{"id": "...", "reason": "..."}],
-"publication": {"titles": ["...", "...", "..."], "description": "...", "hashtags": ["#..."],
+"publication": {"titles": ["...", "...", "..."], "description": "...", "hashtags": ["#..."], "hook": "...",
 "covers": [{"time": 0, "text": "...", "why": "..."}]}}
 """
 

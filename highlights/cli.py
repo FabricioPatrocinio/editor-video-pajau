@@ -196,7 +196,8 @@ def gerar(args: argparse.Namespace) -> int:
         return 1
     for index, item in enumerate(plan.items, 1):
         print(f"  {index:02d}. {item.start:8.1f}s - {item.end:8.1f}s  [{item.kind}] ({item.transition}) {item.reason}")
-    print(f"Vídeo final: {export_plan(folder, plan.items, args.aspect)}")
+    hook = (result.get("publication") or {}).get("hook", "") if args.aspect == "9:16" else ""
+    print(f"Vídeo final: {export_plan(folder, plan.items, args.aspect, hook=hook)}")
     from .pipeline import write_publication
     text = write_publication(folder, result.get("publication") or {}, [asdict(i) for i in plan.items], args.aspect)
     if text:

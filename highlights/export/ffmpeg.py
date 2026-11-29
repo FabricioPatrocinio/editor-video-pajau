@@ -16,7 +16,7 @@ def _ffmpeg() -> str:
 
 def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspect: str = "16:9", mode: str = "precise",
                 focuses: list[float] | None = None, shorts: dict | None = None, notes: list[str] | None = None,
-                progress=None) -> list[Path]:
+                progress=None, hook: str = "") -> list[Path]:
     """Corta cada trecho. No 9:16 aplica o layout do Short e, se ligada, a legenda. Áudio sempre normalizado."""
     from .shorts import _clean, caption_top, copy_fonts, subtitles_ass, track_action, vertical_graph, video_size
 
@@ -54,17 +54,20 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
             # Mantém a resolução da live (até 1080p): nunca piora um vídeo que já é bom.
             graph = "[0:v]scale=-2:'min(ih,1080)',setsar=1[v]"
 
+        words = []
         if want_subtitles:
             if progress:
                 progress(index, len(cuts), "Escrevendo a legenda")
             words = _words(video, cut, notes)
-            if words:
-                name = f"clip_{index:02d}.ass"
-                subtitles_ass(words, output_dir / name, caption_top(width, height, shorts))
-                copy_fonts(output_dir)
-                graph = graph[:-3] + f"[raw];[raw]ass={name}:fontsdir=.[v]"
         elif progress:
             progress(index, len(cuts), "Cortando")
+        # O gancho vai no topo dos 3 primeiros segundos do Short (só no primeiro trecho).
+        clip_hook = hook if vertical and index == 1 and (hook or "").strip() else None
+        if words or clip_hook:
+            name = f"clip_{index:02d}.ass"
+            subtitles_ass(words, output_dir / name, caption_top(width, height, shorts), clip_hook)
+            copy_fonts(output_dir)
+            graph = graph[:-3] + f"[raw];[raw]ass={name}:fontsdir=.[v]"
 
         command += ["-filter_complex", graph, "-map", "[v]", "-map", "0:a?",
                     "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-ar", "48000",

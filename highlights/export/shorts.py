@@ -195,9 +195,23 @@ def caption_top(width: int, height: int, settings: dict) -> int | None:
     return top if top <= 1400 else None
 
 
-def subtitles_ass(words: list[tuple[float, float, str]], path: Path, top: int | None = None) -> Path:
+HOOK_SECONDS = 3.0
+HOOK_TOP = 230  # abaixo dos ícones do app no topo e acima do jogo (com zoom até ~50)
+
+
+def _hook_line(hook: str) -> str:
+    """Gancho no topo: entra com um "pop", a última palavra em amarelo, e some devagar."""
+    words = " ".join(hook.upper().split()).split()
+    if len(words) > 1:
+        words[-1] = f"{{\\c{YELLOW_ASS}}}{words[-1]}"
+    effect = "{\\fad(120,350)\\fscx70\\fscy70\\t(0,160,\\fscx106\\fscy106)\\t(160,260,\\fscx100\\fscy100)}"
+    return f"Dialogue: 1,{_ass_time(0)},{_ass_time(HOOK_SECONDS)},Gancho,,0,0,0,,{effect}{' '.join(words)}"
+
+
+def subtitles_ass(words: list[tuple[float, float, str]], path: Path, top: int | None = None,
+                  hook: str | None = None) -> Path:
     """Legenda .ass no estilo dos Shorts: blocos curtos que entram com um "pop", e a palavra
-    falada fica amarela e maior. Usa a fonte Archivo Black que vem com o projeto."""
+    falada fica amarela e maior. Com `hook`, mostra também o gancho no topo nos 3 primeiros segundos."""
     header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {W}
@@ -208,11 +222,12 @@ ScaledBorderAndShadow: yes
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Pajau,{CAPTION_FONT},88,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,1,0,1,8,4,{2 if top is None else 8},{SUBTITLE_SIDE_MARGIN},{SUBTITLE_SIDE_MARGIN},{SUBTITLE_BOTTOM_MARGIN if top is None else top},1
+Style: Gancho,Anton,150,&H00FFFFFF,&H00FFFFFF,&H00000000,&HB4000000,0,0,0,0,100,100,1,0,1,10,6,8,80,80,{HOOK_TOP},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
-    lines = []
+    lines = [_hook_line(hook)] if hook and hook.strip() else []
     for chunk in _chunks(words):
         chunk_end = max(chunk[-1][1], chunk[0][0] + 0.4)
         for index, (word_start, _, _) in enumerate(chunk):

@@ -186,6 +186,7 @@ def load_review(folder: Path) -> dict:
     plan = json.loads((folder / "ia-plan.json").read_text(encoding="utf-8"))
     items = [_plan_item(raw) for raw in plan.get("approved", [])]
     review = {"items": items, "kept": list(range(len(items))), "aspect": "16:9", "duration": 10, "shorts": {},
+              "hook": (plan.get("publication") or {}).get("hook", ""),
               "summary": plan.get("summary", ""), "usage": plan.get("usage", ""),
               "publication": plan.get("publication") or {}}
     save_review(folder, review)
