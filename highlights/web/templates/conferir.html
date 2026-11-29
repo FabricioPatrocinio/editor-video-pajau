@@ -6,6 +6,18 @@
   {% if review.summary %}<p class="small muted mt-2 mb-0 summary clamp" title="Clique para ver tudo" onclick="this.classList.toggle('clamp')">{{ friendly_reason(review.summary) }}</p>{% endif %}
 </div>
 
+{% if review.aspect == "9:16" and not missing %}
+<div class="pj-card hook-card mb-3">
+  <div class="d-flex flex-wrap gap-2 align-items-center">
+    <div class="label mb-0 me-2">⚡ Gancho no topo <span class="text-lowercase fw-normal">(3 primeiros segundos)</span></div>
+    <input class="form-control flex-grow-1" name="gancho" value="{{ review.hook or '' }}" maxlength="60"
+           placeholder="Ex.: ELE NÃO ESPERAVA ISSO (deixe vazio para não usar)" style="min-width: 240px"
+           hx-post="/conferir/{{ quote(name) }}/gancho" hx-trigger="change, keyup changed delay:600ms" hx-target="#hook-ok">
+    <span id="hook-ok"></span>
+  </div>
+</div>
+{% endif %}
+
 {% if missing %}
 <form method="post" action="/conferir/{{ quote(name) }}/religar" class="alert alert-warning d-flex flex-wrap gap-2 align-items-center">
   <span>A live desta análise mudou de lugar. Cole o caminho atual:</span>

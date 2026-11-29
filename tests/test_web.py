@@ -143,3 +143,56 @@ def test_fluxo_completo_pedido_conferir_gerar_pronto(tmp_path, monkeypatch):
 def test_nomes_de_corte_nao_saem_da_pasta(project):
     for name in ["minha-live--../..", "minha-live--01/../../x", "..--01", "minha-live--abc"]:
         assert TestClient(web.app).get(f"/conferir/{name}").status_code == 404
+
+
+def test_varios_shorts_de_uma_vez(tmp_path, monkeypatch):
+    """Pedir 3 Shorts: cada momento vira um corte; 'Gerar todos' faz os 3."""
+    import time
+    from types import SimpleNamespace
+    from highlights import pipeline
+    from highlights.ai.plan import Candidate
+    from highlights.web import jobs
+
+    monkeypatch.setattr(logic, "OUTPUT_DIR", tmp_path / "output")
+    monkeypatch.setenv("PAJAU_CAPA_IA", "false")
+    monkeypatch.setenv("PAJAU_MODO", "picos")
+    monkeypatch.setattr("highlights.ai.config.check_ai_ready", lambda *a: "")
+    monkeypatch.setattr(web, "save_settings", lambda s: s)
+    video = tmp_path / "live.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=10", "-f", "lavfi",
+                    "-i", "sine", "-t", "30", str(video)], check=True)
+    folder = tmp_path / "output" / "live-lote"
+
+    def fake_candidates(source, target, skip, progress):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "project.json").write_text(json.dumps({"video_path": str(video)}))
+        return folder, [Candidate(f"c{i}", start, start + 4, 1.0 - i / 10, []) for i, start in enumerate((2, 10, 20))]
+
+    def fake_plan(output, candidates, brief, avoid, target, aspect):
+        c = candidates[0]
+        items = [dict(id=c.id, start=c.start, end=c.end, accepted=True, reason="ok", confidence=1, kind="luta",
+                      transition="corte", chapter=f"Momento {c.id}", focus=0.5)]
+        (output / "ia-plan.json").write_text(json.dumps({"summary": "", "approved": items, "publication": {
+            "titles": [f"Título {c.id}"], "description": "D", "hook": f"gancho {c.id}"}}))
+        return SimpleNamespace(items=items, summary="", usage="")
+
+    monkeypatch.setattr(pipeline, "find_candidates", fake_candidates)
+    monkeypatch.setattr(pipeline, "plan_with_ai", fake_plan)
+    client = TestClient(web.app)
+
+    def finish(response):
+        job = jobs.JOBS[response.headers["location"].rsplit("/", 1)[1]]
+        for _ in range(600):
+            if job.done or job.error:
+                break
+            time.sleep(0.1)
+        assert not job.error, job.error
+        return job.result_url
+
+    url = finish(client.post("/analisar", data={"caminho": str(video), "formato": "9:16", "duracao": "4",
+                                                "quantidade": "3", "pedido": "bosses"}, follow_redirects=False))
+    page = client.get(url).text
+    assert url.startswith("/lote/live-lote/") and "Seus 3 Shorts" in page and "gancho c1" in page
+    url = finish(client.post(url + "/gerar", follow_redirects=False))
+    assert client.get(url).text.count("Ver pronto") == 3
+    assert all((folder / "cortes" / n / "resultado.json").exists() for n in ("01", "02", "03"))

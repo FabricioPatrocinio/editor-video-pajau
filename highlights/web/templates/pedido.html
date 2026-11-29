@@ -35,6 +35,11 @@
 
   <div id="short-opts" class="short-box mb-4 {% if short.aspect != '9:16' %}d-none{% endif %}">
     <div class="row g-3 align-items-center">
+      <div class="col-12 d-flex align-items-center gap-3">
+        <div class="label mb-0">Quantos Shorts?</div>
+        <input class="form-control" type="number" name="quantidade" value="1" min="1" max="5" style="max-width: 90px">
+        <small class="muted">Com mais de 1, a IA acha momentos diferentes e cada um vira um Short.</small>
+      </div>
       <div class="col-12">
         <div class="label">Layout</div>
         <div class="btn-group w-100" role="group">
@@ -55,12 +60,13 @@
         </select>
       </div>
       <div class="col-md-6 cam-box {% if short.layout != 'camera' %}d-none{% endif %}">
-        <div class="label d-flex justify-content-between">Largura da câmera <span id="cam-val">{{ short.camera_size|int }}%</span></div>
+        <div class="label d-flex justify-content-between">Largura da câmera <span class="text-lowercase fw-normal">(se escolher o canto)</span> <span id="cam-val">{{ short.camera_size|int }}%</span></div>
         <input type="range" class="form-range" name="camera" min="10" max="50" value="{{ short.camera_size|int }}">
       </div>
       <div class="col-12 d-flex flex-wrap gap-4">
         <div class="form-check form-switch"><input class="form-check-input" type="checkbox" name="seguir" id="seguir" {% if short.follow %}checked{% endif %}><label class="form-check-label" for="seguir">🎯 Seguir a ação</label></div>
         <div class="form-check form-switch"><input class="form-check-input" type="checkbox" name="legenda" id="legenda" {% if short.subtitles %}checked{% endif %}><label class="form-check-label" for="legenda">💬 Legenda na tela</label></div>
+        <div class="form-check form-switch"><input class="form-check-input" type="checkbox" name="reacoes" id="reacoes" {% if short.punch %}checked{% endif %}><label class="form-check-label" for="reacoes">💥 Zoom nas reações</label></div>
         <button type="button" class="btn btn-ghost btn-sm ms-auto" hx-post="/previa-short" hx-include="#pedido" hx-target="#short-preview" hx-indicator="#short-preview">👀 Ver como fica</button>
       </div>
       <div class="col-12 text-center" id="short-preview"></div>

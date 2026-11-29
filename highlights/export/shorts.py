@@ -17,16 +17,31 @@ LAYOUTS = {
     "Jogo em destaque": "jogo",
     "Câmera em cima, jogo embaixo": "camera",
 }
-CORNERS = ["inferior direito", "inferior esquerdo", "superior direito", "superior esquerdo"]
+AUTO = "detectar sozinho"
+CORNERS = [AUTO, "inferior direito", "inferior esquerdo", "superior direito", "superior esquerdo"]
 # zoom: 0 = vídeo inteiro (faixa no meio), 100 = tela cheia. follow = o recorte acompanha a ação.
-DEFAULTS = {"layout": "jogo", "zoom": 35, "follow": True, "corner": "inferior direito", "camera_size": 25,
-            "subtitles": True, "aspect": "16:9"}  # aspect: o último formato escolhido na tela
+DEFAULTS = {"layout": "jogo", "zoom": 35, "follow": True, "corner": AUTO, "camera_size": 25,
+            "subtitles": True, "punch": True, "aspect": "16:9"}  # aspect: o último formato escolhido na tela
 
 W, H = 1080, 1920
 CAMERA_HEIGHT = 640  # parte de cima no layout "câmera"; o jogo fica com os 1280 de baixo
 # A parte de baixo e a lateral direita ficam cobertas pelos botões do Shorts/TikTok/Reels.
 SUBTITLE_BOTTOM_MARGIN = 560
 SUBTITLE_SIDE_MARGIN = 140
+
+
+def with_camera(video: str | Path, settings: dict, notes: list[str] | None = None) -> dict:
+    """No layout câmera com "detectar sozinho", acha a câmera na gravação. Se não achar, usa um canto e avisa."""
+    settings = _clean(settings)
+    if settings["layout"] != "camera" or settings["corner"] != AUTO:
+        return settings
+    from ..analysis.camera import camera_for
+    box = camera_for(video)
+    if box:
+        return {**settings, "camera_box": box}
+    if notes is not None:
+        notes.append("Não achei a câmera na gravação: usei o canto inferior direito. Escolha o canto certo no Pedido.")
+    return settings
 
 
 def _clean(data: dict) -> dict:
@@ -36,7 +51,10 @@ def _clean(data: dict) -> dict:
         data.update(layout="jogo", zoom=100)
     elif data.get("layout") == "inteiro":
         data.update(layout="jogo", zoom=0)
-    return {**DEFAULTS, **{k: v for k, v in data.items() if k in DEFAULTS}}
+    clean = {**DEFAULTS, **{k: v for k, v in data.items() if k in DEFAULTS}}
+    if data.get("camera_box"):
+        clean["camera_box"] = data["camera_box"]
+    return clean
 
 
 def load_settings() -> dict:
@@ -98,6 +116,42 @@ def track_action(video: str | Path, start: float, end: float, prior: float = 0.5
     return points
 
 
+def reaction_peaks(video: str | Path, start: float, end: float, max_peaks: int = 2) -> list[float]:
+    """Momentos de reação (grito, explosão, risada): o volume dispara bem acima do normal do trecho.
+    Devolve os segundos, contados do início do trecho. Só mede o áudio, no PC."""
+    ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+    raw = subprocess.run([ffmpeg, "-v", "error", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", str(video),
+                          "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], capture_output=True).stdout
+    samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    window = 400  # 50 ms
+    if samples.size < window * 40:
+        return []
+    rms = np.sqrt(np.convolve(samples[: samples.size // window * window].reshape(-1, window).__pow__(2).mean(axis=1),
+                              np.ones(3) / 3, mode="same"))
+    loud = 20 * np.log10(np.maximum(rms, 1e-5))
+    base, spread = np.median(loud), loud.std()
+    # Pico de verdade: bem acima do normal do trecho e alto de fato (não só um barulhinho num trecho calado).
+    candidates = np.where((loud > base + max(6.0, 2.2 * spread)) & (loud > -28))[0]
+    peaks: list[float] = []
+    for index in candidates[np.argsort(loud[candidates])[::-1]]:
+        moment = index * window / 8000
+        if 0.6 <= moment <= (end - start) - 0.8 and all(abs(moment - p) >= 4 for p in peaks):
+            peaks.append(round(float(moment), 2))
+            if len(peaks) == max_peaks:
+                break
+    return sorted(peaks)
+
+
+def punch_filter(peaks: list[float], strength: float = 0.14) -> str:
+    """Zoom rápido (~14%) que entra e sai suave em volta de cada pico, centrado na tela."""
+    if not peaks:
+        return ""
+    bump = "+".join(f"exp(-pow((t-{p:.2f})/0.22,2))" for p in peaks)
+    zoom = f"(1+{strength}*({bump}))"
+    return (f"scale=w='trunc(iw*{zoom}/2)*2':h='trunc(ih*{zoom}/2)*2':eval=frame:flags=bicubic,"
+            f"crop={W}:{H},setsar=1")
+
+
 def _crop_x(width: int, crop_w: int, focus: float, track: list[tuple[float, float]] | None) -> str:
     """Posição x do recorte: fixa no foco, ou uma expressão que anda junto com a ação."""
     to_x = lambda center: int(max(0, min(width - crop_w, center * width - crop_w / 2)))
@@ -136,7 +190,13 @@ def vertical_graph(width: int, height: int, settings: dict, focus: float = 0.5, 
     """Filtro do FFmpeg que sai em [v], 1080x1920, a partir de [0:v]."""
     settings = _clean(settings)
     if settings["layout"] == "camera":
-        x, y, cam_w, cam_h = camera_rect(width, height, settings["corner"], float(settings["camera_size"]))
+        box = settings.get("camera_box")
+        if box:  # câmera achada na gravação (frações da tela)
+            x, y = _even(box["x"] * width), _even(box["y"] * height)
+            cam_w, cam_h = min(width - x, _even(box["w"] * width)), min(height - y, _even(box["h"] * height))
+        else:
+            corner = settings["corner"] if settings["corner"] != AUTO else "inferior direito"
+            x, y, cam_w, cam_h = camera_rect(width, height, corner, float(settings["camera_size"]))
         # Recorta o centro da câmera no formato da faixa de cima, sem distorcer.
         target = W / CAMERA_HEIGHT
         if cam_w / cam_h > target:
@@ -195,9 +255,23 @@ def caption_top(width: int, height: int, settings: dict) -> int | None:
     return top if top <= 1400 else None
 
 
-def subtitles_ass(words: list[tuple[float, float, str]], path: Path, top: int | None = None) -> Path:
+HOOK_SECONDS = 3.0
+HOOK_TOP = 230  # abaixo dos ícones do app no topo e acima do jogo (com zoom até ~50)
+
+
+def _hook_line(hook: str) -> str:
+    """Gancho no topo: entra com um "pop", a última palavra em amarelo, e some devagar."""
+    words = " ".join(hook.upper().split()).split()
+    if len(words) > 1:
+        words[-1] = f"{{\\c{YELLOW_ASS}}}{words[-1]}"
+    effect = "{\\fad(120,350)\\fscx70\\fscy70\\t(0,160,\\fscx106\\fscy106)\\t(160,260,\\fscx100\\fscy100)}"
+    return f"Dialogue: 1,{_ass_time(0)},{_ass_time(HOOK_SECONDS)},Gancho,,0,0,0,,{effect}{' '.join(words)}"
+
+
+def subtitles_ass(words: list[tuple[float, float, str]], path: Path, top: int | None = None,
+                  hook: str | None = None) -> Path:
     """Legenda .ass no estilo dos Shorts: blocos curtos que entram com um "pop", e a palavra
-    falada fica amarela e maior. Usa a fonte Archivo Black que vem com o projeto."""
+    falada fica amarela e maior. Com `hook`, mostra também o gancho no topo nos 3 primeiros segundos."""
     header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {W}
@@ -208,11 +282,12 @@ ScaledBorderAndShadow: yes
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Pajau,{CAPTION_FONT},88,&H00FFFFFF,&H00FFFFFF,&H00000000,&H96000000,0,0,0,0,100,100,1,0,1,8,4,{2 if top is None else 8},{SUBTITLE_SIDE_MARGIN},{SUBTITLE_SIDE_MARGIN},{SUBTITLE_BOTTOM_MARGIN if top is None else top},1
+Style: Gancho,Anton,150,&H00FFFFFF,&H00FFFFFF,&H00000000,&HB4000000,0,0,0,0,100,100,1,0,1,10,6,8,80,80,{HOOK_TOP},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
-    lines = []
+    lines = [_hook_line(hook)] if hook and hook.strip() else []
     for chunk in _chunks(words):
         chunk_end = max(chunk[-1][1], chunk[0][0] + 0.4)
         for index, (word_start, _, _) in enumerate(chunk):
@@ -242,7 +317,7 @@ def copy_fonts(folder: Path) -> None:
 def preview_frame(video: str | Path, seconds: float, settings: dict, output: Path, focus: float = 0.5) -> Path:
     """Uma foto de como o Short vai ficar, para conferir o layout antes de gerar."""
     width, height = video_size(video)
-    settings = _clean(settings)
+    settings = with_camera(video, settings)
     track = None
     if settings["follow"]:
         # Mede o movimento nos 3 segundos antes da foto, como no vídeo de verdade.

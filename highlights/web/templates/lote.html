@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-3">
+  <div>
+    <h4 class="fw-bold mb-1">Seus {{ cards|length }} Shorts</h4>
+    <p class="muted mb-0">Cada momento virou um Short. Confira um por um ou gere todos de uma vez.</p>
+  </div>
+  {% if pending %}
+  <form method="post" action="/lote/{{ quote(live_name) }}/{{ batch }}/gerar">
+    <button class="btn btn-pj">🎬 Gerar {{ "todos os " ~ pending if pending > 1 else "o que falta" }}</button>
+  </form>
+  {% endif %}
+</div>
+<div class="row g-3">
+  {% for card in cards %}
+  <div class="col-sm-6 col-lg-4">
+    <div class="pj-card short-card h-100">
+      <img src="/conferir/{{ quote(card.name) }}/miniatura/0.jpg" alt="" loading="lazy">
+      <div class="label mt-3 mb-1">Short {{ loop.index }} · {{ card.time }}</div>
+      <div class="hook">{{ card.hook or card.chapter or "Sem gancho" }}</div>
+      {% if card.title %}<small class="muted d-block mt-1">{{ card.title }}</small>{% endif %}
+      <div class="d-flex gap-2 mt-3">
+        {% if card.ready %}
+        <a class="btn btn-pj btn-sm flex-grow-1" href="/pronto/{{ quote(card.name) }}">▶ Ver pronto</a>
+        <a class="btn btn-ghost btn-sm" href="/conferir/{{ quote(card.name) }}">Conferir</a>
+        {% else %}
+        <a class="btn btn-ghost btn-sm flex-grow-1" href="/conferir/{{ quote(card.name) }}">Conferir</a>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+<p class="text-center mt-5"><a class="link" href="/">+ Fazer outro vídeo</a></p>
+{% endblock %}

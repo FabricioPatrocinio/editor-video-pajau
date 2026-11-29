@@ -1,3 +1,4 @@
+@font-face { font-family: "Anton"; src: url("/fonts/Anton-Regular.ttf") format("truetype"); font-display: swap; }
 /* Pajau: tema escuro com laranja. Bootstrap faz a base; aqui fica a identidade. */
 :root {
   --pj-orange: #f97316; --pj-orange-2: #fb8a3c; --pj-bg: #0d0f14; --pj-card: #161a22; --pj-line: #262c38;
@@ -91,6 +92,8 @@ body { background: var(--pj-bg); color: #e8ebf1; font-family: "Inter", system-ui
 .summary.clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .dock { position: sticky; bottom: 0; background: linear-gradient(transparent, var(--pj-bg) 40%); padding: 1.8rem 0 1.2rem; z-index: 5; }
 
+.short-card img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px; background: #000; }
+.short-card .hook { font-family: Anton, Impact, sans-serif; font-weight: 800; font-size: 1.25rem; line-height: 1.15; text-transform: uppercase; }
 .copy-row { display: flex; justify-content: space-between; gap: 1rem; padding: .45rem 0; border-bottom: 1px solid var(--pj-line); }
 .copy-row:last-child { border-bottom: 0; }
 .cover-main { width: 100%; border-radius: 12px; display: block; }

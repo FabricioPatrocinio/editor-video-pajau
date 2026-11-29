@@ -63,6 +63,8 @@ Dois cliques no `Pajau.bat` (ou `make ui` no Linux/Mac). O navegador abre sozinh
 
 ![Pronto](docs/img/3-pronto.jpg)
 
+No **Short**, o Pajau também põe um **gancho** grande no topo dos primeiros segundos, dá **zoom nas reações**, acha a sua **facecam** sozinho e faz **até 5 Shorts de uma vez**.
+
 Quer outro vídeo da mesma live? Em **📂 Suas lives**, clique em **➕ Novo vídeo desta live**: a IA reaproveita o que já viu e sai bem mais barato.
 
 ## Duração sugerida

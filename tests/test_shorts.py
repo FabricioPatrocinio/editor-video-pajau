@@ -23,3 +23,25 @@ def test_legenda_quebra_na_pontuacao_e_em_blocos_curtos():
 
 def test_foco_da_ia_sempre_entre_0_e_1():
     assert _focus(1.7) == 1.0 and _focus(-2) == 0.0 and _focus(None) == 0.5 and _focus("0.3") == 0.3
+
+
+def test_gancho_no_topo_so_nos_3_primeiros_segundos(tmp_path):
+    from highlights.export.shorts import subtitles_ass
+    text = subtitles_ass([], tmp_path / "a.ass", hook="ele não esperava isso").read_text(encoding="utf-8")
+    hook = [line for line in text.splitlines() if ",Gancho," in line and line.startswith("Dialogue")]
+    assert len(hook) == 1 and "0:00:00.00,0:00:03.00" in hook[0] and "ISSO" in hook[0]
+    assert not [l for l in subtitles_ass([], tmp_path / "b.ass", hook="  ").read_text().splitlines() if l.startswith("Dialogue")]
+
+
+def test_zoom_entra_no_pico_de_volume(tmp_path):
+    import subprocess
+    from highlights.export.shorts import punch_filter, reaction_peaks
+    video = tmp_path / "grito.mp4"
+    # 4 s de fala baixa, um "grito" de 0,5 s e mais 4 s baixos.
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10", "-f", "lavfi",
+                    "-i", "sine=f=300:d=9", "-filter_complex",
+                    "[1:a]volume='if(between(t,4,4.5),1,0.03)':eval=frame[a]", "-map", "0:v", "-map", "[a]", "-t", "9",
+                    str(video)], check=True)
+    peaks = reaction_peaks(video, 0, 9)
+    assert len(peaks) == 1 and 3.9 <= peaks[0] <= 4.6 and isinstance(peaks[0], float)
+    assert punch_filter([]) == "" and "eval=frame" in punch_filter(peaks)
