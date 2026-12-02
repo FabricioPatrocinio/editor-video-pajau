@@ -1,0 +1,163 @@
+"""As regras do pedido que valem à força, medidas no próprio vídeo e não só "vistas" pela IA.
+
+- Golpes sofridos e mortes: pela barra de vida do jogador (analysis/health.py), se o pedido proibir.
+- Telas pretas (loading, transição): sempre.
+O que é proibido vai para a IA escolher melhor e, depois dela, é cortado do plano de qualquer jeito.
+O vídeo pode ficar mais curto, mas não desobedece.
+"""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import unicodedata
+from pathlib import Path
+
+import numpy as np
+
+from . import health
+
+# Quanto tirar em volta de cada evento, em segundos (antes, depois).
+MARGIN = {"golpe sofrido": (0.8, 1.2), "morte": (5.0, 12.0), "tela preta": (0.15, 0.15)}
+MIN_PIECE = 3.0
+
+_DAMAGE = r"(\bdano|golpes? sofrid|sofr\w* (golpe|dano)|apanh|(tom|lev|receb)\w* (\w+ )?(golpe|dano|porrada|hit)|" \
+          r"perd\w* (\w+ )?vida|vida baixa)"
+_DEATH = r"(\bmort|\bmorr|game over)"
+_NEGATION = r"(\bsem\b|\bnao\b|\bnunca\b|\bnada de\b|\bevit|\bignor|\bexceto\b|\btir[ae]|\bfora\b|\bmenos\b)"
+
+
+def _plain(text: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", (text or "").lower()) if unicodedata.category(c) != "Mn")
+
+
+def wanted(avoid: str, request: str = "") -> set[str]:
+    """O que a pessoa proibiu: tudo no "Ignorar" e, no pedido livre, só as frases com negação ("sem", "não")."""
+    avoid, rules = _plain(avoid), set()
+    clauses = [c for c in re.split(r"[.;\n!?]", _plain(request)) if re.search(_NEGATION, c)]
+    for name, pattern in (("golpe sofrido", _DAMAGE), ("morte", _DEATH)):
+        if re.search(pattern, avoid):
+            rules.add(name)
+        # Na frase com negação, a proibição precisa vir depois dela ("sem tomar dano", não "morri, mas sem querer").
+        for clause in clauses:
+            negation = re.search(_NEGATION, clause)
+            if negation and re.search(pattern, clause[negation.start():]):
+                rules.add(name)
+    return rules
+
+
+def live_folder(output: Path) -> Path:
+    return output.parent.parent if output.parent.name == "cortes" else output
+
+
+def find_bar(video: str | Path, live: Path, times: list[float], notes: list[str]) -> dict | None:
+    """Onde fica a barra de vida. A IA olha até 2 fotos (só na primeira vez); o PC ajusta e guarda."""
+    cache = live / "barra.json"
+    if cache.exists():
+        return health.cached_bar(live)
+    from ..ai.hud import locate_bar
+    box = None
+    for moment in times[:2]:
+        frame = live / "barra.jpg"
+        subprocess.run([shutil.which("ffmpeg") or "ffmpeg", "-y", "-v", "error", "-ss", f"{moment:.2f}", "-i",
+                        str(video), "-frames:v", "1", "-vf", "scale=1280:-2", "-q:v", "3", str(frame)], check=True)
+        rough, usage = locate_bar(frame)
+        notes.append(f"Barra de vida: {usage}")
+        if rough:
+            box = health.refine_box(video, times[:4], rough) or rough
+            break
+    cache.write_text(json.dumps(box or {}), encoding="utf-8")
+    return box
+
+
+def scan(video: str | Path, start: float, end: float, box: dict | None) -> list[dict]:
+    """Golpes, mortes e telas pretas de um trecho, numa passada só pelo vídeo."""
+    ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+    base = [ffmpeg, "-v", "info", "-nostats", "-ss", f"{max(0.0, start):.2f}", "-t", f"{end - start:.2f}", "-i",
+            str(video), "-an"]
+    black = "fps=10,scale=160:-2,blackdetect=d=0.4:pix_th=0.08"
+    if box:
+        bar = (f"crop=iw*{box['w']:.4f}:ih*{box['h']:.4f}:iw*{box['x']:.4f}:ih*{box['y']:.4f},"
+               f"scale={health.SAMPLE_W}:{health.SAMPLE_H},fps={health.FPS}")
+        command = base + ["-filter_complex", f"[0:v]split=2[a][b];[a]{bar}[bar];[b]{black}[blk]",
+                          "-map", "[bar]", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1", "-map", "[blk]", "-f", "null", "-"]
+    else:
+        command = base + ["-vf", black, "-f", "null", "-"]
+    run = subprocess.run(command, capture_output=True)
+    found = []
+    if box:
+        size = health.SAMPLE_W * health.SAMPLE_H * 3
+        raw = run.stdout[: len(run.stdout) // size * size]
+        frames = np.frombuffer(raw, np.uint8).reshape(-1, health.SAMPLE_H, health.SAMPLE_W, 3)
+        measured = health.events(health.fill_series(frames, start))
+        found += [{"tipo": "golpe sofrido", "em": t} for t in measured["golpes"]]
+        found += [{"tipo": "morte", "em": t} for t in measured["mortes"]]
+    for line in run.stderr.decode("utf-8", "replace").splitlines():
+        match = re.search(r"black_start:([\d.]+).*?black_end:([\d.]+)", line)
+        if match:
+            found.append({"tipo": "tela preta", "em": round(start + float(match[1]), 2),
+                          "ate": round(start + float(match[2]), 2)})
+    return sorted(found, key=lambda e: e["em"])
+
+
+def measure(output: Path, video: str | Path, windows: list[tuple[float, float]], rules: set[str],
+            progress=lambda done, total: None) -> tuple[list[tuple[float, float, str]], list[str]]:
+    """Intervalos proibidos nos trechos candidatos + avisos. O que já foi medido nesta live é reaproveitado."""
+    live, notes = live_folder(output), []
+    box = None
+    if rules & {"golpe sofrido", "morte"}:
+        try:
+            box = find_bar(video, live, [(a + b) / 2 for a, b in windows], notes)
+        except Exception as error:
+            notes.append(f"⚠️ Não consegui procurar a barra de vida ({error}).")
+        if not box:
+            notes.append("⚠️ Não achei a barra de vida neste jogo: golpes e mortes foram evitados só pela IA, confira.")
+    cache = live / "eventos.json"
+    try:
+        known = json.loads(cache.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        known = {}
+    events: list[dict] = []
+    for number, (start, end) in enumerate(windows):
+        progress(number, len(windows))
+        key = f"{start:.1f}-{end:.1f}-{'vida' if box else 'sem'}"
+        if key not in known:
+            known[key] = scan(video, start, end, box)
+        events += known[key]
+    cache.write_text(json.dumps(known, ensure_ascii=False), encoding="utf-8")
+    return forbidden(events, rules), notes
+
+
+def forbidden(events: list[dict], rules: set[str]) -> list[tuple[float, float, str]]:
+    """Intervalos proibidos (com folga em volta), já juntando os que se encostam."""
+    ranges = []
+    for event in events:
+        if event["tipo"] != "tela preta" and event["tipo"] not in rules:
+            continue
+        before, after = MARGIN[event["tipo"]]
+        ranges.append((event["em"] - before, event.get("ate", event["em"]) + after, event["tipo"]))
+    merged: list[tuple[float, float, str]] = []
+    for low, high, kind in sorted(ranges):
+        if merged and low <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], high), merged[-1][2])
+        else:
+            merged.append((low, high, kind))
+    return merged
+
+
+def enforce(items: list[dict], ranges: list[tuple[float, float, str]]) -> tuple[list[dict], list[dict]]:
+    """Tira os intervalos proibidos dos trechos, dividindo em pedaços limpos de pelo menos 3 s."""
+    clean, removed = [], []
+    for item in items:
+        pieces = [(item["start"], item["end"])]
+        for low, high, kind in ranges:
+            if high <= item["start"] or low >= item["end"]:
+                continue
+            removed.append({"tipo": kind, "de": round(max(low, item["start"]), 2), "ate": round(min(high, item["end"]), 2)})
+            pieces = [part for a, b in pieces for part in ((a, min(b, low)), (max(a, high), b)) if part[1] > part[0]]
+        pieces = [(a, b) for a, b in pieces if b - a >= MIN_PIECE]
+        for number, (a, b) in enumerate(pieces):
+            clean.append({**item, "start": round(a, 2), "end": round(b, 2),
+                          **({} if number == 0 else {"transition": "corte"})})
+    return clean, removed

@@ -20,4 +20,4 @@ def test_etapas_do_progresso():
     job = Job("Analisando", ANALYSIS_STEPS)
     job.report(0.4, "Zoom no trecho 1")
     states = [state for _, state in job.step_states()]
-    assert states == ["feito", "feito", "agora", "falta", "falta"]
+    assert states == ["feito", "feito", "agora", "falta", "falta", "falta"]

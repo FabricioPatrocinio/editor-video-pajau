@@ -26,6 +26,8 @@ class Candidate:
     # Quando preenchido, `previews` são fotos a cada poucos segundos e estes são os segundos de cada uma.
     frame_times: list[float] = field(default_factory=list)
     description: str = ""
+    # Intervalos medidos no vídeo que o pedido proíbe (golpe sofrido, morte, tela preta).
+    forbidden: list[dict] = field(default_factory=list)
 
 
 def _focus(value) -> float:
@@ -57,6 +59,8 @@ class ReviewPlan:
     provider: str
     usage: str
     publication: dict = field(default_factory=dict)
+    removed: list[dict] = field(default_factory=list)   # pedaços cortados à força pelas regras do pedido
+    warnings: list[str] = field(default_factory=list)
 
 
 def _clock(seconds: float) -> str:
@@ -90,6 +94,7 @@ def _request_parts(
                 "sinais": {name: round(value, 2) for name, value in sorted(candidate.signals.items()) if value > 0},
                 "transcricao": candidate.transcript or None,
                 **({"o_que_e": candidate.description} if candidate.description else {}),
+                **({"proibido_pelo_pedido": candidate.forbidden} if candidate.forbidden else {}),
             }
             for candidate in sorted(candidates, key=lambda item: item.start)
         ],

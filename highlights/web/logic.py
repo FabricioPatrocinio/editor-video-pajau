@@ -188,7 +188,8 @@ def load_review(folder: Path) -> dict:
     review = {"items": items, "kept": list(range(len(items))), "aspect": "16:9", "duration": 10, "shorts": {},
               "hook": (plan.get("publication") or {}).get("hook", ""),
               "summary": plan.get("summary", ""), "usage": plan.get("usage", ""),
-              "publication": plan.get("publication") or {}}
+              "publication": plan.get("publication") or {}, "removed": plan.get("removidos") or [],
+              "warnings": plan.get("avisos") or []}
     save_review(folder, review)
     return review
 
