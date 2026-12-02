@@ -16,8 +16,13 @@ from .providers import ImagePart, TextPart, get_provider
 COVER_PROMPT = f"""\
 Você é designer de capas (thumbnails) de vídeos de jogos no YouTube, das que fazem as pessoas clicarem.
 A imagem tem cenas numeradas de um vídeo. Monte as 3 melhores capas:
-- Cena: assunto claro e grande (rosto, personagem ou boss em destaque), momento de impacto, cores fortes.
-  Evite cena confusa, escura, borrada, com menu ou interface tomando a tela. Cada capa com uma cena diferente.
+- Cena: UM assunto que se reconhece num segundo, mesmo do tamanho de um selo: o personagem ou o boss inteiro (ou da
+  cintura para cima), em pose forte, separado do fundo. Fundo simples ganha de fundo cheio. Rosto, armadura, arma
+  erguida, boss de frente encarando funcionam muito. Prefira o instante logo antes ou depois do golpe, quando dá para
+  ver quem é quem.
+- Recuse: close em que não se entende o que é, explosão ou clarão cobrindo o assunto, borrão de movimento, personagem
+  pequeno e longe, tela azul ou preto e branco de efeito, menu. Cada capa com uma cena e um assunto diferentes
+  (por exemplo: uma do herói, uma do boss, uma dos dois frente a frente).
 - "text": 2 a 4 palavras em português do Brasil, que despertem curiosidade ou emoção sem mentir
   e sem repetir o título. Capa boa tem pouco texto.
 - "side": onde vai o texto, "esquerda", "direita" ou "baixo", sempre do lado oposto ao assunto,
@@ -57,9 +62,16 @@ COVER_JSON = ('Responda só com JSON: {"covers": [{"number": 1, "text": "...", "
               '"color": "amarelo", "font": "anton", "why": "..."}]}')
 
 
+VERTICAL = """
+ATENÇÃO, a capa é VERTICAL (9:16): do recorte sobra só um terço da largura da foto, centrado em "focus". Escolha cena em
+que o assunto inteiro cabe nessa faixa e ponha "focus" exatamente no centro dele. Dois personagens afastados não cabem.
+O texto fica embaixo: o rosto ou o principal precisa estar na metade de cima.
+"""
+
+
 def scenes_sheet(scenes: list[dict], output: Path) -> Path:
     """Folha única com as cenas numeradas (4 por linha), para a IA ver tudo numa imagem só."""
-    columns, width, height = 4, 320, 180
+    columns, width, height = 4, 392, 220
     rows = (len(scenes) + columns - 1) // columns
     sheet = Image.new("RGB", (columns * width, rows * height), (0, 0, 0))
     draw = ImageDraw.Draw(sheet)
@@ -73,14 +85,15 @@ def scenes_sheet(scenes: list[dict], output: Path) -> Path:
     return output
 
 
-def pick_covers(scenes: list[dict], folder: Path, context: str) -> tuple[list[dict], str]:
+def pick_covers(scenes: list[dict], folder: Path, context: str, aspect: str = "16:9") -> tuple[list[dict], str]:
     """Devolve as ideias de capa (com o segundo da cena) e o texto de uso de tokens."""
     settings = load_ai_settings()
     usage_ledger.ensure_budget(settings.daily_limit_usd)
     sheet = scenes_sheet(scenes, folder / "folha.jpg")
     parts = [TextPart(f"Sobre o vídeo: {context or 'gameplay'}\nCenas numeradas de 1 a {len(scenes)}:"),
              ImagePart(sheet)]
-    result, usage = get_provider(settings).generate_plan(COVER_PROMPT, parts, COVER_SCHEMA, COVER_JSON)
+    result, usage = get_provider(settings).generate_plan(
+        COVER_PROMPT + (VERTICAL if aspect == "9:16" else ""), parts, COVER_SCHEMA, COVER_JSON)
     usage_ledger.record(usage)
     ideas, used = [], set()
     for raw in result.get("covers", []):
@@ -93,7 +106,7 @@ def pick_covers(scenes: list[dict], folder: Path, context: str) -> tuple[list[di
             continue
         used.add(number)
         ideas.append({**{k: raw.get(k) for k in ("text", "side", "focus", "color", "font", "why")},
-                      "time": scene["time"]})
+                      "time": scene["time"], "seen": True})
         if len(ideas) == 3:
             break
     return ideas, usage.text

@@ -21,9 +21,9 @@ from ..export.shorts import CORNERS, load_settings, preview_frame, save_settings
 from ..export.transitions import TRANSITIONS, make_preview
 from . import jobs
 from .logic import (DURATION, TRANSITION_NAMES, ai_label, briefing, clean_path, friendly_reason,
-                    kept_items, live_dir, load_review, new_cut, parse_intervals, previous_lives, project_dir,
+                    add_item, kept_items, live_dir, load_review, new_cut, parse_intervals, previous_lives, project_dir,
                     publication_parts, web_name,
-                    save_review, target_seconds, time_text, total_seconds)
+                    save_review, swap_item, target_seconds, time_text, total_seconds)
 
 HERE = Path(__file__).resolve().parent
 app = FastAPI(title="Pajau", docs_url=None, redoc_url=None)
@@ -231,16 +231,18 @@ def progress_state(request: Request, job_id: str):
 def _review_context(folder: Path, review: dict, selected: int) -> dict:
     kept = kept_items(review)
     return {"name": web_name(folder), "review": review, "selected": selected, "kept_count": len(kept),
-            "kept_time": time_text(total_seconds(kept)), "transitions": list(TRANSITIONS)}
+            "kept_time": time_text(total_seconds(kept)), "transitions": list(TRANSITIONS),
+            "spares": [(i, item) for i, item in enumerate(review["items"]) if item.get("reserva")]}
 
 
 @app.get("/conferir/{name}", response_class=HTMLResponse)
-def review_page(request: Request, name: str):
+def review_page(request: Request, name: str, trecho: int = 0):
     folder = folder_of(name)
     review = load_review(folder)
     from ..pipeline import video_path
     missing = not Path(video_path(folder)).exists()
-    return page(request, "conferir.html", step=2, missing=missing, **_review_context(folder, review, 0))
+    return page(request, "conferir.html", step=2, missing=missing,
+                **_review_context(folder, review, trecho if 0 <= trecho < len(review["items"]) else 0))
 
 
 @app.post("/conferir/{name}/religar")
@@ -258,7 +260,7 @@ def relink(name: str, caminho: str = Form("")):
 def thumbnail(name: str, index: int):
     folder = folder_of(name)
     item = load_review(folder)["items"][index]
-    path = folder / "miniaturas" / f"{index}-{item['start']:.0f}-{item['end']:.0f}.jpg"
+    path = folder / "miniaturas" / f"{item['start']:.1f}-{item['end']:.1f}.jpg"
     if not path.exists():
         from ..pipeline import video_path
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -266,14 +268,22 @@ def thumbnail(name: str, index: int):
         subprocess.run([shutil.which("ffmpeg") or "ffmpeg", "-y", "-v", "error", "-ss", f"{middle:.2f}", "-i",
                         video_path(folder), "-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "4", str(path)],
                        check=True)
-    return FileResponse(path, headers={"Cache-Control": "max-age=3600"})
+    return FileResponse(path, headers={"Cache-Control": "no-cache"})  # o trecho desta posição pode ser trocado
 
 
 def _player(request: Request, folder: Path, review: dict, index: int) -> HTMLResponse:
     from ..pipeline import video_path
     item = review["items"][index]
-    clip = folder / "previas" / f"{item['id']}-{item['start']:.0f}-{item['end']:.0f}.mp4"
-    preview = make_preview(video_path(folder), item["start"], item["end"], clip)
+    stem = f"{item['start']:.1f}-{item['end']:.1f}"
+    if review.get("aspect") == "9:16":  # a prévia do Short é o Short: vertical e com o enquadramento escolhido
+        import hashlib
+
+        from ..export.shorts import preview_clip
+        look = hashlib.sha1(json.dumps([review.get("shorts"), item.get("focus")], sort_keys=True).encode()).hexdigest()[:8]
+        preview = preview_clip(video_path(folder), item["start"], item["end"], review.get("shorts") or {},
+                               float(item.get("focus", 0.5)), folder / "previas" / f"short-{stem}-{look}.mp4")
+    else:
+        preview = make_preview(video_path(folder), item["start"], item["end"], folder / "previas" / f"{stem}.mp4")
     context = {**_review_context(folder, review, index), "item": item, "index": index,
                "preview_url": file_url(folder, preview)}
     return templates.TemplateResponse(request, "_player.html", context)
@@ -295,6 +305,30 @@ def toggle_clip(request: Request, name: str, index: int):
     save_review(folder, review)
     context = {**_review_context(folder, review, index), "item": review["items"][index], "index": index}
     return templates.TemplateResponse(request, "_clip.html", {**context, "oob": True})
+
+
+@app.post("/conferir/{name}/trecho/{index}/trocar")
+def swap_clip(name: str, index: int, por: int = Form(...)):
+    folder = folder_of(name)
+    review = load_review(folder)
+    try:
+        swap_item(review, index, por)
+    except IndexError:
+        raise HTTPException(400, "Essa troca não é possível.")
+    save_review(folder, review)
+    return RedirectResponse(f"/conferir/{quote(name)}?trecho={index}", status_code=303)
+
+
+@app.post("/conferir/{name}/trecho/{index}/incluir")
+def include_clip(name: str, index: int):
+    folder = folder_of(name)
+    review = load_review(folder)
+    try:
+        place = add_item(review, index)
+    except IndexError:
+        raise HTTPException(400, "Esse trecho não é uma reserva.")
+    save_review(folder, review)
+    return RedirectResponse(f"/conferir/{quote(name)}?trecho={place}", status_code=303)
 
 
 @app.post("/conferir/{name}/trecho/{index}/ajustar", response_class=HTMLResponse)

@@ -22,7 +22,7 @@ DURATION = {
     "9:16": {"unit": "s", "value": 45, "min": 5, "max": 180,
              "hint": "Sugestão: 30 a 60 s. Shorts curtos são vistos até o fim com mais frequência."},
 }
-TRANSITION_NAMES = {"corte": "Corte seco", "fade": "Dissolver", "fade_preto": "Escurecer", "deslizar": "Deslizar"}
+TRANSITION_NAMES = {"corte": "Corte seco", "zoom": "Zoom rápido", "flash": "Flash", "chicote": "Chicote (borrão)", "fade": "Dissolver", "fade_preto": "Escurecer", "deslizar": "Deslizar"}
 
 
 def time_text(seconds: float) -> str:
@@ -185,7 +185,8 @@ def load_review(folder: Path) -> dict:
             pass
     plan = json.loads((folder / "ia-plan.json").read_text(encoding="utf-8"))
     items = [_plan_item(raw) for raw in plan.get("approved", [])]
-    review = {"items": items, "kept": list(range(len(items))), "aspect": "16:9", "duration": 10, "shorts": {},
+    spare = [{**_plan_item(raw), "reserva": True} for raw in plan.get("reservas", [])]
+    review = {"items": items + spare, "kept": list(range(len(items))), "aspect": "16:9", "duration": 10, "shorts": {},
               "hook": (plan.get("publication") or {}).get("hook", ""),
               "summary": plan.get("summary", ""), "usage": plan.get("usage", ""),
               "publication": plan.get("publication") or {}, "removed": plan.get("removidos") or [],
@@ -196,6 +197,33 @@ def load_review(folder: Path) -> dict:
 
 def save_review(folder: Path, review: dict) -> None:
     (folder / "revisao.json").write_text(json.dumps(review, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def swap_item(review: dict, index: int, spare: int) -> None:
+    """Põe uma reserva no lugar de um trecho (mesma posição e transição). O trecho tirado vira reserva."""
+    items = review["items"]
+    if not (0 <= index < len(items) and 0 <= spare < len(items)) or items[index].get("reserva") or \
+            not items[spare].get("reserva"):
+        raise IndexError("troca inválida")
+    out, new = items[index], items[spare]
+    items[index] = {**new, "reserva": False, "transition": out["transition"]}
+    items[spare] = {**out, "reserva": True}
+    review["kept"] = sorted(set(review["kept"]) | {index})
+
+
+def add_item(review: dict, spare: int) -> int:
+    """Inclui uma reserva a mais no vídeo, na ordem da live, sem tirar o último trecho do final."""
+    items = review["items"]
+    if not 0 <= spare < len(items) or not items[spare].get("reserva"):
+        raise IndexError("não é reserva")
+    on = [id(items[i]) for i in review["kept"]]
+    item = {**items.pop(spare), "reserva": False}
+    main = [i for i, other in enumerate(items) if not other.get("reserva")]
+    place = next((i for i in main if items[i]["start"] > item["start"]), len(main))
+    place = min(place, max(0, len(main) - 1))
+    items.insert(place, item)
+    review["kept"] = [i for i, other in enumerate(items) if id(other) in on or other is item]
+    return place
 
 
 def kept_items(review: dict) -> list[dict]:

@@ -46,9 +46,12 @@ def _lines(text: str) -> list[str]:
 
 
 def _grade(image: Image.Image) -> Image.Image:
-    image = ImageEnhance.Contrast(image).enhance(1.22)
-    image = ImageEnhance.Color(image).enhance(1.4)
-    image = ImageEnhance.Brightness(image).enhance(1.1)
+    """Cores mais vivas, com menos força em foto que já é clara ou colorida (senão a ação vira um borrão estourado)."""
+    small = np.asarray(image.resize((64, 64)), dtype=float)
+    busy = min(1.0, (small.mean() / 255) + (small.max(axis=2) - small.min(axis=2)).mean() / 255)
+    image = ImageEnhance.Contrast(image).enhance(1.24 - 0.2 * busy)
+    image = ImageEnhance.Color(image).enhance(1.45 - 0.45 * busy)
+    image = ImageEnhance.Brightness(image).enhance(1.15 - 0.15 * busy)
     return image.filter(ImageFilter.UnsharpMask(radius=2, percent=90, threshold=2))
 
 
@@ -72,14 +75,13 @@ def render_cover(frame: Path, text: str, output: Path, aspect: str = "16:9", fon
     side = side if side in SIDES else "direita"
     if aspect == "9:16":
         side = "baixo"
-    # Zoom leve na ação: o assunto fica do lado oposto ao texto.
-    base = ImageOps.fit(Image.open(frame).convert("RGB"), (width, height), Image.LANCZOS,
-                        centering=(max(0.0, min(1.0, focus)), 0.5))
-    zoom = 1.15
-    crop_w, crop_h = int(width / zoom), int(height / zoom)
-    x = int(max(0, min(width - crop_w, focus * width - crop_w / 2)))
-    image = _grade(base.crop((x, (height - crop_h) // 2, x + crop_w, (height + crop_h) // 2)).resize((width, height),
-                                                                                                    Image.LANCZOS))
+    # Recorte centrado no assunto, com um leve zoom que tira a interface do jogo das bordas.
+    photo = Image.open(frame).convert("RGB")
+    crop_h = photo.height / (1.14 if aspect == "9:16" else 1.15)
+    crop_w = min(photo.width, crop_h * width / height)
+    x = max(0.0, min(photo.width - crop_w, focus * photo.width - crop_w / 2))
+    y = (photo.height - crop_h) / 2
+    image = _grade(photo.crop((int(x), int(y), int(x + crop_w), int(y + crop_h))).resize((width, height), Image.LANCZOS))
     image = Image.composite(Image.new("RGB", (width, height), BLACK), image, _shade(width, height, side))
 
     lines = _lines(" ".join(text.split()))
@@ -142,7 +144,7 @@ def sharpest_near(video: str | Path, seconds: float, items: list[dict], window: 
     with tempfile.TemporaryDirectory() as tmp:
         ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
         subprocess.run([ffmpeg, "-v", "error", "-ss", f"{low:.2f}", "-t", f"{high - low:.2f}", "-i", str(video),
-                        "-vf", "fps=4,scale=320:-2", "-q:v", "4", f"{tmp}/q-%02d.jpg"], check=True)
+                        "-vf", "fps=4:round=up,scale=320:-2", "-q:v", "4", f"{tmp}/q-%02d.jpg"], check=True)
         frames = sorted(Path(tmp).glob("q-*.jpg"))
         if not frames:
             return seconds
@@ -173,7 +175,8 @@ def make_covers(video: str | Path, ideas: list[dict], items: list[dict], folder:
                  for i in items[:3]]
     covers = []
     for number, idea in enumerate(ideas[:3], 1):
-        seconds = sharpest_near(video, _scene_time(idea.get("time"), items), items)
+        # A foto que a IA viu é a que vale; só procura um quadro mais nítido bem colado nela.
+        seconds = sharpest_near(video, _scene_time(idea.get("time"), items), items, 0.3 if idea.get("seen") else 1.5)
         frame = grab_frame(video, seconds, folder / f"cena-{number}.jpg")
         style = _style(idea)
         path = render_cover(frame, str(idea.get("text", "")), folder / f"capa-{number}.jpg", aspect, **style)
@@ -223,7 +226,7 @@ def _frame_scores(path: Path) -> tuple[float, float, float, float, "np.ndarray"]
     return laplace.var(), colorful, gray.std(), gray.mean(), small
 
 
-def scene_candidates(video: str | Path, items: list[dict], folder: Path, count: int = 12) -> list[dict]:
+def scene_candidates(video: str | Path, items: list[dict], folder: Path, count: int = 24) -> list[dict]:
     """As cenas mais chamativas dos trechos do vídeo: nítidas, coloridas, com contraste e sem repetir.
     Tudo medido no seu PC, sem IA."""
     import numpy as np
@@ -234,9 +237,9 @@ def scene_candidates(video: str | Path, items: list[dict], folder: Path, count: 
     frames: list[tuple[float, Path, int]] = []
     for number, item in enumerate(items):
         duration = max(1.0, item["end"] - item["start"])
-        step = max(1.0, duration / 30)  # até 30 fotos por trecho
+        step = max(0.5, duration / 40)  # até 40 fotos por trecho
         subprocess.run([ffmpeg, "-v", "error", "-y", "-ss", f"{item['start']:.2f}", "-t", f"{duration:.2f}",
-                        "-i", str(video), "-vf", f"fps=1/{step:.3f},scale=320:-2", "-q:v", "4",
+                        "-i", str(video), "-vf", f"fps=1/{step:.3f}:round=up,scale=320:-2", "-q:v", "4",
                         str(folder / f"cena-{number:02d}-%03d.jpg")], check=True)
         for index, path in enumerate(sorted(folder.glob(f"cena-{number:02d}-*.jpg"))):
             frames.append((item["start"] + index * step, path, number))
@@ -250,7 +253,9 @@ def scene_candidates(video: str | Path, items: list[dict], folder: Path, count: 
     for i, d in enumerate(data):
         brightness = d[3]
         penalty = max(0.0, 50 - brightness) / 25 + max(0.0, brightness - 215) / 25  # escuro ou estourado demais
-        scores.append(0.4 * sharp[i] + 0.3 * color[i] + 0.3 * contrast[i] - penalty)
+        # Só tira o que é ruim (borrado, escuro, estourado). Qual cena é boa, quem julga é a IA ou você: premiar
+        # detalhe e contraste trazia explosão e chão cheio de coisa em vez do personagem.
+        scores.append(0.6 * min(sharp[i], 0.6) + 0.2 * color[i] - penalty)
 
     # Reveza entre os trechos (a melhor de cada um, depois a 2ª melhor...), para não vir tudo da mesma luta.
     queues = [[int(i) for i in np.argsort(scores)[::-1] if frames[i][2] == number] for number in range(len(items))]
@@ -261,7 +266,7 @@ def scene_candidates(video: str | Path, items: list[dict], folder: Path, count: 
                 i = queue.pop(0)
                 time, thumb = frames[i][0], data[i][4]
                 # Sem repetir: longe no tempo e visualmente diferente das já escolhidas.
-                if not any(abs(time - frames[j][0]) < 4 or np.abs(thumb - data[j][4]).mean() < 10 for j in chosen):
+                if not any(abs(time - frames[j][0]) < 0.9 or np.abs(thumb - data[j][4]).mean() < 8 for j in chosen):
                     chosen.append(i)
                     break
             if len(chosen) == count:

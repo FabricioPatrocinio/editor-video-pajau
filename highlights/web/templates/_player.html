@@ -1,9 +1,20 @@
-<div class="player mb-3"><video src="{{ preview_url }}" controls autoplay playsinline></video></div>
+<div class="player mb-3{% if review.aspect == '9:16' %} vertical{% endif %}"><video src="{{ preview_url }}" controls autoplay playsinline></video></div>
 <div class="d-flex justify-content-between align-items-baseline flex-wrap gap-2">
   <h5 class="fw-bold mb-1">{{ item.chapter or item.kind }}</h5>
   <small class="muted">{{ time_text(item.start) }} → {{ time_text(item.end) }} · {{ (item.end - item.start)|round|int }} s</small>
 </div>
-<p class="mb-2"><b>Por que entrou:</b> {{ friendly_reason(item.reason) }}</p>
+<p class="mb-2"><b>{{ "Por que é uma opção" if item.reserva else "Por que entrou" }}:</b> {{ friendly_reason(item.reason) }}</p>
+{% if review.aspect == "9:16" %}<p class="small muted mb-2">É assim que fica no Short. A legenda e o gancho entram ao gerar.</p>{% endif %}
+{% if spares and not item.reserva %}
+<div class="label mt-3 mb-2">🔁 Não gostou? Ponha outro no lugar</div>
+<form method="post" action="/conferir/{{ quote(name) }}/trecho/{{ index }}/trocar" class="swap mb-3">
+  {% for i, spare in spares %}
+  <button name="por" value="{{ i }}" title="{{ friendly_reason(spare.reason) }}">
+    <img src="/conferir/{{ quote(name) }}/miniatura/{{ i }}.jpg" alt=""><span>{{ spare.chapter or spare.kind }} · {{ (spare.end - spare.start)|round|int }} s</span>
+  </button>
+  {% endfor %}
+</form>
+{% endif %}
 <details class="pj-details">
   <summary>✂️ Ajustar início, fim e transição</summary>
   <div class="d-flex flex-wrap gap-2 mt-3">

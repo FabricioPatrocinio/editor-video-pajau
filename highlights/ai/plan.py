@@ -59,6 +59,7 @@ class ReviewPlan:
     provider: str
     usage: str
     publication: dict = field(default_factory=dict)
+    reserves: list[PlanItem] = field(default_factory=list)  # outras opções, para trocar no Conferir
     removed: list[dict] = field(default_factory=list)   # pedaços cortados à força pelas regras do pedido
     warnings: list[str] = field(default_factory=list)
 
@@ -129,9 +130,14 @@ def _request_parts(
 
 
 def _validate(result: dict, candidates: list[Candidate], target_duration: float) -> list[PlanItem]:
-    by_id = {candidate.id: candidate for candidate in candidates}
     raw_items = result.get("approved", result.get("aprovados", [])) or []
     raw_items = sorted(raw_items, key=lambda raw: (int(raw.get("order", 999) or 999)))
+    return _items(raw_items, candidates, target_duration, [])
+
+
+def _items(raw_items: list[dict], candidates: list[Candidate], target_duration: float,
+           taken: list[PlanItem]) -> list[PlanItem]:
+    by_id = {candidate.id: candidate for candidate in candidates}
 
     plan: list[PlanItem] = []
     total = 0.0
@@ -150,11 +156,12 @@ def _validate(result: dict, candidates: list[Candidate], target_duration: float)
             start, end, confidence = candidate.start, candidate.end, 0.5
         start = max(candidate.start, min(candidate.end, start))
         end = max(start, min(candidate.end, end))
-        if end - start < 3:
-            start, end = candidate.start, candidate.end
+        if end - start < 3:  # curto demais: completa até 3 s, sem sair do candidato
+            end = min(candidate.end, start + 3)
+            start = max(candidate.start, end - 3)
         if total + (end - start) > limit:
             continue
-        if any(start < item.end and item.start < end for item in plan):
+        if any(start < item.end and item.start < end for item in plan + taken):
             continue  # sobreposto a um pedaço já aprovado
         plan.append(PlanItem(
             id=candidate_id,
@@ -181,8 +188,11 @@ def prepare_request(
 
 
 def plan_from_result(result: dict, ranked: list[Candidate], target_duration: float, provider: str, usage: str) -> ReviewPlan:
+    items = _validate(result, ranked, target_duration)
+    spare = [raw for raw in result.get("reservas") or [] if isinstance(raw, dict)]
     return ReviewPlan(
-        items=_validate(result, ranked, target_duration),
+        items=items,
+        reserves=_items(spare, ranked, target_duration, items)[:5],
         rejected=[dict(item) for item in result.get("rejected", []) if isinstance(item, dict)],
         summary=str(result.get("summary", "")),
         provider=provider,

@@ -23,8 +23,10 @@ def test_entende_o_que_o_pedido_proibe(avoid, request_text, expected):
 def test_barra_que_some_nao_e_morte():
     series = lambda *values: [(i * 0.25, v) for i, v in enumerate(values)]
     assert health.events(series(.9, .9, 0, 0, 0, 0, 0, 0, 0, 0, .9, .9)) == {"golpes": [], "mortes": []}
-    assert health.events(series(1, 1, 1, .9, .8, .7, .7, .7))["golpes"] == [0.75]
-    assert health.events(series(.4, .4, .2, .2, 0, 0, 0))["mortes"] == [1.0]
+    hits = health.events(series(1, 1, 1, 1, .9, .8, .7, .7, .7, .7))["golpes"]
+    assert len(hits) == 1 and 0.75 <= hits[0] <= 1.5
+    assert health.events(series(*[.2] * 10, *[0] * 12, *[1] * 6))["mortes"] == [2.5]      # vida baixa, some e renasce cheia
+    assert health.events(series(*[.88] * 10, .03, *[0] * 12, *[.88] * 6))["mortes"] == []  # golpe especial apaga a barra
 
 
 def test_corta_o_proibido_e_descarta_sobras():
@@ -60,6 +62,7 @@ def test_plano_da_ia_que_desobedece_e_corrigido(live, monkeypatch):
 
     monkeypatch.setattr(pipeline, "build_review_plan", disobedient)
     monkeypatch.setattr(pipeline, "log_run", lambda *a, **k: None)
+    monkeypatch.setenv("PAJAU_FISCAL", "false")
     plan = pipeline.plan_with_ai(live, [Candidate("a", 0.0, 20.0, 1.0, [])], "lutas sem tomar dano", "", 45, "9:16")
     assert {e["motivo"] for e in seen} == {"golpe sofrido", "tela preta"}  # a IA foi avisada antes
     for item in plan.items:
@@ -71,3 +74,42 @@ def test_plano_da_ia_que_desobedece_e_corrigido(live, monkeypatch):
 def test_sem_proibicao_de_dano_so_tira_tela_preta(live):
     ranges, notes = rules.measure(live, live / "live.mp4", [(0.0, 20.0)], set())
     assert [kind for *_, kind in ranges] == ["tela preta"] and not notes
+
+
+def test_caixa_curta_ainda_ve_golpe_com_a_vida_alta(live):
+    """A barra foi achada com a vida pela metade: a queda de 100% para 60% não pode passar batida."""
+    short = {**BAR, "w": 0.15}
+    hits = health.events(health.measure_fill(live / "live.mp4", 0, 13, short))["golpes"]
+    assert len(hits) == 1 and abs(hits[0] - 8) < 0.5
+
+
+def test_tela_preta_pedida_nao_e_cortada(live):
+    assert rules.asks_for_black("no final a ultimate em que a tela fica preta")
+    assert not rules.asks_for_black("sem tela preta") and not rules.asks_for_black("melhores lutas")
+    assert rules.measure(live, live / "live.mp4", [(0.0, 20.0)], set(), keep_black=True)[0] == []
+
+
+def test_fiscal_corta_o_que_a_barra_nao_mostra_e_reserva_repoe(live, monkeypatch):
+    from highlights import pipeline
+    from highlights.ai import check
+    item = lambda a, b: PlanItem("a", a, b, True, "x", 1.0, "luta")
+    monkeypatch.setattr(pipeline, "build_review_plan", lambda *a, **k: ReviewPlan(
+        [item(0, 7), item(16, 20)], [], "", "t", "", reserves=[item(10, 13.5)]))
+    monkeypatch.setattr(pipeline, "log_run", lambda *a, **k: None)
+    monkeypatch.setattr(check, "find_violations", lambda video, windows, *a: (
+        [{"tipo": "golpe sofrido", "de": 3.0, "ate": 6.8, "o_que": "arremessado"}], "uso"))
+    plan = pipeline.plan_with_ai(live, [Candidate("a", 0.0, 20.0, 1.0, [])], "luta", "golpes sofridos", 20, "9:16")
+    # 0–7 foi todo cortado (sobra curta); a reserva entra antes do final, que fica no lugar e com transição viva.
+    assert [(i.start, i.end) for i in plan.items] == [(10, 13.5), (16, 20)] and not plan.reserves
+    assert plan.items[1].transition == "zoom" and plan.removed[0]["tipo"] == "golpe sofrido"
+
+
+def test_relogio_das_fotos(tmp_path):
+    """A foto marcada como segundo t tem que mostrar o segundo t (antes mostrava t + metade do intervalo)."""
+    from PIL import Image
+    from highlights.analysis.frames import sample_frames
+    video = tmp_path / "v.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=64x36:r=20", "-vf",
+                    "format=gray,geq=lum='20+10*floor(T)'", "-t", "20", str(video)], check=True)
+    for t, photo in sample_frames(video, tmp_path / "f", 4):
+        assert abs(Image.open(photo).convert("L").getpixel((30, 10)) - (20 + 10 * t)) <= 5

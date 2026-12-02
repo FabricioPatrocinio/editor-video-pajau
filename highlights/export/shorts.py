@@ -91,7 +91,7 @@ def track_action(video: str | Path, start: float, end: float, prior: float = 0.5
     """
     ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
     raw = subprocess.run([ffmpeg, "-v", "error", "-ss", f"{max(0.0, start):.3f}", "-t", f"{max(0.5, end - start):.3f}",
-                          "-i", str(video), "-vf", f"fps={fps},scale=160:90,format=gray", "-f", "rawvideo", "-"],
+                          "-i", str(video), "-vf", f"fps={fps}:round=up,scale=160:90,format=gray", "-f", "rawvideo", "-"],
                          capture_output=True, check=True).stdout
     frames = np.frombuffer(raw, dtype=np.uint8)
     if frames.size < 160 * 90 * 2:
@@ -328,4 +328,22 @@ def preview_frame(video: str | Path, seconds: float, settings: dict, output: Pat
     subprocess.run([ffmpeg, "-y", "-v", "error", "-ss", f"{max(0.0, seconds):.2f}", "-i", str(video),
                     "-filter_complex", vertical_graph(width, height, settings, focus, track), "-map", "[v]",
                     "-frames:v", "1", "-q:v", "3", str(output)], check=True)
+    return output
+
+
+def preview_clip(video: str | Path, start: float, end: float, settings: dict, focus: float, output: Path) -> Path:
+    """Prévia do trecho como ele fica no Short: vertical, com o layout, o zoom e o enquadramento de verdade.
+    Sem legenda e gancho, que entram só ao gerar."""
+    if output.exists():
+        return output
+    output.parent.mkdir(parents=True, exist_ok=True)
+    width, height = video_size(video)
+    settings = with_camera(video, settings)
+    track = track_action(video, start, end, focus) if settings["follow"] else None
+    graph = vertical_graph(width, height, settings, focus, track)[:-3] + "[full];[full]scale=540:960[v]"
+    ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+    subprocess.run([ffmpeg, "-y", "-v", "error", "-ss", f"{start:.2f}", "-t", f"{end - start:.2f}", "-i", str(video),
+                    "-filter_complex", graph, "-map", "[v]", "-map", "0:a?", "-c:v", "libx264", "-preset", "ultrafast",
+                    "-crf", "27", "-fpsmax", "30", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(output)],
+                   check=True)
     return output

@@ -28,7 +28,7 @@ def sample_frames(
     fast=True decodifica só quadros-chave: muito mais rápido para a live inteira,
     com precisão de ~1–2 s, suficiente para o mapa.
     """
-    index_file = out_dir / "frames.json"
+    index_file = out_dir / "fotos-v2.json"  # v2: antes a foto "t" mostrava t + metade do intervalo
     if index_file.exists():
         return [(t, Path(p)) for t, p in json.loads(index_file.read_text(encoding="utf-8"))]
 
@@ -42,7 +42,8 @@ def sample_frames(
     if duration is not None:
         command += ["-t", f"{duration:.2f}"]
     command += [
-        "-vf", f"fps=1/{interval},scale={width}:-2", "-fps_mode", "vfr", "-q:v", "5",
+        # round=up: a foto i é exatamente a do segundo i * interval (o padrão pega metade do intervalo adiante).
+        "-vf", f"fps=1/{interval}:round=up,scale={width}:-2", "-fps_mode", "vfr", "-q:v", "5",
         str(out_dir / "f_%05d.jpg"),
     ]
     subprocess.run(command, check=True)
