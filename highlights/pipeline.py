@@ -194,7 +194,8 @@ def find_segments_with_map(
         return output, [], live_map.get("resumo", "")
 
     total = sum(end - start for start, end, _ in chosen)
-    step = max(4.0, round(total / 300))  # ~300 fotos no total para o zoom
+    # Até ~300 fotos no total para o zoom; em Short, uma a cada 2 s, porque os trechos são curtos.
+    step = max(2.0 if target_duration <= 300 else 4.0, round(total / 300))
     candidates = []
     for index, (start, end, description) in enumerate(chosen, 1):
         progress(0.35 + 0.3 * index / len(chosen), f"Zoom no trecho {index} de {len(chosen)}: {description[:60]}")
@@ -237,10 +238,52 @@ def muted_warning(output: Path) -> str:
     return f"⚠️ A live original não tem áudio em: {ranges}. Os cortes nesses trechos sairão mudos. "
 
 
+def _inspect(output: Path, clean: list[dict], spare: list[dict], avoid: str, briefing: str, plan: ReviewPlan,
+             warnings: list[str]) -> tuple[list[dict], list[dict]]:
+    """O fiscal (ai/check.py): olha os trechos escolhidos e as reservas a 4 fotos por segundo e corta o proibido."""
+    from .ai import check
+    from .analysis import rules as guard
+    seconds = lambda items: sum(item["end"] - item["start"] for item in items)
+    if seconds(clean) > check.MAX_SECONDS:
+        warnings.append("⚠️ Vídeo longo demais para a conferência quadro a quadro: confira se sobrou algo do Ignorar.")
+        return clean, spare
+    checked = []  # reservas que cabem na conferência; as outras ficam de fora, para não oferecer trecho sem conferir
+    for item in spare:
+        if seconds(clean) + seconds(checked) + item["end"] - item["start"] <= check.MAX_SECONDS:
+            checked.append(item)
+    folder = output / "fiscal"
+    try:
+        found, usage = check.find_violations(video_path(output), [(i["start"], i["end"]) for i in clean + checked],
+                                             avoid, briefing, folder)
+    except Exception as error:
+        warnings.append(f"⚠️ A conferência quadro a quadro falhou ({error}): confira os trechos.")
+        return clean, spare
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    warnings.append(f"Fiscal: {usage}")
+    ranges = [(f["de"] - 0.4, f["ate"] + 0.3, f["o_que"] if f["tipo"] == "outro" else f["tipo"]) for f in found]
+    clean, removed = guard.enforce(clean, ranges)
+    plan.removed += removed
+    return clean, guard.enforce(checked, ranges)[0]
+
+
+def _refill(clean: list[dict], spare: list[dict], planned: float, target: float) -> tuple[list[dict], list[dict]]:
+    """Se os cortes tiraram mais de 30% do vídeo, reservas limpas entram no lugar, em ordem da live e sem
+    mexer no último trecho (é o final que o pedido escolheu)."""
+    spare = list(spare)
+    total = lambda: sum(item["end"] - item["start"] for item in clean)
+    while spare and clean and total() < 0.7 * planned and total() + spare[0]["end"] - spare[0]["start"] <= target * 1.05:
+        item = spare.pop(0)
+        place = next((i for i, other in enumerate(clean) if other["start"] > item["start"]), len(clean))
+        clean.insert(min(place, len(clean) - 1), item)
+    return clean, spare
+
+
 def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid: str, target_duration: float,
                  aspect: str = "16:9", progress: Progress = _no_progress) -> ReviewPlan:
     """Plano da IA com as regras do pedido valendo à força (ver analysis/rules.py): o que é proibido é medido
     antes, vai para a IA evitar, e o que ainda sobrar é cortado do plano."""
+    from .ai.config import env_flag
     from .analysis import rules as guard
     started = time.monotonic()
     rules = guard.wanted(avoid, briefing)
@@ -248,18 +291,30 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
     try:
         ranges, warnings = guard.measure(
             output, video_path(output), [(c.start, c.end) for c in candidates], rules,
-            lambda done, total: progress(done / max(1, total), f"Medindo golpes e telas pretas: trecho {done + 1} de {total}"))
+            lambda done, total: progress(0.5 * done / max(1, total),
+                                         f"Medindo golpes e telas pretas: trecho {done + 1} de {total}"),
+            keep_black=guard.asks_for_black(briefing))
     except Exception as error:
         warnings = [f"⚠️ Não consegui medir os trechos ({error}): confira golpes, mortes e telas pretas."]
     for candidate in candidates:
         candidate.forbidden = [{"de": round(a, 1), "ate": round(b, 1), "motivo": kind} for a, b, kind in ranges
                                if b > candidate.start and a < candidate.end]
-    progress(1.0, "A IA está montando o vídeo…")
+    progress(0.5, "A IA está montando o vídeo…")
     plan = build_review_plan(candidates, briefing, target_duration, avoid=avoid, aspect=aspect)
+    planned = sum(item.end - item.start for item in plan.items)
     clean, plan.removed = guard.enforce([asdict(item) for item in plan.items], ranges)
+    spare, _ = guard.enforce([asdict(item) for item in plan.reserves], ranges)
+    if clean and (rules or avoid.strip()) and env_flag("PAJAU_FISCAL", True):
+        progress(0.8, "O fiscal está conferindo os trechos, quadro a quadro…")
+        clean, spare = _inspect(output, clean, spare, avoid, briefing, plan, warnings)
+    clean, spare = _refill(clean, spare, planned, target_duration)
     if plan.items and not clean:
         plan.summary = "Todos os trechos escolhidos tinham algo que o pedido manda ignorar. " + plan.summary
-    plan.items, plan.warnings = [PlanItem(**item) for item in clean], warnings
+    if aspect == "9:16":
+        from .export.transitions import lively
+        clean = lively(clean)
+    plan.items, plan.reserves = [PlanItem(**item) for item in clean], [PlanItem(**item) for item in spare]
+    plan.warnings = warnings
     write_publication(output, plan.publication, [asdict(item) for item in plan.items], aspect)
     log_run(output, candidates, plan, briefing, avoid, target_duration, time.monotonic() - started)
     (output / "ia-plan.json").write_text(json.dumps({
@@ -269,6 +324,7 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
         "summary": plan.summary,
         "usage": plan.usage,
         "approved": [asdict(item) for item in plan.items],
+        "reservas": [asdict(item) for item in plan.reserves],
         "rejected": plan.rejected,
         "publication": plan.publication,
         "removidos": plan.removed,
@@ -411,7 +467,7 @@ def make_publication_covers(output: Path, publication: dict, items: list[dict], 
             if scenes:
                 from .ai.covers_ai import pick_covers
                 titles = (publication or {}).get("titles") or []
-                picked, usage = pick_covers(scenes, folder / "cenas", titles[0] if titles else "")
+                picked, usage = pick_covers(scenes, folder / "cenas", titles[0] if titles else "", aspect)
                 if picked:
                     ideas = picked
                     notes.append(f"Capas escolhidas pela IA · {usage}")

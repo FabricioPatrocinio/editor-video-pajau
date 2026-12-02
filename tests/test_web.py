@@ -196,3 +196,32 @@ def test_varios_shorts_de_uma_vez(tmp_path, monkeypatch):
     url = finish(client.post(url + "/gerar", follow_redirects=False))
     assert client.get(url).text.count("Ver pronto") == 3
     assert all((folder / "cortes" / n / "resultado.json").exists() for n in ("01", "02", "03"))
+
+
+def test_trocar_e_incluir_reserva(project):
+    plan = json.loads((project / "ia-plan.json").read_text())
+    plan["reservas"] = [dict(plan["approved"][0], start=20.0, end=25.0, chapter="Plano B"),
+                        dict(plan["approved"][0], start=9.0, end=11.0, chapter="Plano C")]
+    (project / "ia-plan.json").write_text(json.dumps(plan))
+    client = TestClient(web.app)
+    page = client.get("/conferir/minha-live").text
+    assert "Outras opções" in page and "Gerar vídeo · 2 trechos" in page
+    assert "Ponha outro no lugar" in client.get("/conferir/minha-live/trecho/0").text
+    client.post("/conferir/minha-live/trecho/0/alternar")  # desliga e depois troca: volta ligado, no mesmo lugar
+    client.post("/conferir/minha-live/trecho/0/trocar", data={"por": "2"})
+    names = lambda: [i["chapter"] for i in logic.kept_items(logic.load_review(project))]
+    assert names() == ["Plano B", "Vitória"]
+    client.post("/conferir/minha-live/trecho/3/incluir")
+    assert names() == ["Plano C", "Plano B", "Vitória"]
+    assert client.post("/conferir/minha-live/trecho/0/trocar", data={"por": "1"}).status_code == 400
+
+
+def test_previa_do_short_e_vertical(project):
+    review = logic.load_review(project)
+    review.update(aspect="9:16", shorts={"layout": "jogo", "zoom": 35, "follow": True})
+    logic.save_review(project, review)
+    assert TestClient(web.app).get("/conferir/minha-live/trecho/0").status_code == 200
+    clip = next((project / "previas").glob("short-*.mp4"))
+    size = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+                           "-of", "csv=p=0", str(clip)], capture_output=True, text=True).stdout.strip()
+    assert size == "540,960"

@@ -72,7 +72,7 @@ Dois cliques no `Pajau.bat` (ou `make ui` no Linux/Mac). O navegador abre sozinh
 
 ![Pedido](docs/img/1-pedido.jpg)
 
-**2. Conferir** · desligue o que não quiser.
+**2. Conferir** · veja cada trecho como ele fica no vídeo. Não gostou de um? Troque por uma das outras opções ou desligue.
 
 ![Conferir](docs/img/2-conferir.jpg)
 
@@ -82,7 +82,7 @@ Dois cliques no `Pajau.bat` (ou `make ui` no Linux/Mac). O navegador abre sozinh
 
 No **Short**, o Pajau também põe um **gancho** grande no topo dos primeiros segundos, dá **zoom nas reações**, acha a sua **facecam** sozinho e faz **até 5 Shorts de uma vez**.
 
-**O que você manda ignorar é cortado de verdade.** Se o pedido diz "sem tomar dano" ou "sem mortes", o Pajau mede a barra de vida no vídeo e tira esses momentos, mesmo que o vídeo fique mais curto. Telas pretas saem sempre.
+**O que você manda ignorar é cortado de verdade.** Se o pedido diz "sem tomar dano" ou "sem mortes", o Pajau mede a barra de vida e, depois, um **fiscal** confere os trechos escolhidos a 4 fotos por segundo. O que for proibido sai, mesmo que o vídeo fique mais curto. Telas pretas também saem, a não ser que você peça por elas.
 
 Quer outro vídeo da mesma live? Em **📂 Suas lives**, clique em **➕ Novo vídeo desta live**: a IA reaproveita o que já viu e sai bem mais barato.
 
@@ -102,6 +102,7 @@ A IA nunca assiste ao vídeo: recebe só fotos pequenas e o texto falado. Cortes
 | Mapa da live (a IA acha o que você pediu) | ≈ US$ 0,64 |
 | Plano (trechos, títulos e descrição) | ≈ US$ 0,33 |
 | Capas (a IA escolhe cena, texto e cor) | ≈ US$ 0,05 |
+| Fiscal, conferindo um Short quadro a quadro (só com algo no Ignorar; desliga com `PAJAU_FISCAL=false`) | ≈ US$ 0,25 a 0,45 |
 | Achar a barra de vida (só se você proibir dano ou morte, uma vez por live) | ≈ US$ 0,08 |
 | Novo vídeo da mesma live | o mapa vira uma consulta curta em texto; o resto igual |
 

@@ -13,17 +13,23 @@ from pathlib import Path
 
 import numpy as np
 
-FPS = 4
-SAMPLE_W, SAMPLE_H = 240, 12
+FPS = 8
+SAMPLE_W, SAMPLE_H = 480, 8
+
+
+def crop_filter(box: dict) -> str:
+    """Recorta a barra com folga à direita: a caixa pode ter sido achada com a vida pela metade,
+    e a barra cresce quando o personagem evolui."""
+    width = min(box["w"] * 1.7, 1 - box["x"])
+    return (f"crop=iw*{width:.4f}:ih*{box['h']:.4f}:iw*{box['x']:.4f}:ih*{box['y']:.4f},"
+            f"scale={SAMPLE_W}:{SAMPLE_H},fps={FPS}:round=up")
 
 
 def measure_fill(video: str | Path, start: float, end: float, box: dict) -> list[tuple[float, float]]:
-    """(segundo na live, quanto da barra está cheia de 0 a 1), 4 vezes por segundo."""
+    """(segundo na live, quanto da barra está cheia de 0 a 1). Barra fora da tela = 0."""
     ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
-    crop = (f"crop=iw*{box['w']:.4f}:ih*{box['h']:.4f}:iw*{box['x']:.4f}:ih*{box['y']:.4f},"
-            f"scale={SAMPLE_W}:{SAMPLE_H},fps={FPS}")
     raw = subprocess.run([ffmpeg, "-v", "error", "-ss", f"{max(0.0, start):.2f}", "-t", f"{end - start:.2f}",
-                          "-i", str(video), "-an", "-vf", crop, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                          "-i", str(video), "-an", "-vf", crop_filter(box), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
                          capture_output=True).stdout
     size = SAMPLE_W * SAMPLE_H * 3
     return fill_series(np.frombuffer(raw[: len(raw) // size * size], np.uint8).reshape(-1, SAMPLE_H, SAMPLE_W, 3), start)
@@ -33,48 +39,63 @@ def fill_series(frames: np.ndarray, start: float) -> list[tuple[float, float]]:
     """Quanto da barra está cheia em cada quadro recortado dela."""
     if not len(frames):
         return []
-    rgb = frames.astype(np.float32)
-    # A parte cheia é colorida e clara; a vazia é escura. "Cheio" por coluna = maioria das linhas acesas.
-    bright = rgb.max(axis=3)
-    saturated = bright - rgb.min(axis=3)
-    lit = ((bright > 110) & (saturated > 45)).mean(axis=1) > 0.5          # (quadros, colunas)
-    # Fecha falhinhas da textura da barra (uma coluna mais escura no meio não é "fim da vida").
-    lit = np.apply_along_axis(lambda row: np.convolve(row, np.ones(5), mode="same") >= 3, 1, lit.astype(float))
-    usual = lit.mean(axis=0) > 0.5
-    if not usual.any():
-        return [(start + i / FPS, 0.0) for i in range(len(lit))]
-    first = int(np.argmax(usual))                                           # onde a barra começa (quase sempre acesa)
-    run = lit[:, first:].cumprod(axis=1).sum(axis=1)                        # cheio contínuo a partir da esquerda
-    full = max(1, int(run.max()))                                           # maior comprimento visto = vida cheia
-    return [(start + i / FPS, float(f)) for i, f in enumerate(run / full)]
+    line = np.median(frames[:, 2:-2].astype(np.float32), axis=1)        # (quadros, colunas, rgb)
+    tone = line / np.maximum(line.sum(axis=2, keepdims=True), 1)        # a cor, sem o brilho
+    left = np.median(line[:, 10:40], axis=1)                            # o começo da barra: a cor dela neste quadro
+    left_tone = left / np.maximum(left.sum(axis=1, keepdims=True), 1)
+    colorful = (left.max(axis=1) > 60) & (left.max(axis=1) - left.min(axis=1) > 30)
+    if not colorful.any():
+        return [(start + i / FPS, 0.0) for i in range(len(line))]
+    usual = np.median(left_tone[colorful], axis=0)
+    visible = colorful & (np.abs(left_tone - usual).sum(axis=1) < 0.2)  # senão é cenário ou clarão, não a barra
+    same = (np.abs(tone - left_tone[:, None]).sum(axis=2) < 0.24) & (line.max(axis=2) > 0.5 * left.max(axis=1)[:, None])
+    same[:, :10] = True
+    runs = np.zeros(len(line))
+    for i in np.where(visible)[0]:
+        off = np.where(~same[i])[0]
+        # O fim é a primeira falha de 3 colunas seguidas (a textura da barra tem falhinhas menores).
+        ends = [c for c in off if c + 2 < SAMPLE_W and not same[i, c:c + 3].any()]
+        runs[i] = ends[0] if ends else SAMPLE_W
+    # Vida cheia = o maior comprimento que se repete (4% das leituras); clarões passam da ponta só por instantes.
+    seen = runs[visible]
+    repeated = [r for r in np.unique(seen) if (np.abs(seen - r) <= 3).mean() >= 0.04]
+    full = max(1.0, float(max(repeated) if repeated else np.percentile(seen, 90)))
+    return [(start + i / FPS, float(min(1.0, r / full))) for i, r in enumerate(runs)]
 
 
-def events(series: list[tuple[float, float]], drop: float = 0.03) -> dict:
-    """Golpes sofridos (a vida cai e fica mais baixa) e mortes (a vida, já baixa, zera).
+def events(series: list[tuple[float, float]], drop: float = 0.025) -> dict:
+    """Golpes sofridos (a vida cai e fica mais baixa) e mortes (a vida, já baixa, some e volta cheia ou não volta).
 
-    Barra que some de repente (tela preta, golpe especial, menu) NÃO é morte: vida não despenca de 90%
-    para zero num instante. Só conta golpe entre duas leituras com a barra visível."""
-    hits: list[float] = []
-    deaths: list[float] = []
+    Compara a vida típica do segundo antes com a do segundo depois: tremida, clarão e barra sumindo
+    (tela preta, golpe especial, menu) não contam."""
     visible = [(t, f) for t, f in series if f > 0.02]
-    for (t0, f0), (t1, f1), (t2, f2) in zip(visible, visible[1:], visible[2:]):
-        # Queda que se mantém na leitura seguinte (não é tremida de um quadro), entre leituras próximas.
-        if t2 - t0 <= 1.5 and f0 - f1 >= drop and f0 - f2 >= drop and (not hits or t1 - hits[-1] > 1.0):
-            hits.append(round(t1, 2))
-    last, gone_at = None, None
-    for t, f in series:
-        if f <= 0.02:
-            if last is not None and gone_at is None:
-                gone_at = t
-                if last < 0.25 and (not deaths or t - deaths[-1] > 5):
-                    deaths.append(round(t, 2))  # a vida já estava baixa e zerou
+    times, values = np.array([t for t, _ in visible]), np.array([f for _, f in visible])
+    hits: list[float] = []
+    drops = []
+    for i, t in enumerate(times):
+        before, after = values[(times >= t - 1) & (times < t)], values[(times > t) & (times <= t + 1)]
+        drops.append(float(np.median(before) - np.median(after)) if len(before) >= 3 and len(after) >= 3 else 0.0)
+    drops = np.array(drops)
+    while len(drops) and drops.max() >= drop:
+        center = int(np.argmax(drops))
+        same_drop = np.where((np.abs(times - times[center]) <= 1) & (drops >= drops[center] - 1e-6))[0]
+        hits.append(round(float(times[same_drop].mean()), 2))
+        drops[np.abs(times - times[center]) <= 1.2] = 0
+    deaths: list[float] = []
+    gone_at, before = None, None
+    for t, f in series + [(series[-1][0] + 99, -1.0)] if series else []:
+        if 0 <= f <= 0.02:
+            if gone_at is None:
+                recent = values[(times >= t - 2) & (times < t - 0.4)]
+                gone_at, before = t, (float(np.median(recent)) if len(recent) >= 3 else None)
             continue
-        # A barra sumiu um tempo e voltou cheia, estando antes pela metade ou menos: morreu e renasceu.
-        if gone_at is not None and t - gone_at >= 2 and f >= 0.95 and last is not None and last <= 0.6 \
-                and (not deaths or gone_at - deaths[-1] > 5):
-            deaths.append(round(gone_at, 2))
-        last, gone_at = f, None
-    return {"golpes": hits, "mortes": sorted(deaths)}
+        if gone_at is not None and before is not None and t - gone_at >= 1.5:
+            back = f if f >= 0 else None
+            reborn = back is not None and back >= 0.95 and before <= 0.6
+            if reborn or (before < 0.25 and (back is None or back > before + 0.2)):
+                deaths.append(round(gone_at, 2))
+        gone_at = None
+    return {"golpes": sorted(hits), "mortes": deaths}
 
 
 def black_ranges(video: str | Path, start: float, end: float) -> list[list[float]]:

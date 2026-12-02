@@ -28,6 +28,8 @@ Como decidir:
   e limpo é sempre melhor que vídeo do tamanho certo com algo proibido. Um Short de 20 s está ótimo.
 - "proibido_pelo_pedido" são intervalos MEDIDOS no vídeo (golpe sofrido, morte, tela preta). Não inclua nenhum:
   termine o trecho antes ou comece depois. O que sobrar dentro deles será cortado automaticamente, e o corte fica feio.
+- Se o pedido diz como o vídeo começa ou termina, isso é obrigatório: o primeiro ou o último trecho tem que ser
+  exatamente essa cena, inteira, até ela acabar. Encurte os outros trechos para caber.
 - Faça exatamente o que o pedido descreve. Se ele cita um tipo de cena (ex.: inimigos comuns), não troque por outro
   (ex.: boss) porque parece melhor. Se não houver, devolva menos trechos e explique no resumo.
 - Candidatos podem ser segmentos longos (uma luta inteira) com fotos a cada poucos segundos. Você pode
@@ -42,11 +44,18 @@ Como decidir:
 - Se nenhum candidato servir, devolva a lista de aprovados vazia e explique no resumo.
 
 Transições (campo "transition", é a entrada de cada trecho; a do primeiro é ignorada):
-- "corte": corte seco. Padrão. Use quando a ação continua, no mesmo assunto, ou o ritmo é rápido.
-- "fade": dissolve curto. Salto de tempo dentro do mesmo assunto (outra tentativa, mais tarde na luta).
+- "corte": corte seco. Só quando a ação continua direto do trecho anterior.
+- "zoom": mergulho rápido para dentro da cena. Salto para outro golpe ou momento forte da mesma luta.
+- "flash": clarão branco curto. Combina com impacto: choque de espadas, golpe crítico, transformação.
+- "chicote": borrão lateral rápido. Muda de lugar ou de inimigo sem perder o ritmo.
+- "fade": dissolve curto. Momento calmo, conversa, passagem de tempo.
 - "fade_preto": mudança grande de assunto ou capítulo (outro boss, outra área, outro jogo).
-- "deslizar": só para quebra cômica ou ritmo acelerado; use pouco.
-Na dúvida, use "corte". Transição demais deixa o vídeo amador.
+- "deslizar": quebra cômica; use pouco.
+Em Short de ação, prefira zoom, flash e chicote, variando entre eles e combinando com o que acontece no corte.
+
+Reservas (campo "reservas"): de 3 a 5 outros trechos bons que também atendem ao pedido e não se sobrepõem aos
+aprovados, cada um com 4 a 12 s em Short. O criador usa para trocar um trecho de que não gostou, então eles têm
+que obedecer às mesmas regras. Se não houver, devolva a lista vazia.
 
 Publicação (campo "publication"), para o vídeo montado, em português do Brasil:
 - "titles": 3 opções diferentes de título, verdadeiras ao que acontece no vídeo, sem mentir nem exagerar
@@ -94,12 +103,30 @@ PLAN_SCHEMA: dict = {
                     "kind": {"type": "string"},
                     "reason": {"type": "string"},
                     "confidence": {"type": "number"},
-                    "transition": {"type": "string", "enum": ["corte", "fade", "fade_preto", "deslizar"]},
+                    "transition": {"type": "string", "enum": ["corte", "zoom", "flash", "chicote", "fade",
+                                                              "fade_preto", "deslizar"]},
                     "chapter": {"type": "string"},
                     "focus": {"type": "number"},
                 },
                 "required": ["id", "start", "end", "order", "kind", "reason", "confidence", "transition", "chapter",
                              "focus"],
+                "additionalProperties": False,
+            },
+        },
+        "reservas": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "start": {"type": "number"},
+                    "end": {"type": "number"},
+                    "kind": {"type": "string"},
+                    "reason": {"type": "string"},
+                    "chapter": {"type": "string"},
+                    "focus": {"type": "number"},
+                },
+                "required": ["id", "start", "end", "kind", "reason", "chapter", "focus"],
                 "additionalProperties": False,
             },
         },
@@ -116,7 +143,7 @@ PLAN_SCHEMA: dict = {
             },
         },
     },
-    "required": ["summary", "approved", "rejected", "publication"],
+    "required": ["summary", "approved", "reservas", "rejected", "publication"],
     "additionalProperties": False,
 }
 PLAN_SCHEMA["properties"]["publication"] = {
@@ -144,7 +171,8 @@ JSON_INSTRUCTION = """\
 Responda somente com um objeto JSON válido, sem texto antes ou depois, neste formato:
 {"summary": "...", "approved": [{"id": "...", "start": 0, "end": 0, "order": 1, "kind": "...",
 "reason": "...", "confidence": 0.0,
-"transition": "corte", "chapter": "...", "focus": 0.5}], "rejected": [{"id": "...", "reason": "..."}],
+"transition": "zoom", "chapter": "...", "focus": 0.5}], "reservas": [{"id": "...", "start": 0, "end": 0,
+"kind": "...", "reason": "...", "chapter": "...", "focus": 0.5}], "rejected": [{"id": "...", "reason": "..."}],
 "publication": {"titles": ["...", "...", "..."], "description": "...", "hashtags": ["#..."], "hook": "...",
 "covers": [{"time": 0, "text": "...", "why": "..."}]}}
 """

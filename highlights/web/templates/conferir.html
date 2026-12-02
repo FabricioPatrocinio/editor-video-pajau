@@ -2,7 +2,7 @@
 {% block content %}
 <div class="mb-3">
   <h4 class="fw-bold mb-1">Confira os trechos</h4>
-  <p class="muted mb-0">{{ review["items"]|length }} trechos escolhidos pela IA. Clique para ver e desligue o que não quiser.</p>
+  <p class="muted mb-0">{{ review["items"]|length - spares|length }} trechos escolhidos pela IA. Clique para ver. Não gostou de um? Troque por outro ou desligue.</p>
   {% if review.summary %}<p class="small muted mt-2 mb-0 summary clamp" title="Clique para ver tudo" onclick="this.classList.toggle('clamp')">{{ friendly_reason(review.summary) }}</p>{% endif %}
 </div>
 
@@ -34,11 +34,26 @@
 <div class="row g-4">
   <div class="col-lg-5">
     <div class="pj-card p-2 clip-list">
-      {% for item in review["items"] %}{% set index = loop.index0 %}{% include "_clip.html" %}{% endfor %}
+      {% for item in review["items"] if not item.reserva %}{% set index = loop.index0 %}{% include "_clip.html" %}{% endfor %}
     </div>
+    {% if spares %}
+    <div class="label mt-3 mb-2">Outras opções <span class="text-lowercase fw-normal">(fora do vídeo)</span></div>
+    <div class="pj-card p-2">
+      {% for index, item in spares %}
+      <div class="clip" id="clip-{{ index }}">
+        <img src="/conferir/{{ quote(name) }}/miniatura/{{ index }}.jpg" alt="" hx-get="/conferir/{{ quote(name) }}/trecho/{{ index }}" hx-target="#player" data-select>
+        <div class="flex-grow-1 info" hx-get="/conferir/{{ quote(name) }}/trecho/{{ index }}" hx-target="#player" data-select>
+          <div class="t">{{ item.chapter or item.kind }}</div><small>{{ time_text(item.start) }} · {{ (item.end - item.start)|round|int }} s</small>
+        </div>
+        <form method="post" action="/conferir/{{ quote(name) }}/trecho/{{ index }}/incluir" class="m-0">
+          <button class="btn btn-ghost btn-sm text-nowrap">＋ Incluir</button></form>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
   </div>
   <div class="col-lg-7">
-    <div id="player" hx-get="/conferir/{{ quote(name) }}/trecho/0" hx-trigger="load">
+    <div id="player" hx-get="/conferir/{{ quote(name) }}/trecho/{{ selected }}" hx-trigger="load">
       <div class="player-wait"><div class="spinner-border pj-spin"></div></div>
     </div>
   </div>

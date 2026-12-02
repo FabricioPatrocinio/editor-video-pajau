@@ -47,6 +47,16 @@ def wanted(avoid: str, request: str = "") -> set[str]:
     return rules
 
 
+def asks_for_black(request: str) -> bool:
+    """O pedido QUER a tela preta ("termina na ultimate em que a tela fica preta")? Então ela não é cortada."""
+    dark = r"(tela\w* (\w+ ){0,3}(preta|escura|escurec)|escurec\w* (\w+ ){0,2}tela)"
+    for clause in re.split(r"[.;,\n!?]", _plain(request)):
+        found = re.search(dark, clause)
+        if found and not re.search(_NEGATION, clause[:found.start()]):
+            return True
+    return False
+
+
 def live_folder(output: Path) -> Path:
     return output.parent.parent if output.parent.name == "cortes" else output
 
@@ -78,9 +88,7 @@ def scan(video: str | Path, start: float, end: float, box: dict | None) -> list[
             str(video), "-an"]
     black = "fps=10,scale=160:-2,blackdetect=d=0.4:pix_th=0.08"
     if box:
-        bar = (f"crop=iw*{box['w']:.4f}:ih*{box['h']:.4f}:iw*{box['x']:.4f}:ih*{box['y']:.4f},"
-               f"scale={health.SAMPLE_W}:{health.SAMPLE_H},fps={health.FPS}")
-        command = base + ["-filter_complex", f"[0:v]split=2[a][b];[a]{bar}[bar];[b]{black}[blk]",
+        command = base + ["-filter_complex", f"[0:v]split=2[a][b];[a]{health.crop_filter(box)}[bar];[b]{black}[blk]",
                           "-map", "[bar]", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1", "-map", "[blk]", "-f", "null", "-"]
     else:
         command = base + ["-vf", black, "-f", "null", "-"]
@@ -102,7 +110,7 @@ def scan(video: str | Path, start: float, end: float, box: dict | None) -> list[
 
 
 def measure(output: Path, video: str | Path, windows: list[tuple[float, float]], rules: set[str],
-            progress=lambda done, total: None) -> tuple[list[tuple[float, float, str]], list[str]]:
+            progress=lambda done, total: None, keep_black: bool = False) -> tuple[list[tuple[float, float, str]], list[str]]:
     """Intervalos proibidos nos trechos candidatos + avisos. O que já foi medido nesta live é reaproveitado."""
     live, notes = live_folder(output), []
     box = None
@@ -121,11 +129,13 @@ def measure(output: Path, video: str | Path, windows: list[tuple[float, float]],
     events: list[dict] = []
     for number, (start, end) in enumerate(windows):
         progress(number, len(windows))
-        key = f"{start:.1f}-{end:.1f}-{'vida' if box else 'sem'}"
+        key = f"v2-{start:.1f}-{end:.1f}-{'vida' if box else 'sem'}"  # v2: medição da barra refeita
         if key not in known:
             known[key] = scan(video, start, end, box)
         events += known[key]
     cache.write_text(json.dumps(known, ensure_ascii=False), encoding="utf-8")
+    if keep_black:
+        events = [event for event in events if event["tipo"] != "tela preta"]
     return forbidden(events, rules), notes
 
 

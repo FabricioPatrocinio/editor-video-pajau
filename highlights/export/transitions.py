@@ -9,6 +9,9 @@ from pathlib import Path
 # nome usado no plano -> (filtro xfade do FFmpeg, duração em segundos)
 TRANSITIONS: dict[str, tuple[str, float] | None] = {
     "corte": None,
+    "zoom": ("fade", 0.12),  # o mergulho é feito em _zoom_filter; o "zoomin" do FFmpeg vira um borrão quadriculado
+    "flash": ("fadewhite", 0.25),
+    "chicote": ("hblur", 0.3),
     "fade": ("fade", 0.5),
     "fade_preto": ("fadeblack", 0.8),
     "deslizar": ("slideleft", 0.4),
@@ -34,6 +37,37 @@ def _frame_rate(clip: Path) -> str:
     return rate if rate and rate != "0/0" else "30"
 
 
+def _size(clip: Path) -> tuple[int, int]:
+    from .shorts import video_size
+    return video_size(clip)
+
+
+def _zoom_filter(size: tuple[int, int], length: float, enters: bool, leaves: bool) -> str:
+    """Zoom de passagem: a cena que sai acelera para dentro (até 1,6x) e a que entra chega perto e assenta."""
+    parts = []
+    if enters:
+        parts.append("0.35*pow(max(0,1-t/0.28),2)")
+    if leaves:
+        parts.append(f"0.6*pow(max(0,(t-{length - 0.25:.3f})/0.25),2)")
+    if not parts:
+        return ""
+    zoom = f"(1+{'+'.join(parts)})"
+    width, height = size
+    return (f",scale=w='trunc({width}*{zoom}/2)*2':h='trunc({height}*{zoom}/2)*2':eval=frame:flags=bilinear,"
+            f"crop={width}:{height},setsar=1")
+
+
+def lively(items: list[dict]) -> list[dict]:
+    """No Short, salto para outro momento da live não fica em corte seco: reveza zoom, flash e chicote."""
+    styles, used, result = ["zoom", "flash", "chicote"], 0, []
+    for index, item in enumerate(items):
+        if index and item.get("transition", "corte") == "corte" and not 0 <= item["start"] - items[index - 1]["end"] < 0.3:
+            item = {**item, "transition": styles[used % 3]}
+            used += 1
+        result.append(item)
+    return result
+
+
 def join_with_transitions(clips: list[Path], transitions: list[str], output: Path) -> Path:
     """transitions[i] é a entrada do clipe i (a do primeiro é ignorada)."""
     ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
@@ -50,11 +84,14 @@ def join_with_transitions(clips: list[Path], transitions: list[str], output: Pat
 
     command = [ffmpeg, "-y", "-v", "error"]
     rate = _frame_rate(clips[0])
+    size = _size(clips[0]) if "zoom" in transitions[1:] else (0, 0)
     filters = []
     for index, clip in enumerate(clips):
         command += ["-i", str(clip)]
         # O xfade exige o mesmo fps em todos os clipes: usa o da gravação (já limitado a 60 no corte).
-        filters.append(f"[{index}:v]fps={rate},format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[v{index}]")
+        zoom = _zoom_filter(size, probes[index][0], index > 0 and transitions[index] == "zoom",
+                            index + 1 < len(clips) and transitions[index + 1] == "zoom")
+        filters.append(f"[{index}:v]fps={rate},format=yuv420p,setpts=PTS-STARTPTS{zoom},settb=AVTB[v{index}]")
         filters.append(f"[{index}:a]aformat=sample_rates=48000:channel_layouts=stereo,asetpts=PTS-STARTPTS[a{index}]")
 
     video, audio, length = "[v0]", "[a0]", probes[0][0]
