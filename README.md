@@ -21,6 +21,22 @@ O que fica instalado no Windows: Python, FFmpeg, Git e Claude Code, programas co
 
 > O instalador do Windows é novo. Se algo der errado, abra uma [issue](../../issues) com o que apareceu na janela.
 
+#### Atualizar no Windows
+
+1. Feche a janela preta do Pajau.
+2. Dê dois cliques em **`atualizar.bat`**, na mesma pasta do `Pajau.bat`.
+
+Ele baixa a versão nova e troca só os arquivos do programa. Seus vídeos e análises (`output`), o `data` e o `.env` não são tocados.
+
+<details>
+<summary>Sua pasta ainda não tem o <code>atualizar.bat</code>? Atualize à mão uma vez</summary>
+
+1. Baixe o ZIP de novo (**Code → Download ZIP**) e descompacte em outro lugar, como Downloads.
+2. Entre na pasta descompactada até ver o `Pajau.bat`, selecione tudo (Ctrl+A) e copie.
+3. Cole na pasta onde você já usa o Pajau e aceite **substituir os arquivos**. Se o Windows não perguntar, você está na pasta errada.
+
+</details>
+
 <details>
 <summary><b>Linux e Mac</b></summary>
 
@@ -36,6 +52,7 @@ O que fica instalado no Windows: Python, FFmpeg, Git e Claude Code, programas co
    make instalar
    ```
 3. Para usar: `make ui`.
+4. Para atualizar: `git pull && make instalar`.
 
 </details>
 
