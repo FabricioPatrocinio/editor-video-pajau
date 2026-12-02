@@ -1,0 +1,39 @@
+"""A IA diz, olhando UMA foto de luta, onde fica a barra de vida do jogador. Uma vez por live."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from . import usage as usage_ledger
+from .config import load_ai_settings
+from .providers import ImagePart, TextPart, get_provider
+
+HUD_PROMPT = """\
+Você recebe uma foto de gameplay. Encontre a barra de vida (HP) do PERSONAGEM DO JOGADOR: a barra fixa da
+interface, normalmente num canto (não as barras que aparecem sobre os inimigos nem a do boss no topo).
+Responda a caixa só da parte que enche e esvazia (sem ícones nem números), em frações da foto de 0 a 1:
+x e y do canto superior esquerdo, w e h de largura e altura. Se não houver barra de vida do jogador, existe=false.
+"""
+
+HUD_SCHEMA: dict = {
+    "type": "object",
+    "properties": {
+        "existe": {"type": "boolean"},
+        "x": {"type": "number"}, "y": {"type": "number"}, "w": {"type": "number"}, "h": {"type": "number"},
+    },
+    "required": ["existe", "x", "y", "w", "h"],
+    "additionalProperties": False,
+}
+
+HUD_JSON = 'Responda só com JSON: {"existe": true, "x": 0.1, "y": 0.9, "w": 0.15, "h": 0.02}'
+
+
+def locate_bar(frame: Path) -> tuple[dict | None, str]:
+    settings = load_ai_settings()
+    usage_ledger.ensure_budget(settings.daily_limit_usd)
+    result, usage = get_provider(settings).generate_plan(
+        HUD_PROMPT, [TextPart("Foto de gameplay:"), ImagePart(frame)], HUD_SCHEMA, HUD_JSON)
+    usage_ledger.record(usage)
+    if not result.get("existe"):
+        return None, usage.text
+    box = {k: max(0.0, min(1.0, float(result.get(k, 0)))) for k in ("x", "y", "w", "h")}
+    return (box if box["w"] > 0.02 and box["h"] > 0.002 else None), usage.text

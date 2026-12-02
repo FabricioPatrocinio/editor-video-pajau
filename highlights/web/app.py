@@ -144,8 +144,9 @@ async def analyze(request: Request):
             raise RuntimeError(problem)
         target, brief = target_seconds(duration, aspect), briefing(game, request_text, aspect, duration)
         if count > 1:
-            brief += (f" Quero {count} Shorts diferentes desta live: ache {count} momentos fortes e independentes, "
-                      f"cada um de até {target:.0f} s e que se entenda sozinho.")
+            brief += (f" Quero {count} Shorts diferentes desta live: marque usar=true em exatamente {count} momentos "
+                      f"fortes e independentes, cada um de até {target:.0f} s e que se entenda sozinho. Se o pedido "
+                      "descreve tipos diferentes de Short, escolha um momento para cada tipo, na descrição diga qual é.")
         report = lambda f, t: job.report(f * 0.9, t)
         if analysis_mode() == "mapa":
             output, candidates, summary = find_segments_with_map(source, brief, avoid, target * count, skip,
@@ -159,8 +160,8 @@ async def analyze(request: Request):
         info = {"pedido": request_text, "jogo": game, "aspect": aspect, "duracao": duration}
         extra = {"aspect": aspect, "duration": duration, "shorts": shorts, "warning": muted_warning(live)}
         if count == 1:
-            job.report(0.92, "A IA está montando o vídeo…")
-            folder = _make_cut(live, candidates, brief, avoid, target, info, extra)
+            folder = _make_cut(live, candidates, brief, avoid, target, info, extra,
+                               lambda f, t: job.report(0.9 + 0.06 * f, t))
             return f"/conferir/{quote(web_name(folder))}"
 
         # Vários Shorts: cada momento achado vira um Short com plano, gancho e capa próprios.
@@ -170,8 +171,10 @@ async def analyze(request: Request):
         made = 0
         for number, candidate in enumerate(chosen, 1):
             job.report(0.9 + 0.09 * (number - 1) / len(chosen), f"A IA está montando o Short {number} de {len(chosen)}…")
+            own = (f" Este Short é só sobre este momento: {candidate.description}. O pedido pode descrever outros Shorts: "
+                   "ignore essas partes.") if candidate.description else ""
             try:
-                _make_cut(live, [candidate], single, avoid, target,
+                _make_cut(live, [candidate], single + own, avoid, target,
                           {**info, "pedido": f"{request_text} · Short {number}", "lote": batch}, extra)
                 made += 1
             except RuntimeError:
@@ -184,7 +187,8 @@ async def analyze(request: Request):
     return RedirectResponse(f"/progresso/{job_id}", status_code=303)
 
 
-def _make_cut(live: Path, candidates: list, brief: str, avoid: str, target: float, info: dict, extra: dict) -> Path:
+def _make_cut(live: Path, candidates: list, brief: str, avoid: str, target: float, info: dict, extra: dict,
+              progress=lambda fraction, text: None) -> Path:
     """Um vídeo novo da live: pasta própria, plano da IA e o estado da conferência."""
     from dataclasses import asdict
 
@@ -192,7 +196,7 @@ def _make_cut(live: Path, candidates: list, brief: str, avoid: str, target: floa
     folder = new_cut(live, info)
     (folder / "candidates.json").write_text(json.dumps([asdict(c) for c in candidates], ensure_ascii=False),
                                             encoding="utf-8")
-    plan = plan_with_ai(folder, candidates, brief, avoid, target, info["aspect"])
+    plan = plan_with_ai(folder, candidates, brief, avoid, target, info["aspect"], progress=progress)
     if not plan.items:
         shutil.rmtree(folder, ignore_errors=True)
         raise RuntimeError(f"A IA não escolheu nenhum trecho. {plan.summary}")

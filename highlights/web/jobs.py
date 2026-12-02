@@ -11,7 +11,7 @@ from typing import Callable
 # Etapas mostradas na tela e a partir de que ponto do progresso (0 a 1) cada uma começa.
 ANALYSIS_STEPS = [("Tirando fotos da live no seu PC", 0.0), ("A IA está olhando a live inteira", 0.13),
                   ("Separando os melhores trechos", 0.31), ("Ouvindo o que foi falado", 0.62),
-                  ("A IA está montando o vídeo", 0.9)]
+                  ("Medindo golpes e telas pretas", 0.9), ("A IA está montando o vídeo", 0.96)]
 EXPORT_STEPS = [("Cortando os trechos", 0.0), ("Juntando com as transições", 0.85),
                 ("A IA está escolhendo as capas", 0.9), ("Finalizando", 0.98)]
 

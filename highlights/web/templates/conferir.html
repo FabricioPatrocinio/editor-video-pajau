@@ -6,6 +6,12 @@
   {% if review.summary %}<p class="small muted mt-2 mb-0 summary clamp" title="Clique para ver tudo" onclick="this.classList.toggle('clamp')">{{ friendly_reason(review.summary) }}</p>{% endif %}
 </div>
 
+{% if review.removed %}
+<div class="guard mb-3">🛡️ <b>Cortado para obedecer o seu pedido:</b>
+  {% for r in review.removed %}{{ r.tipo }} em {{ time_text(r.de) }}{{ ", " if not loop.last }}{% endfor %}.</div>
+{% endif %}
+{% for w in review.warnings or [] if w.startswith("⚠️") %}<div class="alert alert-warning py-2">{{ w }}</div>{% endfor %}
+
 {% if review.aspect == "9:16" and not missing %}
 <div class="pj-card hook-card mb-3">
   <div class="d-flex flex-wrap gap-2 align-items-center">

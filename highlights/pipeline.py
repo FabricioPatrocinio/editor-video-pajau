@@ -238,9 +238,28 @@ def muted_warning(output: Path) -> str:
 
 
 def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid: str, target_duration: float,
-                 aspect: str = "16:9") -> ReviewPlan:
+                 aspect: str = "16:9", progress: Progress = _no_progress) -> ReviewPlan:
+    """Plano da IA com as regras do pedido valendo à força (ver analysis/rules.py): o que é proibido é medido
+    antes, vai para a IA evitar, e o que ainda sobrar é cortado do plano."""
+    from .analysis import rules as guard
     started = time.monotonic()
+    rules = guard.wanted(avoid, briefing)
+    ranges, warnings = [], []
+    try:
+        ranges, warnings = guard.measure(
+            output, video_path(output), [(c.start, c.end) for c in candidates], rules,
+            lambda done, total: progress(done / max(1, total), f"Medindo golpes e telas pretas: trecho {done + 1} de {total}"))
+    except Exception as error:
+        warnings = [f"⚠️ Não consegui medir os trechos ({error}): confira golpes, mortes e telas pretas."]
+    for candidate in candidates:
+        candidate.forbidden = [{"de": round(a, 1), "ate": round(b, 1), "motivo": kind} for a, b, kind in ranges
+                               if b > candidate.start and a < candidate.end]
+    progress(1.0, "A IA está montando o vídeo…")
     plan = build_review_plan(candidates, briefing, target_duration, avoid=avoid, aspect=aspect)
+    clean, plan.removed = guard.enforce([asdict(item) for item in plan.items], ranges)
+    if plan.items and not clean:
+        plan.summary = "Todos os trechos escolhidos tinham algo que o pedido manda ignorar. " + plan.summary
+    plan.items, plan.warnings = [PlanItem(**item) for item in clean], warnings
     write_publication(output, plan.publication, [asdict(item) for item in plan.items], aspect)
     log_run(output, candidates, plan, briefing, avoid, target_duration, time.monotonic() - started)
     (output / "ia-plan.json").write_text(json.dumps({
@@ -252,6 +271,8 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
         "approved": [asdict(item) for item in plan.items],
         "rejected": plan.rejected,
         "publication": plan.publication,
+        "removidos": plan.removed,
+        "avisos": plan.warnings,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
     return plan
 
@@ -341,7 +362,9 @@ def chapters(items: list[dict]) -> list[tuple[float, str]]:
         if index > 0:
             choice = TRANSITIONS.get(item.get("transition", "corte"))
             position -= choice[1] if choice else 0.0
-        result.append((max(0.0, position), item.get("chapter") or item.get("kind", "")))
+        name = item.get("chapter") or item.get("kind", "")
+        if not result or result[-1][1] != name:  # pedaços do mesmo momento são um capítulo só
+            result.append((max(0.0, position), name))
         position += float(item["end"]) - float(item["start"])
     return result
 

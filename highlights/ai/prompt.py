@@ -22,8 +22,14 @@ Peso de cada instrução, da mais forte para a mais fraca (a mais forte sempre v
 Se algo bom ficou de fora só por causa do item 1, cite no resumo como "ficou de fora, mas vale ver" com o horário.
 
 Como decidir:
-- A duração alvo é uma referência: a soma dos trechos deve ficar perto dela. Só ultrapasse se o
-  pedido disser claramente que pode (por exemplo "a luta inteira, mesmo que passe de 10 min").
+- A duração alvo é uma referência em vídeo horizontal (fique perto, sem encher com trecho fraco) e um LIMITE
+  MÁXIMO em Short. Só ultrapasse se o pedido disser claramente que pode ("a luta inteira, mesmo que passe").
+- NUNCA estique um trecho nem inclua algo que o pedido manda ignorar só para chegar na duração. Vídeo mais curto
+  e limpo é sempre melhor que vídeo do tamanho certo com algo proibido. Um Short de 20 s está ótimo.
+- "proibido_pelo_pedido" são intervalos MEDIDOS no vídeo (golpe sofrido, morte, tela preta). Não inclua nenhum:
+  termine o trecho antes ou comece depois. O que sobrar dentro deles será cortado automaticamente, e o corte fica feio.
+- Faça exatamente o que o pedido descreve. Se ele cita um tipo de cena (ex.: inimigos comuns), não troque por outro
+  (ex.: boss) porque parece melhor. Se não houver, devolva menos trechos e explique no resumo.
 - Candidatos podem ser segmentos longos (uma luta inteira) com fotos a cada poucos segundos. Você pode
   aprovar vários pedaços do mesmo candidato (repetindo o id) para tirar de dentro dele o que deve ser
   ignorado, como telas de morte, menus e pausas. Os pedaços não podem se sobrepor.
