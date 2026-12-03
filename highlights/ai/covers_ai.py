@@ -24,7 +24,7 @@ A imagem tem cenas numeradas de um vídeo. Monte as 3 melhores capas:
 - Recuse: close em que não se entende o que é, explosão ou clarão cobrindo o assunto, borrão de movimento, personagem
   pequeno e longe, tela azul ou preto e branco de efeito, menu. Cada capa com uma cena e um assunto diferentes
   (por exemplo: uma do herói, uma do boss, uma dos dois frente a frente).
-- Nunca alegue um feito que a montagem não prova ("sem tomar dano", "de primeira", "sem morrer", "invicto").
+- Feitos ("sem tomar dano", "de primeira", "sem morrer") só se estiverem em "Feitos comprovados"; fora da lista, nunca.
 - "text": 2 a 4 palavras em português do Brasil, que despertem curiosidade ou emoção sem mentir
   e sem repetir o título. Capa boa tem pouco texto.
 - "side": onde vai o texto, "esquerda", "direita" ou "baixo", sempre do lado oposto ao assunto,
@@ -87,12 +87,13 @@ def scenes_sheet(scenes: list[dict], output: Path) -> Path:
     return output
 
 
-def pick_covers(scenes: list[dict], folder: Path, context: str, aspect: str = "16:9") -> tuple[list[dict], str]:
+def pick_covers(scenes: list[dict], folder: Path, context: str, aspect: str = "16:9",
+                proven: list[str] | None = None) -> tuple[list[dict], str]:
     """Devolve as ideias de capa (com o segundo da cena) e o texto de uso de tokens."""
     settings = load_ai_settings()
     usage_ledger.ensure_budget(settings.daily_limit_usd)
     sheet = scenes_sheet(scenes, folder / "folha.jpg")
-    parts = [TextPart(f"Sobre o vídeo: {context or 'gameplay'}\nCenas numeradas de 1 a {len(scenes)}:"),
+    parts = [TextPart(f"Sobre o vídeo: {context or 'gameplay'}\nFeitos comprovados: {', '.join(proven or []) or 'nenhum'}\nCenas numeradas de 1 a {len(scenes)}:"),
              ImagePart(sheet)]
     result, usage = get_provider(settings).generate_plan(
         COVER_PROMPT + (VERTICAL if aspect == "9:16" else ""), parts, COVER_SCHEMA, COVER_JSON)
@@ -104,7 +105,7 @@ def pick_covers(scenes: list[dict], folder: Path, context: str, aspect: str = "1
             scene = scenes[number - 1]
         except (KeyError, ValueError, IndexError, TypeError):
             continue
-        if number in used or claims(str(raw.get("text", ""))):
+        if number in used or claims(str(raw.get("text", "")), set(proven or [])):
             continue
         used.add(number)
         ideas.append({**{k: raw.get(k) for k in ("text", "side", "focus", "color", "font", "why")},

@@ -299,8 +299,12 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
     for candidate in candidates:
         candidate.forbidden = [{"de": round(a, 1), "ate": round(b, 1), "motivo": kind} for a, b, kind in ranges
                                if b > candidate.start and a < candidate.end]
+    from .honesty import clean_publication, prove
+    # Antes da escolha não se sabe quais trechos entram: só é feito comprovado o que vale para todos os candidatos.
+    proven, _ = prove(guard.feats(output, [(c.start, c.end) for c in candidates]), briefing)
     progress(0.5, "A IA está montando o vídeo…")
-    plan = build_review_plan(candidates, briefing, target_duration, avoid=avoid, aspect=aspect)
+    plan = build_review_plan(candidates, f"{briefing}\nfeitos_comprovados: {', '.join(sorted(proven)) or 'nenhum'}",
+                             target_duration, avoid=avoid, aspect=aspect)
     planned = sum(item.end - item.start for item in plan.items)
     clean, plan.removed = guard.enforce([asdict(item) for item in plan.items], ranges)
     spare, _ = guard.enforce([asdict(item) for item in plan.reserves], ranges)
@@ -315,8 +319,11 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
         clean = lively(clean)
     plan.items, plan.reserves = [PlanItem(**item) for item in clean], [PlanItem(**item) for item in spare]
     plan.warnings = warnings
-    from .honesty import clean_publication
-    plan.publication = clean_publication(plan.publication, next((i.chapter for i in plan.items if i.chapter), "Melhores momentos"))
+    used = [(c.start, c.end) for c in candidates if any(i.id == c.id for i in plan.items)]
+    proven, denied = prove(guard.feats(output, used), briefing)
+    plan.warnings += denied
+    plan.publication = clean_publication(
+        plan.publication, next((i.chapter for i in plan.items if i.chapter), "Melhores momentos"), proven)
     write_publication(output, plan.publication, [asdict(item) for item in plan.items], aspect)
     log_run(output, candidates, plan, briefing, avoid, target_duration, time.monotonic() - started)
     (output / "ia-plan.json").write_text(json.dumps({
@@ -469,7 +476,8 @@ def make_publication_covers(output: Path, publication: dict, items: list[dict], 
             if scenes:
                 from .ai.covers_ai import pick_covers
                 titles = (publication or {}).get("titles") or []
-                picked, usage = pick_covers(scenes, folder / "cenas", titles[0] if titles else "", aspect)
+                picked, usage = pick_covers(scenes, folder / "cenas", titles[0] if titles else "", aspect,
+                                            (publication or {}).get("feitos"))
                 if picked:
                     ideas = picked
                     notes.append(f"Capas escolhidas pela IA · {usage}")

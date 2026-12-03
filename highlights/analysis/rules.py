@@ -98,7 +98,10 @@ def scan(video: str | Path, start: float, end: float, box: dict | None) -> list[
         size = health.SAMPLE_W * health.SAMPLE_H * 3
         raw = run.stdout[: len(run.stdout) // size * size]
         frames = np.frombuffer(raw, np.uint8).reshape(-1, health.SAMPLE_H, health.SAMPLE_W, 3)
-        measured = health.events(health.fill_series(frames, start))
+        series = health.fill_series(frames, start)
+        measured = health.events(series)
+        # Quanto do trecho a barra ficou visível: sem isso, "nenhum golpe" pode ser só "não deu para ver".
+        found.append({"tipo": "visivel", "em": start, "fracao": float(np.mean([f > 0.02 for _, f in series] or [0]))})
         found += [{"tipo": "golpe sofrido", "em": t} for t in measured["golpes"]]
         found += [{"tipo": "morte", "em": t} for t in measured["mortes"]]
     for line in run.stderr.decode("utf-8", "replace").splitlines():
@@ -113,12 +116,13 @@ def measure(output: Path, video: str | Path, windows: list[tuple[float, float]],
             progress=lambda done, total: None, keep_black: bool = False) -> tuple[list[tuple[float, float, str]], list[str]]:
     """Intervalos proibidos nos trechos candidatos + avisos. O que já foi medido nesta live é reaproveitado."""
     live, notes = live_folder(output), []
-    box = None
-    if rules & {"golpe sofrido", "morte"}:
-        try:
-            box = find_bar(video, live, [(a + b) / 2 for a, b in windows], notes)
-        except Exception as error:
+    box, asked = None, bool(rules & {"golpe sofrido", "morte"})
+    try:  # sempre procura (uma vez por live): é o que permite dizer "sem tomar dano" quando for verdade
+        box = find_bar(video, live, [(a + b) / 2 for a, b in windows], notes)
+    except Exception as error:
+        if asked:
             notes.append(f"⚠️ Não consegui procurar a barra de vida ({error}).")
+    if asked:
         if not box:
             notes.append("⚠️ Não achei a barra de vida neste jogo: golpes e mortes foram evitados só pela IA, confira.")
     cache = live / "eventos.json"
@@ -129,7 +133,7 @@ def measure(output: Path, video: str | Path, windows: list[tuple[float, float]],
     events: list[dict] = []
     for number, (start, end) in enumerate(windows):
         progress(number, len(windows))
-        key = f"v2-{start:.1f}-{end:.1f}-{'vida' if box else 'sem'}"  # v2: medição da barra refeita
+        key = f"v3-{start:.1f}-{end:.1f}-{'vida' if box else 'sem'}"  # v3: guarda quanto a barra ficou visível
         if key not in known:
             known[key] = scan(video, start, end, box)
         events += known[key]
@@ -137,6 +141,25 @@ def measure(output: Path, video: str | Path, windows: list[tuple[float, float]],
     if keep_black:
         events = [event for event in events if event["tipo"] != "tela preta"]
     return forbidden(events, rules), notes
+
+
+def feats(output: Path, windows: list[tuple[float, float]]) -> dict[str, bool | None]:
+    """O que a medição diz dos trechos INTEIROS da gravação (a luta toda, não a montagem): sem dano? sem morte?
+    None quando não dá para afirmar (sem barra, ou barra escondida por mais de 30% do tempo)."""
+    try:
+        known = json.loads((live_folder(output) / "eventos.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        known = {}
+    events: list[dict] = []
+    for start, end in windows:
+        found = known.get(f"v3-{start:.1f}-{end:.1f}-vida")
+        if found is None:
+            return {"sem tomar dano": None, "sem morrer": None}
+        events += found
+    kinds = {event["tipo"] for event in events}
+    seen = bool(windows) and all(e["fracao"] >= 0.7 for e in events if e["tipo"] == "visivel")
+    return {"sem tomar dano": False if kinds & {"golpe sofrido", "morte"} else True if seen else None,
+            "sem morrer": False if "morte" in kinds else True if seen else None}
 
 
 def forbidden(events: list[dict], rules: set[str]) -> list[tuple[float, float, str]]:

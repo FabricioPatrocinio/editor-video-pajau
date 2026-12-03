@@ -113,3 +113,11 @@ def test_relogio_das_fotos(tmp_path):
                     "format=gray,geq=lum='20+10*floor(T)'", "-t", "20", str(video)], check=True)
     for t, photo in sample_frames(video, tmp_path / "f", 4):
         assert abs(Image.open(photo).convert("L").getpixel((30, 10)) - (20 + 10 * t)) <= 5
+
+
+def test_sem_dano_so_com_a_luta_inteira_limpa(live):
+    """Antes dos 8 s não há golpe: pode dizer "sem tomar dano". No trecho que tem o golpe, não."""
+    rules.measure(live, live / "live.mp4", [(0.0, 6.5), (0.0, 20.0)], set())
+    assert rules.feats(live, [(0.0, 6.5)]) == {"sem tomar dano": True, "sem morrer": True}
+    assert rules.feats(live, [(0.0, 20.0)])["sem tomar dano"] is False
+    assert rules.feats(live, [(5.0, 9.0)])["sem tomar dano"] is None  # não medido
