@@ -315,6 +315,8 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
         clean = lively(clean)
     plan.items, plan.reserves = [PlanItem(**item) for item in clean], [PlanItem(**item) for item in spare]
     plan.warnings = warnings
+    from .honesty import clean_publication
+    plan.publication = clean_publication(plan.publication, next((i.chapter for i in plan.items if i.chapter), "Melhores momentos"))
     write_publication(output, plan.publication, [asdict(item) for item in plan.items], aspect)
     log_run(output, candidates, plan, briefing, avoid, target_duration, time.monotonic() - started)
     (output / "ia-plan.json").write_text(json.dumps({

@@ -9,6 +9,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageOps
 
 from ..export.covers import COLORS, FONTS, _font
+from ..honesty import claims
 from . import usage as usage_ledger
 from .config import load_ai_settings
 from .providers import ImagePart, TextPart, get_provider
@@ -23,6 +24,7 @@ A imagem tem cenas numeradas de um vídeo. Monte as 3 melhores capas:
 - Recuse: close em que não se entende o que é, explosão ou clarão cobrindo o assunto, borrão de movimento, personagem
   pequeno e longe, tela azul ou preto e branco de efeito, menu. Cada capa com uma cena e um assunto diferentes
   (por exemplo: uma do herói, uma do boss, uma dos dois frente a frente).
+- Nunca alegue um feito que a montagem não prova ("sem tomar dano", "de primeira", "sem morrer", "invicto").
 - "text": 2 a 4 palavras em português do Brasil, que despertem curiosidade ou emoção sem mentir
   e sem repetir o título. Capa boa tem pouco texto.
 - "side": onde vai o texto, "esquerda", "direita" ou "baixo", sempre do lado oposto ao assunto,
@@ -102,7 +104,7 @@ def pick_covers(scenes: list[dict], folder: Path, context: str, aspect: str = "1
             scene = scenes[number - 1]
         except (KeyError, ValueError, IndexError, TypeError):
             continue
-        if number in used:
+        if number in used or claims(str(raw.get("text", ""))):
             continue
         used.add(number)
         ideas.append({**{k: raw.get(k) for k in ("text", "side", "focus", "color", "font", "why")},

@@ -58,6 +58,11 @@ aprovados, cada um com 4 a 12 s em Short. O criador usa para trocar um trecho de
 que obedecer às mesmas regras. Se não houver, devolva a lista vazia.
 
 Publicação (campo "publication"), para o vídeo montado, em português do Brasil:
+- REGRA DE HONESTIDADE, vale para título, descrição, hashtag, gancho e capa: só conte o que aparece no vídeo. Ele é uma
+  montagem, com golpes e mortes cortados e às vezes várias tentativas juntas. Por isso NUNCA diga nem sugira "sem tomar
+  dano", "no damage", "no hit", "sem morrer", "de primeira", "invicto", recorde ou qualquer feito que a montagem não
+  prova, nem quando o pedido diz "sem tomar dano" (isso é instrução de corte, não um feito). Prenda com o que é
+  verdade: o boss, a virada, o golpe, a cena, a reação.
 - "titles": 3 opções diferentes de título, verdadeiras ao que acontece no vídeo, sem mentir nem exagerar
   além do que aparece. Inclua o nome do jogo. Vídeo 16:9: até 70 caracteres. Short 9:16: até 45
   caracteres, direto ao momento.
