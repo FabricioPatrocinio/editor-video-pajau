@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block content %}
+<form id="entendi" method="post" action="/comecar/{{ key }}" class="pj-card mx-auto" style="max-width: 720px">
+  <h4 class="fw-bold mb-1">Entendi assim. Está certo?</h4>
+  <p class="muted mb-3">O que você escreveu vale mais do que o que estava marcado. Corrija aqui se precisar: a análise ainda não começou.</p>
+  <div class="reuse mb-4">{% for c in draft.changes %}<div>✏️ {{ c }}</div>{% endfor %}</div>
+
+  <div class="label">Formato</div>
+  <div class="seg mb-3">
+    {% for value, icon, name in [("16:9", "🖥️", "Vídeo"), ("9:16", "📱", "Short")] %}
+    <label class="opt">
+      <input type="radio" name="formato" value="{{ value }}" {% if draft.aspect == value %}checked{% endif %}
+             data-unit="{{ DURATION[value].unit }}" data-value="{{ DURATION[value].value }}"
+             data-min="{{ DURATION[value].min }}" data-max="{{ DURATION[value].max }}">
+      {{ icon }} <b>{{ name }}</b> <small>{{ "horizontal" if value == "16:9" else "vertical" }}</small>
+    </label>
+    {% endfor %}
+  </div>
+  <div class="row g-3 mb-3">
+    <div class="col-6">
+      <div class="label">Duração</div>
+      {% set value = draft.seconds if draft.aspect == "9:16" else (draft.seconds / 60)|round(1) %}
+      <div class="input-group">
+        <input class="form-control" type="number" step="any" name="duracao" id="duracao" min="{{ DURATION[draft.aspect].min }}"
+               max="{{ DURATION[draft.aspect].max }}" value="{{ value|int if value == value|int else value }}">
+        <span class="input-group-text" id="dur-unit">{{ DURATION[draft.aspect].unit }}</span>
+      </div>
+    </div>
+    <div class="col-6 {% if draft.aspect != '9:16' %}d-none{% endif %}" id="quantos">
+      <div class="label">Quantos Shorts?</div>
+      <input class="form-control" type="number" name="quantidade" min="1" max="5" value="{{ draft.count }}">
+    </div>
+  </div>
+
+  <div class="label">Não pode aparecer</div>
+  <div class="d-flex flex-wrap gap-3 mb-3">
+    {% for value, name in [("golpe sofrido", "Você tomando golpe"), ("morte", "Suas mortes")] %}
+    <div class="form-check"><input class="form-check-input" type="checkbox" name="proibir" value="{{ value }}" id="p{{ loop.index }}" {% if value in sheet.proibir %}checked{% endif %}><label class="form-check-label" for="p{{ loop.index }}">{{ name }}</label></div>
+    {% endfor %}
+    {% for text in sheet.proibir_outros %}
+    <div class="form-check"><input class="form-check-input" type="checkbox" name="proibir_outros" value="{{ text }}" id="o{{ loop.index }}" checked><label class="form-check-label" for="o{{ loop.index }}">{{ text }}</label></div>
+    {% endfor %}
+  </div>
+
+  <div class="row g-3 mb-3">
+    <div class="col-md-6"><div class="label">Começa com</div><input class="form-control" name="comeco" value="{{ sheet.comeco }}" placeholder="a IA escolhe algo que prenda"></div>
+    <div class="col-md-6"><div class="label">Termina com</div><input class="form-control" name="fim" value="{{ sheet.fim }}" placeholder="a IA escolhe um final marcante"></div>
+  </div>
+
+  <div class="label">Transições <span class="text-lowercase fw-normal">(nenhuma marcada = a IA escolhe)</span></div>
+  <div class="d-flex flex-wrap gap-3 mb-3">
+    {% for value, name in TRANSITION_NAMES.items() %}
+    <div class="form-check"><input class="form-check-input" type="checkbox" name="transicoes" value="{{ value }}" id="t{{ loop.index }}" {% if value in sheet.transicoes %}checked{% endif %}><label class="form-check-label" for="t{{ loop.index }}">{{ name }}</label></div>
+    {% endfor %}
+  </div>
+  {% if rest %}<div class="d-flex flex-wrap gap-2 mb-2">{% for c in rest %}<span class="tag">{{ c }}</span>{% endfor %}</div>{% endif %}
+
+  <div class="d-flex gap-2 mt-4">
+    <button type="button" class="btn btn-ghost" onclick="history.go(-2)">Voltar</button>
+    <button class="btn btn-pj flex-grow-1">Está certo, analisar</button>
+  </div>
+</form>
+{% endblock %}

@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import uuid
 from pathlib import Path
 from urllib.parse import quote
 
@@ -116,40 +117,110 @@ def short_preview_image():
     return FileResponse(Path("data") / "previa-short.jpg")
 
 
+# Pedidos lidos e esperando a pessoa confirmar (só enquanto o Pajau está aberto).
+DRAFTS: dict[str, dict] = {}
+
+
 @app.post("/analisar")
 async def analyze(request: Request):
+    """Lê o pedido (a ficha). Se o texto muda algo da tela, pergunta antes de gastar; senão, já começa a análise."""
+    from ..ai import intent
     form = await request.form()
-    source = clean_path(form.get("caminho", ""))
     aspect = "9:16" if form.get("formato") == "9:16" else "16:9"
-    duration = form.get("duracao") or DURATION[aspect]["value"]
-    request_text, game, avoid = form.get("pedido", ""), form.get("jogo", ""), form.get("ignorar", "")
-    skip = parse_intervals(form.get("pular", ""))
     if form.get("estilo") is not None:
         save_style_text(form.get("estilo", ""))
     shorts = _shorts_from_form(form)
     save_settings({**load_settings(), **shorts, "aspect": aspect})
-    reuse_map = form.get("refazer_mapa") != "on"
+    draft = {"source": clean_path(form.get("caminho", "")), "aspect": aspect,
+             "seconds": target_seconds(form.get("duracao") or DURATION[aspect]["value"], aspect),
+             "count": max(1, min(5, int(form.get("quantidade") or 1))) if aspect == "9:16" else 1,
+             "request": form.get("pedido", "").strip(), "game": form.get("jogo", ""), "avoid": form.get("ignorar", ""),
+             "skip": parse_intervals(form.get("pular", "")), "shorts": shorts,
+             "reuse_map": form.get("refazer_mapa") != "on"}
 
-    count = max(1, min(5, int(form.get("quantidade") or 1))) if aspect == "9:16" else 1
-
-    def work(job: jobs.Job) -> str:
-        from datetime import datetime
-
+    def read(job: jobs.Job) -> str:
         from ..ai.config import check_ai_ready
-        from ..pipeline import analysis_mode, find_candidates, find_segments_with_map, muted_warning
-        if not source or not Path(source).exists():
+        if not draft["source"] or not Path(draft["source"]).exists():
             raise RuntimeError("Não achei a live. Escolha o vídeo ou cole o caminho de novo.")
         problem = check_ai_ready()
         if problem:
             raise RuntimeError(problem)
-        target, brief = target_seconds(duration, aspect), briefing(game, request_text, aspect, duration)
+        sheet, _ = intent.read_request(draft["request"], draft["avoid"], load_style()["estilo"])
+        draft["sheet"] = sheet
+        draft["aspect"], draft["seconds"], draft["count"], changes = intent.resolve(
+            sheet, draft["aspect"], draft["seconds"], draft["count"])
+        if not changes:
+            return _start_analysis(draft)
+        key = uuid.uuid4().hex[:12]
+        DRAFTS[key] = {**draft, "changes": changes}
+        return f"/entendi/{key}"
+
+    job_id = jobs.start("Entendendo o seu pedido", jobs.REQUEST_STEPS, read)
+    return RedirectResponse(f"/progresso/{job_id}", status_code=303)
+
+
+@app.get("/entendi/{key}", response_class=HTMLResponse)
+def understood(request: Request, key: str):
+    draft = DRAFTS.get(key)
+    if not draft:
+        return RedirectResponse("/", status_code=303)
+    from ..ai.intent import chips
+    rest = chips({**draft["sheet"], "proibir": [], "proibir_outros": [], "comeco": "", "fim": "", "transicoes": []},
+                 draft["aspect"], draft["seconds"], draft["count"])[2:]
+    return page(request, "entendi.html", step=1, key=key, draft=draft, sheet=draft["sheet"], DURATION=DURATION, rest=rest)
+
+
+@app.post("/comecar/{key}")
+async def begin(request: Request, key: str):
+    """A ficha confirmada (e corrigida, se precisou): agora sim começa a análise."""
+    draft = DRAFTS.get(key)
+    if not draft:
+        return RedirectResponse("/", status_code=303)
+    form = await request.form()
+    aspect = "9:16" if form.get("formato") == "9:16" else "16:9"
+    limits = DURATION[aspect]
+    try:
+        value = float(str(form.get("duracao") or limits["value"]).replace(",", "."))
+    except ValueError:
+        value = limits["value"]
+    seconds = target_seconds(max(limits["min"], min(limits["max"], value)), aspect)
+    sheet = {**draft["sheet"], "formato": aspect, "duracao_segundos": round(seconds),
+             "proibir": [r for r in ("golpe sofrido", "morte") if r in form.getlist("proibir")],
+             "proibir_outros": form.getlist("proibir_outros"),
+             "comeco": form.get("comeco", "").strip()[:200], "fim": form.get("fim", "").strip()[:200],
+             "transicoes": [t for t in form.getlist("transicoes") if t in TRANSITIONS]}
+    count = max(1, min(5, int(form.get("quantidade") or 1))) if aspect == "9:16" else 1
+    del DRAFTS[key]
+    return RedirectResponse(_start_analysis({**draft, "aspect": aspect, "seconds": seconds, "count": count,
+                                             "sheet": sheet}), status_code=303)
+
+
+def _start_analysis(draft: dict) -> str:
+    """Começa a análise com tudo já decidido. Devolve o endereço da tela de progresso."""
+    from ..ai.intent import chips, for_planner, full_avoid
+    source, aspect, target, count, sheet = (draft[k] for k in ("source", "aspect", "seconds", "count", "sheet"))
+    request_text, game, skip, reuse_map = (draft[k] for k in ("request", "game", "skip", "reuse_map"))
+    duration = target if aspect == "9:16" else round(target / 60, 2)
+    avoid = full_avoid(draft["avoid"], sheet)
+    shorts = dict(draft["shorts"])
+    for field, name in (("legenda", "subtitles"), ("zoom_reacoes", "punch")):
+        if sheet[field]:
+            shorts[name] = sheet[field] == "sim"
+    tags = chips(sheet, aspect, target, count)
+
+    def work(job: jobs.Job) -> str:
+        from datetime import datetime
+
+        from ..pipeline import analysis_mode, find_candidates, find_segments_with_map, muted_warning
+        brief = briefing(game, request_text, aspect, duration)
+        wishes = f" {for_planner(sheet)}".rstrip()  # o mapa também precisa achar o começo e o fim pedidos
         if count > 1:
             brief += (f" Quero {count} Shorts diferentes desta live: marque usar=true em exatamente {count} momentos "
                       f"fortes e independentes, cada um de até {target:.0f} s e que se entenda sozinho. Se o pedido "
                       "descreve tipos diferentes de Short, escolha um momento para cada tipo, na descrição diga qual é.")
         report = lambda f, t: job.report(f * 0.9, t)
         if analysis_mode() == "mapa":
-            output, candidates, summary = find_segments_with_map(source, brief, avoid, target * count, skip,
+            output, candidates, summary = find_segments_with_map(source, brief + wishes, avoid, target * count, skip,
                                                                  progress=report, reuse_map=reuse_map)
             if not candidates:
                 raise RuntimeError(f"A IA não achou trechos para o pedido. {summary}")
@@ -158,7 +229,8 @@ async def analyze(request: Request):
             candidates = sorted(candidates, key=lambda c: c.score, reverse=True)
         live = Path(output).resolve()
         info = {"pedido": request_text, "jogo": game, "aspect": aspect, "duracao": duration}
-        extra = {"aspect": aspect, "duration": duration, "shorts": shorts, "warning": muted_warning(live)}
+        extra = {"aspect": aspect, "duration": duration, "shorts": shorts, "sheet": sheet, "chips": tags,
+                 "warning": " ".join(w for w in (sheet.get("aviso", "").replace("⚠️ ", ""), muted_warning(live)) if w)}
         if count == 1:
             folder = _make_cut(live, candidates, brief, avoid, target, info, extra,
                                lambda f, t: job.report(0.9 + 0.06 * f, t))
@@ -183,8 +255,8 @@ async def analyze(request: Request):
             raise RuntimeError("A IA não conseguiu montar nenhum Short com esses momentos.")
         return f"/lote/{quote(live.name)}/{batch}"
 
-    job_id = jobs.start("Analisando a sua live", jobs.ANALYSIS_STEPS, work)
-    return RedirectResponse(f"/progresso/{job_id}", status_code=303)
+    job_id = jobs.start("Analisando a sua live", jobs.ANALYSIS_STEPS, work, tags)
+    return f"/progresso/{job_id}"
 
 
 def _make_cut(live: Path, candidates: list, brief: str, avoid: str, target: float, info: dict, extra: dict,
@@ -196,13 +268,15 @@ def _make_cut(live: Path, candidates: list, brief: str, avoid: str, target: floa
     folder = new_cut(live, info)
     (folder / "candidates.json").write_text(json.dumps([asdict(c) for c in candidates], ensure_ascii=False),
                                             encoding="utf-8")
-    plan = plan_with_ai(folder, candidates, brief, avoid, target, info["aspect"], progress=progress)
+    plan = plan_with_ai(folder, candidates, brief, avoid, target, info["aspect"], progress=progress,
+                        sheet=extra["sheet"])
     if not plan.items:
         shutil.rmtree(folder, ignore_errors=True)
         raise RuntimeError(f"A IA não escolheu nenhum trecho. {plan.summary}")
     review = load_review(folder)
     warning = extra.get("warning")
     review.update(aspect=extra["aspect"], duration=extra["duration"], shorts=extra["shorts"], usage=plan.usage,
+                  chips=extra["chips"],
                   summary=(f"⚠️ {warning} " if warning else "") + plan.summary)
     save_review(folder, review)
     return folder
@@ -215,7 +289,7 @@ def progress_page(request: Request, job_id: str):
     job = jobs.JOBS.get(job_id)
     if not job:
         return RedirectResponse("/", status_code=303)
-    return page(request, "progresso.html", step=1 if job.steps is jobs.ANALYSIS_STEPS else 2, job=job, job_id=job_id)
+    return page(request, "progresso.html", step=2 if job.steps is jobs.EXPORT_STEPS else 1, job=job, job_id=job_id)
 
 
 @app.get("/progresso/{job_id}/estado", response_class=HTMLResponse)

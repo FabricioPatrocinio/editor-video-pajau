@@ -96,12 +96,15 @@ def test_fiscal_corta_o_que_a_barra_nao_mostra_e_reserva_repoe(live, monkeypatch
     monkeypatch.setattr(pipeline, "build_review_plan", lambda *a, **k: ReviewPlan(
         [item(0, 7), item(16, 20)], [], "", "t", "", reserves=[item(10, 13.5)]))
     monkeypatch.setattr(pipeline, "log_run", lambda *a, **k: None)
-    monkeypatch.setattr(check, "find_violations", lambda video, windows, *a: (
-        [{"tipo": "golpe sofrido", "de": 3.0, "ate": 6.8, "o_que": "arremessado"}], "uso"))
+    monkeypatch.setattr(check, "inspect", lambda video, windows, *a: ({"abertura": None, "final": None, "achados": [
+        {"tipo": "golpe sofrido", "de": 3.0, "ate": 6.8, "o_que": "arremessado"}]}, "uso"))
     plan = pipeline.plan_with_ai(live, [Candidate("a", 0.0, 20.0, 1.0, [])], "luta", "golpes sofridos", 20, "9:16")
     # 0–7 foi todo cortado (sobra curta); a reserva entra antes do final, que fica no lugar e com transição viva.
     assert [(i.start, i.end) for i in plan.items] == [(10, 13.5), (16, 20)] and not plan.reserves
     assert plan.items[1].transition == "zoom" and plan.removed[0]["tipo"] == "golpe sofrido"
+    # Sem proibir nada, apanhar faz parte da história: o mesmo achado não corta.
+    plan = pipeline.plan_with_ai(live, [Candidate("a", 0.0, 20.0, 1.0, [])], "luta", "", 20, "9:16")
+    assert [(i.start, i.end) for i in plan.items] == [(0, 7), (16, 20)] and not plan.removed
 
 
 def test_relogio_das_fotos(tmp_path):

@@ -1,0 +1,196 @@
+"""A ficha do pedido: a IA lê o texto livre uma vez e preenche campos que o código consegue obedecer.
+
+Chamada pequena, só de texto, antes de qualquer análise. O que a pessoa ESCREVE vale mais do que o que está marcado
+na tela ("faz um de 14 minutos" com 10 no campo = 14). Se algo mudou, a tela mostra antes de gastar com a análise.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+
+from ..analysis.rules import asks_for_black, wanted
+from ..export.transitions import TRANSITIONS
+from . import usage as usage_ledger
+from .config import load_ai_settings
+from .providers import TextPart, get_provider
+
+MAX_SECONDS = {"9:16": 180, "16:9": 3600}
+DEFAULT_SECONDS = {"9:16": 45, "16:9": 600}
+RULES = ["golpe sofrido", "morte"]
+YES_NO = ["", "sim", "nao"]
+
+INTENT_PROMPT = f"""\
+Você lê o pedido que um criador escreveu para um editor de vídeos de jogos e preenche uma ficha. Não edita nada.
+Preencha SÓ o que ele disse. O que ele não disse fica vazio ("", 0, false ou lista vazia): nunca deduza nem complete.
+
+- "formato": "9:16" se pede Short, Reels, TikTok ou vídeo vertical; "16:9" se pede vídeo longo, normal ou horizontal; senão "".
+- "duracao_segundos": a duração pedida para CADA vídeo pronto, em segundos ("14 minutos" = 840, "entre 8 e 10 min" = 600).
+  Só a duração do vídeo: tempos da live ("a partir dos 20 minutos"), de um trecho ou de uma luta não contam.
+- "quantidade": quantos vídeos separados ele quer. Número de bosses, mortes ou momentos dentro de um vídeo não conta.
+- "proibir": "golpe sofrido" se não quer o próprio personagem apanhando; "morte" se não quer o próprio personagem morrendo.
+  Contar que não morreu ou não apanhou ("ganhei sem morrer") não é proibir. Morte do INIMIGO também não é.
+- "proibir_outros": qualquer outra coisa que ele não quer ver, uma por item, em poucas palavras.
+- "manter_tela_preta": true se ele quer uma cena em que a tela escurece ou fica preta.
+- "comeco" e "fim": a cena com que o vídeo deve abrir e fechar, se ele disse, em poucas palavras e fiel ao texto.
+- "ordem_da_live": true se ele pede ordem cronológica.
+- "transicoes": só se ele falou de transição ou corte. Nomes possíveis: {", ".join(TRANSITIONS)}.
+  "só corte seco" ou "sem transição" = ["corte"]. Transição que ele não quer = liste todas as outras.
+- "legenda", "zoom_reacoes", "gancho": "sim" ou "nao" se ele pediu ou dispensou; senão "".
+  gancho = o texto grande no topo no começo do Short. "gancho_texto": as palavras exatas, se ele deu.
+
+O campo "ignorar" também vale para "proibir" e "proibir_outros". O "estilo_do_canal" vale só para transições, legenda,
+zoom e gancho, e só se o pedido não disser o contrário.
+"""
+
+_TEXT, _LIST = {"type": "string"}, lambda options: {"type": "array", "items": {"type": "string", "enum": options}}
+INTENT_SCHEMA: dict = {
+    "type": "object",
+    "properties": {
+        "formato": {"type": "string", "enum": ["", "9:16", "16:9"]},
+        "duracao_segundos": {"type": "integer"},
+        "quantidade": {"type": "integer"},
+        "proibir": _LIST(RULES),
+        "proibir_outros": {"type": "array", "items": _TEXT},
+        "manter_tela_preta": {"type": "boolean"},
+        "comeco": _TEXT, "fim": _TEXT,
+        "ordem_da_live": {"type": "boolean"},
+        "transicoes": _LIST(list(TRANSITIONS)),
+        "legenda": {"type": "string", "enum": YES_NO},
+        "zoom_reacoes": {"type": "string", "enum": YES_NO},
+        "gancho": {"type": "string", "enum": YES_NO},
+        "gancho_texto": _TEXT,
+    },
+    "additionalProperties": False,
+}
+INTENT_SCHEMA["required"] = list(INTENT_SCHEMA["properties"])
+
+EMPTY: dict = {"formato": "", "duracao_segundos": 0, "quantidade": 0, "proibir": [], "proibir_outros": [],
+               "manter_tela_preta": False, "comeco": "", "fim": "", "ordem_da_live": False, "transicoes": [],
+               "legenda": "", "zoom_reacoes": "", "gancho": "", "gancho_texto": ""}
+INTENT_JSON = "Responda só com JSON, com todos estes campos: " + json.dumps(EMPTY, ensure_ascii=False)
+
+
+def clean(raw: dict) -> dict:
+    """Só campos conhecidos, com valores possíveis. O que vier errado vira "não disse"."""
+    sheet = {**EMPTY, "proibir": [], "proibir_outros": [], "transicoes": []}
+    for name, empty in EMPTY.items():
+        value = raw.get(name)
+        if isinstance(empty, bool):
+            sheet[name] = value is True
+        elif isinstance(empty, int):
+            sheet[name] = max(0, int(value)) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+        elif isinstance(empty, list):
+            items = [str(v).strip() for v in value if str(v).strip()] if isinstance(value, list) else []
+            options = {"proibir": RULES, "transicoes": list(TRANSITIONS)}.get(name)
+            sheet[name] = [v for v in dict.fromkeys(items) if options is None or v in options][:8]
+        else:
+            sheet[name] = str(value or "").strip()[:200]
+    if sheet["formato"] not in ("", "9:16", "16:9"):
+        sheet["formato"] = ""
+    for name in ("legenda", "zoom_reacoes", "gancho"):
+        if sheet[name] not in YES_NO:
+            sheet[name] = ""
+    return sheet
+
+
+def read_request(request: str, avoid: str = "", style: str = "") -> tuple[dict, str]:
+    """(ficha, uso de tokens). Sem nada escrito, nem chama a IA. A leitura por palavras (rules.py) sempre soma:
+    se a IA deixar passar um "sem tomar dano", ele continua valendo."""
+    local = {"proibir": [r for r in RULES if r in wanted(avoid, request)], "manter_tela_preta": asks_for_black(request)}
+    if not (request.strip() or avoid.strip() or style.strip()):
+        return clean({}), ""
+    settings = load_ai_settings()
+    if settings.effort:
+        settings = replace(settings, effort="low")  # é só leitura: não precisa pensar muito
+    try:
+        usage_ledger.ensure_budget(settings.daily_limit_usd)
+        result, usage = get_provider(settings).generate_plan(INTENT_PROMPT, [TextPart(json.dumps(
+            {"pedido": request, "ignorar": avoid, "estilo_do_canal": style}, ensure_ascii=False))],
+            INTENT_SCHEMA, INTENT_JSON)
+        usage_ledger.record(usage)
+    except Exception as error:
+        return {**clean(local), "aviso": f"⚠️ Não consegui ler o pedido antes da análise ({error}): "
+                                         "valeram o formato e a duração da tela."}, ""
+    sheet = clean(result)
+    sheet["proibir"] = [r for r in RULES if r in sheet["proibir"] or r in local["proibir"]]
+    sheet["manter_tela_preta"] = sheet["manter_tela_preta"] or local["manter_tela_preta"]
+    return sheet, usage.text
+
+
+def length_text(seconds: float) -> str:
+    seconds = round(seconds)
+    if seconds < 120:
+        return f"{seconds} s"
+    return f"{seconds // 60} min" + (f" {seconds % 60} s" if seconds % 60 else "")
+
+
+def resolve(sheet: dict, aspect: str, seconds: float, count: int) -> tuple[str, float, int, list[str]]:
+    """Junta a ficha com a tela: o texto vence. Devolve também o que mudou, para a pessoa confirmar."""
+    changes = []
+    chosen = sheet["formato"] or aspect
+    if chosen != aspect:
+        changes.append("Formato: você escreveu " + ("Short (vertical)" if chosen == "9:16" else "vídeo horizontal")
+                       + ", a tela dizia " + ("Short." if aspect == "9:16" else "vídeo horizontal."))
+        seconds = seconds if sheet["duracao_segundos"] else DEFAULT_SECONDS[chosen]
+    asked = sheet["duracao_segundos"]
+    if asked:
+        allowed = max(5, min(MAX_SECONDS[chosen], asked))
+        if allowed != asked:
+            changes.append(f"Duração: você escreveu {length_text(asked)}, mas o limite desse formato é {length_text(allowed)}.")
+        elif abs(asked - seconds) >= 1:
+            changes.append(f"Duração: você escreveu {length_text(asked)}, o campo dizia {length_text(seconds)}.")
+        seconds = allowed
+    wants = sheet["quantidade"] or count
+    if chosen != "9:16":
+        if wants > 1 and sheet["quantidade"]:
+            changes.append(f"Você pediu {wants} vídeos, mas por enquanto só dá para fazer vários de uma vez em Short. Vou fazer 1.")
+        wants = 1
+    elif wants != count:
+        changes.append(f"Quantidade: você escreveu {wants}, o campo dizia {count}."
+                       + (" O máximo por vez é 5." if wants > 5 else ""))
+    return chosen, float(seconds), max(1, min(5, wants)), changes
+
+
+def chips(sheet: dict, aspect: str, seconds: float, count: int = 1) -> list[str]:
+    """A ficha em etiquetas curtas, para mostrar o que foi entendido."""
+    from ..web.logic import TRANSITION_NAMES
+    name = "📱 Short" if aspect == "9:16" else "🖥️ Vídeo"
+    result = [f"{count} × {name}" if count > 1 else name, f"⏱️ {length_text(seconds)}"]
+    result += [{"golpe sofrido": "🚫 sem golpe sofrido", "morte": "🚫 sem mortes"}[rule] for rule in sheet["proibir"]]
+    result += [f"🚫 {text}" for text in sheet["proibir_outros"]]
+    if sheet["comeco"]:
+        result.append(f"▶️ começa: {sheet['comeco']}")
+    if sheet["fim"]:
+        result.append(f"🏁 termina: {sheet['fim']}")
+    if sheet["ordem_da_live"]:
+        result.append("na ordem da live")
+    if sheet["manter_tela_preta"]:
+        result.append("mantém a tela preta")
+    if sheet["transicoes"]:
+        result.append("✂️ " + ", ".join(TRANSITION_NAMES[t].lower() for t in sheet["transicoes"]))
+    for field, text in (("legenda", "legenda"), ("zoom_reacoes", "zoom nas reações"), ("gancho", "gancho")):
+        if sheet[field]:
+            result.append(("com " if sheet[field] == "sim" else "sem ") + text)
+    return result
+
+
+def for_planner(sheet: dict) -> str:
+    """O que a ficha acrescenta ao pedido que vai para a IA montadora (as proibições vão no "ignorar")."""
+    lines = []
+    if sheet.get("comeco"):
+        lines.append(f"O vídeo COMEÇA com: {sheet['comeco']}.")
+    if sheet.get("fim"):
+        lines.append(f"O vídeo TERMINA com: {sheet['fim']}.")
+    if sheet.get("ordem_da_live"):
+        lines.append("Ordem cronológica da live, obrigatória.")
+    if sheet.get("transicoes"):
+        lines.append(f"Transições permitidas: {', '.join(sheet['transicoes'])}. Nenhuma outra.")
+    return " ".join(lines)
+
+
+def full_avoid(avoid: str, sheet: dict) -> str:
+    """O campo Ignorar + o que o texto livre proíbe."""
+    extra = [text for text in sheet.get("proibir_outros", []) if text.lower() not in avoid.lower()]
+    extra += [{"golpe sofrido": "golpes sofridos pelo jogador", "morte": "mortes do jogador"}[rule]
+              for rule in sheet.get("proibir", []) if rule not in wanted(avoid)]
+    return "; ".join([avoid.strip()] * bool(avoid.strip()) + extra)

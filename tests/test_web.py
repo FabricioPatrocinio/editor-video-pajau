@@ -4,6 +4,7 @@ import subprocess
 import pytest
 from fastapi.testclient import TestClient
 
+from highlights.ai import intent
 from highlights.web import app as web
 from highlights.web import logic
 
@@ -92,6 +93,7 @@ def test_fluxo_completo_pedido_conferir_gerar_pronto(tmp_path, monkeypatch):
     monkeypatch.setenv("PAJAU_MODO", "picos")
     monkeypatch.setattr("highlights.ai.config.check_ai_ready", lambda *a: "")
     monkeypatch.setattr(web, "save_settings", lambda s: s)
+    monkeypatch.setattr(intent, "read_request", lambda *a: (intent.clean({}), ""))
     video = tmp_path / "live.mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=10", "-f", "lavfi",
                     "-i", "sine", "-t", "20", str(video)], check=True)
@@ -103,7 +105,7 @@ def test_fluxo_completo_pedido_conferir_gerar_pronto(tmp_path, monkeypatch):
         progress(0.5, "lendo")
         return folder, []
 
-    def fake_plan(output, candidates, brief, avoid, target, aspect, progress=None):
+    def fake_plan(output, candidates, brief, avoid, target, aspect, progress=None, sheet=None):
         items = [dict(id="x", start=1.0, end=5.0, accepted=True, reason="ok", confidence=1, kind="luta",
                       transition="corte", chapter="Luta", focus=0.5)]
         (output / "ia-plan.json").write_text(json.dumps({"summary": "Resumo.", "approved": items,
@@ -122,7 +124,10 @@ def test_fluxo_completo_pedido_conferir_gerar_pronto(tmp_path, monkeypatch):
                 break
             time.sleep(0.1)
         assert not job.error, job.error
-        return job.result_url
+        return finish_url(job.result_url)
+
+    def finish_url(url):  # depois de ler o pedido, a análise é outra tarefa
+        return finish(SimpleNamespace(status_code=303, headers={"location": url})) if url.startswith("/progresso/") else url
 
     url = finish(client.post("/analisar", data={"caminho": str(video), "formato": "16:9", "duracao": "1",
                                                 "pedido": "tudo"}, follow_redirects=False))
@@ -158,6 +163,7 @@ def test_varios_shorts_de_uma_vez(tmp_path, monkeypatch):
     monkeypatch.setenv("PAJAU_MODO", "picos")
     monkeypatch.setattr("highlights.ai.config.check_ai_ready", lambda *a: "")
     monkeypatch.setattr(web, "save_settings", lambda s: s)
+    monkeypatch.setattr(intent, "read_request", lambda *a: (intent.clean({}), ""))
     video = tmp_path / "live.mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=10", "-f", "lavfi",
                     "-i", "sine", "-t", "30", str(video)], check=True)
@@ -168,7 +174,7 @@ def test_varios_shorts_de_uma_vez(tmp_path, monkeypatch):
         (folder / "project.json").write_text(json.dumps({"video_path": str(video)}))
         return folder, [Candidate(f"c{i}", start, start + 4, 1.0 - i / 10, []) for i, start in enumerate((2, 10, 20))]
 
-    def fake_plan(output, candidates, brief, avoid, target, aspect, progress=None):
+    def fake_plan(output, candidates, brief, avoid, target, aspect, progress=None, sheet=None):
         c = candidates[0]
         items = [dict(id=c.id, start=c.start, end=c.end, accepted=True, reason="ok", confidence=1, kind="luta",
                       transition="corte", chapter=f"Momento {c.id}", focus=0.5)]
@@ -187,7 +193,8 @@ def test_varios_shorts_de_uma_vez(tmp_path, monkeypatch):
                 break
             time.sleep(0.1)
         assert not job.error, job.error
-        return job.result_url
+        url = job.result_url
+        return finish(SimpleNamespace(headers={"location": url})) if url.startswith("/progresso/") else url
 
     url = finish(client.post("/analisar", data={"caminho": str(video), "formato": "9:16", "duracao": "4",
                                                 "quantidade": "3", "pedido": "bosses"}, follow_redirects=False))

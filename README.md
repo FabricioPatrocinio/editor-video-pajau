@@ -82,6 +82,10 @@ Dois cliques no `Pajau.bat` (ou `make ui` no Linux/Mac). O navegador abre sozinh
 
 No **Short**, o Pajau também põe um **gancho** grande no topo dos primeiros segundos, dá **zoom nas reações**, acha a sua **facecam** sozinho e faz **até 5 Shorts de uma vez**.
 
+**O que você escreve vale mais do que o que está marcado.** Escreveu "14 minutos, sem mortes, só corte seco" e o campo dizia 10? Antes de gastar com a análise, o Pajau mostra o que entendeu e você corrige se precisar.
+
+**A montagem já vem pensada para prender.** Abre na ação, não repete cena no meio e termina num momento marcante. A IA confere a abertura e o final e ajusta se estiverem fracos. Se você disser como quer, vale o seu jeito.
+
 **O que você manda ignorar é cortado de verdade.** Se o pedido diz "sem tomar dano" ou "sem mortes", o Pajau mede a barra de vida e, depois, um **fiscal** confere os trechos escolhidos a 4 fotos por segundo. O que for proibido sai, mesmo que o vídeo fique mais curto. Telas pretas também saem, a não ser que você peça por elas.
 
 Quer outro vídeo da mesma live? Em **📂 Suas lives**, clique em **➕ Novo vídeo desta live**: a IA reaproveita o que já viu e sai bem mais barato.
@@ -102,7 +106,9 @@ A IA nunca assiste ao vídeo: recebe só fotos pequenas e o texto falado. Cortes
 | Mapa da live (a IA acha o que você pediu) | ≈ US$ 0,64 |
 | Plano (trechos, títulos e descrição) | ≈ US$ 0,33 |
 | Capas (a IA escolhe cena, texto e cor) | ≈ US$ 0,05 |
-| Fiscal, conferindo um Short quadro a quadro (só com algo no Ignorar; desliga com `PAJAU_FISCAL=false`) | ≈ US$ 0,25 a 0,45 |
+| Ler o seu pedido | ≈ US$ 0,04 |
+| Fiscal: abertura e final (desliga com `PAJAU_FISCAL=false`) | ≈ US$ 0,20 |
+| Fiscal de um Short com algo proibido, quadro a quadro (já inclui abertura e final) | ≈ US$ 0,25 a 0,45 |
 | Achar a barra de vida (só se você proibir dano ou morte, uma vez por live) | ≈ US$ 0,08 |
 | Novo vídeo da mesma live | o mapa vira uma consulta curta em texto; o resto igual |
 

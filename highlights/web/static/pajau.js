@@ -3,6 +3,14 @@ document.addEventListener("DOMContentLoaded", () => {
   const form = document.getElementById("pedido");
   if (form) setupRequest(form);
 
+  // Tela "Entendi assim": trocar o formato troca a unidade da duração.
+  document.querySelectorAll("#entendi input[name=formato]").forEach((radio) => radio.addEventListener("change", () => {
+    const duration = document.getElementById("duracao");
+    document.getElementById("dur-unit").textContent = radio.dataset.unit;
+    duration.min = radio.dataset.min; duration.max = radio.dataset.max; duration.value = radio.dataset.value;
+    document.getElementById("quantos").classList.toggle("d-none", radio.value !== "9:16");
+  }));
+
   document.body.addEventListener("click", (event) => {
     const copy = event.target.closest("[data-copy], [data-copy-from]");
     if (copy) {
@@ -62,6 +70,8 @@ function setupRequest(form) {
     document.getElementById("zoom-box").classList.toggle("d-none", camera);
   }));
 
+  // Voltou da tela "Entendi assim" para mudar o texto: o botão tem que funcionar de novo.
+  window.addEventListener("pageshow", () => { button.disabled = false; button.textContent = "Analisar a live"; });
   form.addEventListener("submit", (e) => {
     if (!path.value.trim()) { e.preventDefault(); shown.textContent = "⚠️ Escolha a live primeiro"; shown.classList.remove("d-none"); return; }
     button.disabled = true; button.textContent = "Começando…";

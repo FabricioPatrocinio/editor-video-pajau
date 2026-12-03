@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 # Etapas mostradas na tela e a partir de que ponto do progresso (0 a 1) cada uma começa.
+REQUEST_STEPS = [("Lendo o que você escreveu", 0.0)]
 ANALYSIS_STEPS = [("Tirando fotos da live no seu PC", 0.0), ("A IA está olhando a live inteira", 0.13),
                   ("Separando os melhores trechos", 0.31), ("Ouvindo o que foi falado", 0.62),
                   ("Medindo golpes e telas pretas", 0.9), ("A IA está montando o vídeo", 0.96)]
@@ -26,6 +27,7 @@ class Job:
     done: bool = False
     error: str = ""
     result_url: str = ""
+    chips: list[str] = field(default_factory=list)  # o que foi entendido do pedido
 
     def report(self, fraction: float, message: str) -> None:
         self.fraction = max(self.fraction, min(0.99, float(fraction)))
@@ -46,10 +48,11 @@ class Job:
 JOBS: dict[str, Job] = {}
 
 
-def start(title: str, steps: list[tuple[str, float]], work: Callable[[Job], str]) -> str:
+def start(title: str, steps: list[tuple[str, float]], work: Callable[[Job], str],
+          chips: list[str] | None = None) -> str:
     """Roda `work` numa thread. Ela devolve o endereço da próxima tela."""
     job_id = uuid.uuid4().hex[:12]
-    job = JOBS[job_id] = Job(title, steps)
+    job = JOBS[job_id] = Job(title, steps, chips=chips or [])
 
     def run() -> None:
         try:

@@ -62,6 +62,7 @@ class ReviewPlan:
     reserves: list[PlanItem] = field(default_factory=list)  # outras opções, para trocar no Conferir
     removed: list[dict] = field(default_factory=list)   # pedaços cortados à força pelas regras do pedido
     warnings: list[str] = field(default_factory=list)
+    montage: list[str] = field(default_factory=list)    # o que mudou na abertura e no final
 
 
 def _clock(seconds: float) -> str:

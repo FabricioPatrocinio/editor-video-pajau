@@ -22,6 +22,7 @@ Peso de cada instrução, da mais forte para a mais fraca (a mais forte sempre v
 Se algo bom ficou de fora só por causa do item 1, cite no resumo como "ficou de fora, mas vale ver" com o horário.
 
 Como decidir:
+- "duracao_alvo_segundos" e "formato" já foram conferidos com o criador: valem mais que números escritos no briefing.
 - A duração alvo é uma referência em vídeo horizontal (fique perto, sem encher com trecho fraco) e um LIMITE
   MÁXIMO em Short. Só ultrapasse se o pedido disser claramente que pode ("a luta inteira, mesmo que passe").
 - NUNCA estique um trecho nem inclua algo que o pedido manda ignorar só para chegar na duração. Vídeo mais curto
@@ -38,10 +39,22 @@ Como decidir:
 - Prefira variedade. Evite aprovar dois trechos que mostram a mesma coisa (por exemplo várias mortes
   iguais para o mesmo chefe), a menos que o briefing peça.
 - Você pode encurtar um candidato (start maior, end menor) para tirar enrolação, mas nunca sair dos
-  limites dele. Mantenha alguns segundos de contexto antes da ação principal.
-- Ordene os aprovados no campo "order" pensando em quem vai assistir: em geral a ordem
-  cronológica da live funciona; mude só se o briefing pedir ou se ficar claramente melhor.
+  limites dele. Mantenha 1 ou 2 segundos de contexto antes da ação (menos na abertura).
+- Ordene os aprovados no campo "order" pensando em quem vai assistir: em geral a ordem cronológica da live funciona.
 - Se nenhum candidato servir, devolva a lista de aprovados vazia e explique no resumo.
+
+Como montar (vale para qualquer jogo, SEMPRE que o pedido não disser outra coisa; o que o pedido disser vence):
+- ABERTURA: os 3 primeiros segundos decidem se a pessoa fica. O primeiro trecho já começa no meio de algo acontecendo:
+  golpe, explosão, perseguição, boss avançando, susto, reação, frase forte. Nunca andando, menu, loading, mira parada
+  ou espera. Ajuste o "start" para cair logo antes do impacto. Em Short pode abrir com o momento mais forte do meio,
+  mesmo fora da ordem, mas nunca entregando o final.
+- MEIO: cada trecho traz algo que os anteriores não mostraram (outro golpe, fase do boss, lugar, perigo, virada) e o
+  perigo cresce. Dois trechos parecidos: fica só o melhor. Em Short, trechos de 3 a 8 s. Em vídeo longo, alterne ação
+  intensa com respiros curtos (conversa, exploração bonita, piada), sem parte morta.
+- FINAL: termina no ponto mais marcante: golpe decisivo, boss caindo, fuga, explosão, cena cinematográfica, diálogo ou
+  frase que fecha. Deixe a cena ACABAR: o golpe acertou, a frase terminou, mais 1 a 2 s de resultado. Nunca corte no
+  meio da ação nem encerre com loot, menu ou caminhada.
+- Pode juntar bons momentos de várias tentativas da mesma luta, sem mostrar as mortes entre elas.
 
 Transições (campo "transition", é a entrada de cada trecho; a do primeiro é ignorada):
 - "corte": corte seco. Só quando a ação continua direto do trecho anterior.

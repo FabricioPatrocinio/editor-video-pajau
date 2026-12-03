@@ -6,6 +6,8 @@
   {% if review.summary %}<p class="small muted mt-2 mb-0 summary clamp" title="Clique para ver tudo" onclick="this.classList.toggle('clamp')">{{ friendly_reason(review.summary) }}</p>{% endif %}
 </div>
 
+{% if review.chips %}<div class="d-flex flex-wrap gap-2 align-items-center mb-3"><small class="muted">Entendi:</small>{% for c in review.chips %}<span class="tag">{{ c }}</span>{% endfor %}</div>{% endif %}
+{% if review.montage %}<div class="guard mb-3">🎬 {{ review.montage|join(" ") }}</div>{% endif %}
 {% if review.removed %}
 <div class="guard mb-3">🛡️ <b>Cortado para obedecer o seu pedido:</b>
   {% for r in review.removed %}{{ r.tipo }} em {{ time_text(r.de) }}{{ ", " if not loop.last }}{% endfor %}.</div>

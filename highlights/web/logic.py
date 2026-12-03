@@ -190,7 +190,7 @@ def load_review(folder: Path) -> dict:
               "hook": (plan.get("publication") or {}).get("hook", ""),
               "summary": plan.get("summary", ""), "usage": plan.get("usage", ""),
               "publication": plan.get("publication") or {}, "removed": plan.get("removidos") or [],
-              "warnings": plan.get("avisos") or []}
+              "warnings": plan.get("avisos") or [], "montage": plan.get("montagem") or [], "chips": []}
     save_review(folder, review)
     return review
 
