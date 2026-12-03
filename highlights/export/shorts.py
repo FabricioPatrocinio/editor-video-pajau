@@ -5,6 +5,7 @@ A IA só manda o "focus" de cada trecho (onde está a ação), junto com o plano
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -20,28 +21,43 @@ LAYOUTS = {
 AUTO = "detectar sozinho"
 CORNERS = [AUTO, "inferior direito", "inferior esquerdo", "superior direito", "superior esquerdo"]
 # zoom: 0 = vídeo inteiro (faixa no meio), 100 = tela cheia. follow = o recorte acompanha a ação.
-DEFAULTS = {"layout": "jogo", "zoom": 35, "follow": True, "corner": AUTO, "camera_size": 25,
+DEFAULTS = {"layout": "jogo", "zoom": 35, "follow": True, "corner": AUTO, "camera_size": 25, "camera_height": 42,
             "subtitles": True, "punch": True, "aspect": "16:9"}  # aspect: o último formato escolhido na tela
 
 W, H = 1080, 1920
-CAMERA_HEIGHT = 640  # parte de cima no layout "câmera"; o jogo fica com os 1280 de baixo
+GAP_ZOOM = 30  # zoom da cena inteira, nos pedaços sem a câmera
+# camera_height: quanto da altura do Short é da câmera (%). camera_size: largura dela na gravação, só se não for achada.
 # A parte de baixo e a lateral direita ficam cobertas pelos botões do Shorts/TikTok/Reels.
 SUBTITLE_BOTTOM_MARGIN = 560
 SUBTITLE_SIDE_MARGIN = 140
 
 
 def with_camera(video: str | Path, settings: dict, notes: list[str] | None = None) -> dict:
-    """No layout câmera com "detectar sozinho", acha a câmera na gravação. Se não achar, usa um canto e avisa."""
+    """No layout câmera, acha as posições da câmera na gravação ("cameras"). Com um canto escolhido, usa só as de lá; se
+    não achar nenhuma, recorta o canto pela largura que a pessoa marcou."""
     settings = _clean(settings)
-    if settings["layout"] != "camera" or settings["corner"] != AUTO:
+    if settings["layout"] != "camera" or settings.get("cameras"):
         return settings
-    from ..analysis.camera import camera_for
-    box = camera_for(video)
-    if box:
-        return {**settings, "camera_box": box}
-    if notes is not None:
-        notes.append("Não achei a câmera na gravação: usei o canto inferior direito. Escolha o canto certo no Pedido.")
-    return settings
+    from ..analysis.camera import camera_at, cameras_for
+    corner, cameras = settings["corner"], cameras_for(video)
+    if corner != AUTO:
+        cameras = [c for c in cameras if ("direito" in corner) == (c["x"] + c["w"] / 2 > 0.5)
+                   and ("inferior" in corner) == (c["y"] + c["h"] / 2 > 0.5)]
+    if cameras:
+        return {**settings, "cameras": cameras, "camera_found": True}
+    if corner == AUTO:
+        if notes is not None:
+            notes.append("Não achei a câmera na gravação: mostrei a cena inteira. Se ela existe, escolha o canto no Pedido.")
+        return settings
+    width, height = video_size(video)
+    x, y, w, h = camera_rect(width, height, corner, float(settings["camera_size"]))
+    return {**settings, "cameras": camera_at(video, {"x": x / width, "y": y / height, "w": w / width, "h": h / height})}
+
+
+def camera_moment(settings: dict, wanted: float) -> float:
+    """Um segundo em que a câmera aparece, o mais perto do pedido: prévia de layout sem câmera não mostra nada."""
+    seen = [t for camera in settings.get("cameras") or [] for t in camera["vista"]]
+    return min(seen, key=lambda t: abs(t - wanted)) if seen else wanted
 
 
 def _clean(data: dict) -> dict:
@@ -52,8 +68,9 @@ def _clean(data: dict) -> dict:
     elif data.get("layout") == "inteiro":
         data.update(layout="jogo", zoom=0)
     clean = {**DEFAULTS, **{k: v for k, v in data.items() if k in DEFAULTS}}
-    if data.get("camera_box"):
-        clean["camera_box"] = data["camera_box"]
+    for name in ("cameras", "camera_found"):  # achadas na gravação, não são configuração da pessoa
+        if data.get(name):
+            clean[name] = data[name]
     return clean
 
 
@@ -152,22 +169,31 @@ def punch_filter(peaks: list[float], strength: float = 0.14) -> str:
             f"crop={W}:{H},setsar=1")
 
 
-def _crop_x(width: int, crop_w: int, focus: float, track: list[tuple[float, float]] | None) -> str:
+def _crop_x(width: int, crop_w: int, focus: float, track: list[tuple[float, float]] | None,
+            limits: tuple[int, int] | None = None) -> str:
     """Posição x do recorte: fixa no foco, ou uma expressão que anda junto com a ação."""
-    to_x = lambda center: int(max(0, min(width - crop_w, center * width - crop_w / 2)))
+    low, high = limits or (0, width - crop_w)
+    to_x = lambda center: int(max(low, min(high, center * width - crop_w / 2)))
     if not track or len(track) < 2 or max(c for _, c in track) - min(c for _, c in track) < 0.03:
         return str(to_x(track[0][1] if track else focus))
     xs = [(t, to_x(c)) for t, c in track]
-    expression = str(xs[-1][1])
-    for (t0, x0), (t1, x1) in reversed(list(zip(xs, xs[1:]))):
-        expression = f"if(lt(t,{t1:.2f}),{x0}+({x1 - x0})*(t-{t0:.2f})/{t1 - t0:.2f},{expression})"
-    return f"'{expression}'"
+    # Uma soma, e não um "se" dentro do outro: o FFmpeg recusa mais de 100 níveis (trecho de mais de 1 min e meio).
+    steps = [f"({x1 - x0})*clip((t-{t0:.2f})/{t1 - t0:.2f},0,1)" for (t0, x0), (t1, x1) in zip(xs, xs[1:]) if x1 != x0]
+    return "'" + "+".join([str(xs[0][1]), *steps]) + "'"
 
 
-def _game_crop(width: int, height: int, aspect: float, focus: float, track=None) -> str:
-    """Recorte da altura toda no formato pedido, centrado na ação."""
+def _game_crop(width: int, height: int, aspect: float, focus: float, track=None, camera: dict | None = None) -> str:
+    """Recorte da altura toda no formato pedido, centrado na ação. Com `camera`, desvia dela (já aparece em cima),
+    desde que o centro da tela, onde fica a mira ou o personagem, continue no recorte."""
     crop_w = min(width, _even(height * aspect))
-    return f"crop={crop_w}:{height}:{_crop_x(width, crop_w, focus, track)}:0"
+    limits = None
+    if camera:
+        left, right = int(camera["x"] * width), int((camera["x"] + camera["w"]) * width) + 1
+        if camera["x"] + camera["w"] / 2 > 0.5 and 0 <= left - crop_w and left > 0.55 * width:
+            limits = (0, left - crop_w)
+        elif camera["x"] + camera["w"] / 2 <= 0.5 and right + crop_w <= width and right < 0.45 * width:
+            limits = (right, width - crop_w)
+    return f"crop={crop_w}:{height}:{_crop_x(width, crop_w, focus, track, limits)}:0"
 
 
 def camera_rect(width: int, height: int, corner: str, size_pct: float) -> tuple[int, int, int, int]:
@@ -186,28 +212,63 @@ def game_box(width: int, height: int, zoom: float) -> tuple[float, int]:
     return aspect, min(H, _even(W / aspect))
 
 
-def vertical_graph(width: int, height: int, settings: dict, focus: float = 0.5, track=None) -> str:
-    """Filtro do FFmpeg que sai em [v], 1080x1920, a partir de [0:v]."""
+def camera_timeline(video: str | Path, start: float, end: float, settings: dict) -> list[tuple[float, float, dict | None]]:
+    """Qual câmera está na tela em cada pedaço do trecho (None = nenhuma: abertura, pausa, imagem final)."""
+    if settings["layout"] != "camera":
+        return []
+    if not settings.get("cameras"):
+        return [(0.0, end - start, None)]
+    from ..analysis.camera import timeline
+    return [(a, b, None if index is None else settings["cameras"][index])
+            for a, b, index in timeline(video, settings["cameras"], start, end)]
+
+
+def _split_graph(width: int, height: int, settings: dict, box: dict, focus: float, track) -> str:
+    """Câmera em cima, jogo embaixo."""
+    x, y = _even(box["x"] * width) if box["x"] > 0 else 0, _even(box["y"] * height) if box["y"] > 0 else 0
+    cam_w, cam_h = min(width - x, _even(box["w"] * width)), min(height - y, _even(box["h"] * height))
+    # Recorta o centro da câmera no formato da faixa de cima, sem distorcer.
+    strip = _even(H * max(20, min(60, float(settings["camera_height"]))) / 100)
+    target = W / strip
+    if cam_w / cam_h > target:
+        new_w = _even(cam_h * target)
+        x, cam_w = x + (cam_w - new_w) // 2, new_w
+    else:
+        new_h = _even(cam_w / target)
+        y, cam_h = y + (cam_h - new_h) // 2, new_h
+    game = _game_crop(width, height, W / (H - strip), focus, track, box)
+    return (f"[0:v]split=2[c][g];[c]crop={cam_w}:{cam_h}:{x}:{y},scale={W}:{strip},setsar=1[top];"
+            f"[g]{game},scale={W}:{H - strip},setsar=1[bot];[top][bot]vstack[v]")
+
+
+def vertical_graph(width: int, height: int, settings: dict, focus: float = 0.5, track=None,
+                   timeline: list[tuple[float, float, dict | None]] = ()) -> str:
+    """Filtro do FFmpeg que sai em [v], 1080x1920, a partir de [0:v]. No layout câmera, `timeline` diz qual câmera está na
+    tela em cada pedaço; onde não tem nenhuma, sai a cena inteira, sem a faixa de cima."""
     settings = _clean(settings)
     if settings["layout"] == "camera":
-        box = settings.get("camera_box")
-        if box:  # câmera achada na gravação (frações da tela)
-            x, y = _even(box["x"] * width), _even(box["y"] * height)
-            cam_w, cam_h = min(width - x, _even(box["w"] * width)), min(height - y, _even(box["h"] * height))
-        else:
-            corner = settings["corner"] if settings["corner"] != AUTO else "inferior direito"
-            x, y, cam_w, cam_h = camera_rect(width, height, corner, float(settings["camera_size"]))
-        # Recorta o centro da câmera no formato da faixa de cima, sem distorcer.
-        target = W / CAMERA_HEIGHT
-        if cam_w / cam_h > target:
-            new_w = _even(cam_h * target)
-            x, cam_w = x + (cam_w - new_w) // 2, new_w
-        else:
-            new_h = _even(cam_w / target)
-            y, cam_h = y + (cam_h - new_h) // 2, new_h
-        game = _game_crop(width, height, W / (H - CAMERA_HEIGHT), focus, track)
-        return (f"[0:v]split=2[c][g];[c]crop={cam_w}:{cam_h}:{x}:{y},scale={W}:{CAMERA_HEIGHT},setsar=1[top];"
-                f"[g]{game},scale={W}:{H - CAMERA_HEIGHT},setsar=1[bot];[top][bot]vstack[v]")
+        looks: list[tuple[dict | None, list[str]]] = []
+        for start, end, box in timeline or [(0.0, 0.0, None)]:
+            when = next((times for other, times in looks if other is box), None)
+            if when is None:
+                when = []
+                looks.append((box, when))
+            when.append(f"gte(t,{start:.2f})*lt(t,{end:.2f})")
+        graphs = [_split_graph(width, height, settings, box, focus, track) if box else
+                  vertical_graph(width, height, {**settings, "layout": "jogo", "zoom": GAP_ZOOM}, focus, track)
+                  for box, _ in looks]
+        if len(graphs) == 1:
+            return graphs[0]
+        # Um layout por situação, todos prontos ao mesmo tempo; cada um aparece na sua hora.
+        parts = [f"[0:v]split={len(graphs)}" + "".join(f"[in{i}]" for i in range(len(graphs)))]
+        for i, graph in enumerate(graphs):
+            parts.append(re.sub(r"\[(?!0:v\])(\w+)\]", rf"[l{i}_\1]", graph).replace("[0:v]", f"[in{i}]"))
+        current = "[l0_v]"
+        for i in range(1, len(graphs)):
+            out = "[v]" if i == len(graphs) - 1 else f"[o{i}]"
+            parts.append(f"{current}[l{i}_v]overlay=0:0:enable='{'+'.join(looks[i][1])}'{out}")
+            current = out
+        return ";".join(parts)
 
     aspect, box_h = game_box(width, height, float(settings["zoom"]))
     game = f"{_game_crop(width, height, aspect, focus, track)},scale={W}:{box_h},setsar=1"
@@ -318,7 +379,7 @@ def preview_frame(video: str | Path, seconds: float, settings: dict, output: Pat
     """Uma foto de como o Short vai ficar, para conferir o layout antes de gerar."""
     width, height = video_size(video)
     settings = with_camera(video, settings)
-    track = None
+    track, timeline = None, camera_timeline(video, seconds, seconds + 0.6, settings)[:1]
     if settings["follow"]:
         # Mede o movimento nos 3 segundos antes da foto, como no vídeo de verdade.
         points = track_action(video, max(0.0, seconds - 3), seconds, focus)
@@ -326,7 +387,7 @@ def preview_frame(video: str | Path, seconds: float, settings: dict, output: Pat
     output.parent.mkdir(parents=True, exist_ok=True)
     ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
     subprocess.run([ffmpeg, "-y", "-v", "error", "-ss", f"{max(0.0, seconds):.2f}", "-i", str(video),
-                    "-filter_complex", vertical_graph(width, height, settings, focus, track), "-map", "[v]",
+                    "-filter_complex", vertical_graph(width, height, settings, focus, track, timeline), "-map", "[v]",
                     "-frames:v", "1", "-q:v", "3", str(output)], check=True)
     return output
 
@@ -340,7 +401,7 @@ def preview_clip(video: str | Path, start: float, end: float, settings: dict, fo
     width, height = video_size(video)
     settings = with_camera(video, settings)
     track = track_action(video, start, end, focus) if settings["follow"] else None
-    graph = vertical_graph(width, height, settings, focus, track)[:-3] + "[full];[full]scale=540:960[v]"
+    graph = vertical_graph(width, height, settings, focus, track, camera_timeline(video, start, end, settings))[:-3] + "[full];[full]scale=540:960[v]"
     ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
     subprocess.run([ffmpeg, "-y", "-v", "error", "-ss", f"{start:.2f}", "-t", f"{end - start:.2f}", "-i", str(video),
                     "-filter_complex", graph, "-map", "[v]", "-map", "0:a?", "-c:v", "libx264", "-preset", "ultrafast",

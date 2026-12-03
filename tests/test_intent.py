@@ -62,6 +62,7 @@ def test_pergunta_antes_de_gastar_e_respeita_a_correcao(tmp_path, monkeypatch):
     monkeypatch.setattr(web, "save_settings", lambda s: s)
     monkeypatch.setattr(intent, "read_request", lambda *a: (
         sheet(duracao_segundos=840, proibir=["morte"], proibir_outros=["chat"], transicoes=["corte"]), ""))
+    monkeypatch.setattr("highlights.download.youtube.probe_video", lambda path: {"duration": 4000})
     started = []
     monkeypatch.setattr(web, "_start_analysis", lambda draft: started.append(draft) or "/progresso/x")
     client = TestClient(web.app)
@@ -84,3 +85,27 @@ def test_pergunta_antes_de_gastar_e_respeita_a_correcao(tmp_path, monkeypatch):
     assert draft["seconds"] == 720 and draft["sheet"]["proibir"] == [] and draft["sheet"]["proibir_outros"] == ["chat"]
     assert draft["sheet"]["fim"] == "o boss caindo" and draft["sheet"]["transicoes"] == []
     assert ask("14") == "/progresso/x" and started  # o campo já dizia 14: começa direto
+
+
+def test_sem_cortes_no_meio_usa_a_duracao_do_video():
+    whole = sheet(inteiro=True)
+    aspect, seconds, count, changes = intent.resolve(whole, "9:16", 90, 3, length=142)
+    assert (aspect, seconds, count) == ("9:16", 142, 1) and "só aparo" in changes[0]
+    assert intent.resolve(whole, "9:16", 90, 1, length=248)[1] == 180      # limite do Short
+    assert intent.resolve(whole, "16:9", 600, 1, 248, whole=True)[3] == []  # já estava ligado na tela: não pergunta
+    assert "UM único trecho" in intent.for_planner(whole)
+
+
+def test_plano_sem_cortes_vira_um_trecho_so(tmp_path, monkeypatch):
+    import json
+    from highlights import pipeline
+    from highlights.ai.plan import Candidate, PlanItem, ReviewPlan
+    (tmp_path / "project.json").write_text(json.dumps({"video_path": "x.mp4"}))
+    item = lambda a, b: PlanItem("a", a, b, True, "x", 1.0, "luta", "flash")
+    monkeypatch.setattr(pipeline, "build_review_plan", lambda *a, **k: ReviewPlan(
+        [item(0, 7), item(15, 141)], [], "", "t", "", reserves=[item(8, 12)]))
+    monkeypatch.setattr(pipeline, "log_run", lambda *a, **k: None)
+    plan = pipeline.plan_with_ai(tmp_path, [Candidate("a", 0.0, 248.0, 1.0, [])], "corta o final", "", 180, "9:16",
+                                 sheet=sheet(inteiro=True, proibir=["morte"]))
+    assert [(i.start, i.end, i.transition) for i in plan.items] == [(0, 141, "corte")] and not plan.reserves
+    assert "sem cortes no meio" in plan.warnings[0]

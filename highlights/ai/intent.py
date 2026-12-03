@@ -26,6 +26,9 @@ Preencha SÓ o que ele disse. O que ele não disse fica vazio ("", 0, false ou l
 - "formato": "9:16" se pede Short, Reels, TikTok ou vídeo vertical; "16:9" se pede vídeo longo, normal ou horizontal; senão "".
 - "duracao_segundos": a duração pedida para CADA vídeo pronto, em segundos ("14 minutos" = 840, "entre 8 e 10 min" = 600).
   Só a duração do vídeo: tempos da live ("a partir dos 20 minutos"), de um trecho ou de uma luta não contam.
+  Mínimo não é duração: "mais de 1 min" = 0.
+- "inteiro": true se ele quer o vídeo contínuo, sem cortes no meio, só aparando o começo ou o fim ("apenas corta o final",
+  "deixa o resto", "não corta no meio", "vídeo inteiro"). Pedir melhores momentos, ou UMA luta inteira da live, não é isso.
 - "quantidade": quantos vídeos separados ele quer. Número de bosses, mortes ou momentos dentro de um vídeo não conta.
 - "proibir": "golpe sofrido" se não quer o próprio personagem apanhando; "morte" se não quer o próprio personagem morrendo.
   Contar que não morreu ou não apanhou ("ganhei sem morrer") não é proibir. Morte do INIMIGO também não é.
@@ -48,6 +51,7 @@ INTENT_SCHEMA: dict = {
     "properties": {
         "formato": {"type": "string", "enum": ["", "9:16", "16:9"]},
         "duracao_segundos": {"type": "integer"},
+        "inteiro": {"type": "boolean"},
         "quantidade": {"type": "integer"},
         "proibir": _LIST(RULES),
         "proibir_outros": {"type": "array", "items": _TEXT},
@@ -64,7 +68,7 @@ INTENT_SCHEMA: dict = {
 }
 INTENT_SCHEMA["required"] = list(INTENT_SCHEMA["properties"])
 
-EMPTY: dict = {"formato": "", "duracao_segundos": 0, "quantidade": 0, "proibir": [], "proibir_outros": [],
+EMPTY: dict = {"formato": "", "duracao_segundos": 0, "inteiro": False, "quantidade": 0, "proibir": [], "proibir_outros": [],
                "manter_tela_preta": False, "comeco": "", "fim": "", "ordem_da_live": False, "transicoes": [],
                "legenda": "", "zoom_reacoes": "", "gancho": "", "gancho_texto": ""}
 INTENT_JSON = "Responda só com JSON, com todos estes campos: " + json.dumps(EMPTY, ensure_ascii=False)
@@ -124,9 +128,19 @@ def length_text(seconds: float) -> str:
     return f"{seconds // 60} min" + (f" {seconds % 60} s" if seconds % 60 else "")
 
 
-def resolve(sheet: dict, aspect: str, seconds: float, count: int) -> tuple[str, float, int, list[str]]:
-    """Junta a ficha com a tela: o texto vence. Devolve também o que mudou, para a pessoa confirmar."""
+def resolve(sheet: dict, aspect: str, seconds: float, count: int, length: float = 0.0,
+            whole: bool = False) -> tuple[str, float, int, list[str]]:
+    """Junta a ficha com a tela: o texto vence. Devolve também o que mudou, para a pessoa confirmar.
+    `length` é a duração da gravação e `whole`, a chave "Sem cortes no meio" da tela."""
     changes = []
+    if sheet["inteiro"]:  # sem cortes no meio: a duração é a do vídeo, e o campo da tela não conta
+        chosen = sheet["formato"] or aspect
+        limit = min(MAX_SECONDS[chosen], length or MAX_SECONDS[chosen])
+        if not whole:
+            changes.append("Sem cortes no meio: só aparo o começo e o fim. O campo de duração não conta.")
+        if chosen != aspect:
+            changes.append("Formato: você escreveu " + ("Short (vertical)." if chosen == "9:16" else "vídeo horizontal."))
+        return chosen, float(min(limit, max(5, sheet["duracao_segundos"] or limit))), 1, changes
     chosen = sheet["formato"] or aspect
     if chosen != aspect:
         changes.append("Formato: você escreveu " + ("Short (vertical)" if chosen == "9:16" else "vídeo horizontal")
@@ -155,7 +169,10 @@ def chips(sheet: dict, aspect: str, seconds: float, count: int = 1) -> list[str]
     """A ficha em etiquetas curtas, para mostrar o que foi entendido."""
     from ..web.logic import TRANSITION_NAMES
     name = "📱 Short" if aspect == "9:16" else "🖥️ Vídeo"
-    result = [f"{count} × {name}" if count > 1 else name, f"⏱️ {length_text(seconds)}"]
+    result = [f"{count} × {name}" if count > 1 else name,
+              f"⏱️ {'até ' if sheet['inteiro'] else ''}{length_text(seconds)}"]
+    if sheet["inteiro"]:
+        result.append("🎵 sem cortes no meio")
     result += [{"golpe sofrido": "🚫 sem golpe sofrido", "morte": "🚫 sem mortes"}[rule] for rule in sheet["proibir"]]
     result += [f"🚫 {text}" for text in sheet["proibir_outros"]]
     if sheet["comeco"]:
@@ -177,6 +194,11 @@ def chips(sheet: dict, aspect: str, seconds: float, count: int = 1) -> list[str]
 def for_planner(sheet: dict) -> str:
     """O que a ficha acrescenta ao pedido que vai para a IA montadora (as proibições vão no "ignorar")."""
     lines = []
+    if sheet.get("inteiro"):
+        lines.append("MONTAGEM CONTÍNUA, vence as regras de montagem: aprove UM único trecho, sem tirar nada do meio. Você só "
+                     "escolhe \"start\" e \"end\". Tire apenas o que ele pediu para tirar no começo e no fim; o que ele não "
+                     "mencionou fica (sem pedido para o começo, comece no primeiro segundo do candidato). "
+                     "\"reservas\" vazia.")
     if sheet.get("comeco"):
         lines.append(f"O vídeo COMEÇA com: {sheet['comeco']}.")
     if sheet.get("fim"):

@@ -1,0 +1,6 @@
+{% if image %}<img src="{{ image }}" alt="">{% endif %}
+<div class="flex-grow-1 info">
+  <div class="fw-semibold text-truncate" title="{{ name }}">{{ name }}</div>
+  {% if problem %}<small class="text-warning">⚠️ {{ problem }}</small>{% else %}<small class="muted">{{ info }}</small>{% endif %}
+</div>
+<button type="button" class="btn btn-ghost btn-sm" data-trocar>Trocar</button>

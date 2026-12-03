@@ -12,7 +12,7 @@ import json
 import shutil
 import os
 import time
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -128,11 +128,13 @@ def find_segments_with_map(
     ignore_intervals: list[list[float]] | None = None,
     progress: Progress = _no_progress,
     reuse_map: bool = True,
+    whole: bool = False,
 ) -> tuple[Path, list[Candidate], str]:
     """Etapa 1 (mapa da live) + preparação da etapa 2 (zoom e fala nos trechos escolhidos).
 
     Se a live já foi mapeada (mapa.json), a IA escolhe pelo índice em texto, sem olhar as fotos de novo.
-    Se o índice não tiver o que foi pedido, olha a live inteira como da primeira vez."""
+    Se o índice não tiver o que foi pedido, olha a live inteira como da primeira vez.
+    whole (sem cortes no meio): não precisa de mapa, o único trecho é o vídeo todo."""
     from .ai.plan import build_live_map
     from .analysis.audio import extract_mono_audio
     from .analysis.frames import sample_frames
@@ -160,7 +162,14 @@ def find_segments_with_map(
     interval = float(os.getenv("PAJAU_MAPA_SEGUNDOS", "20") or 20)
     index_file = output / "mapa.json"
     live_map = None
-    if reuse_map and index_file.exists():
+    if whole:
+        low, high = 0.0, duration
+        for start, end in sorted(ignore_intervals or []):  # "pular" só vale nas pontas
+            low = end if start <= low < end else low
+        for start, end in sorted(ignore_intervals or [], reverse=True):
+            high = start if start < high <= end + 1 else high
+        live_map, usage_text = {"segmentos": []}, "sem mapa (vídeo sem cortes no meio)"
+    elif reuse_map and index_file.exists():
         from .ai.plan import build_map_from_index
         progress(0.15, "Live já mapeada: a IA escolhe pelo índice, sem olhar as fotos de novo...")
         index = json.loads(index_file.read_text(encoding="utf-8"))
@@ -180,7 +189,7 @@ def find_segments_with_map(
         live_map, usage_text = build_live_map(frames, output / "mapa-folhas", briefing, avoid, target_duration)
         index_file.write_text(json.dumps(live_map, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    chosen = []
+    chosen = [(low, high, "O vídeo inteiro, já pronto")] if whole and high - low >= 5 else []
     for raw in live_map.get("segmentos", []):
         if not raw.get("usar"):
             continue
@@ -312,10 +321,13 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
     started = time.monotonic()
     rules = guard.wanted(avoid, briefing) if sheet is None else set(sheet["proibir"])
     keep_black = guard.asks_for_black(briefing) if sheet is None else sheet["manter_tela_preta"]
+    whole = bool(sheet and sheet["inteiro"])
     avoid, asked = intent.full_avoid(avoid, sheet or {}), f"{briefing}\n{intent.for_planner(sheet or {})}".strip()
     ranges, warnings = [], []
+    if whole and (rules or avoid.strip()):
+        warnings.append("⚠️ Você pediu sem cortes no meio: o que era para ignorar só saiu se estava no começo ou no fim.")
     try:
-        ranges, warnings = guard.measure(
+        ranges, warnings = ([], warnings) if whole else guard.measure(
             output, video_path(output), [(c.start, c.end) for c in candidates], rules,
             lambda done, total: progress(0.5 * done / max(1, total),
                                          f"Medindo golpes e telas pretas: trecho {done + 1} de {total}"),
@@ -331,10 +343,14 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
     progress(0.5, "A IA está montando o vídeo…")
     plan = build_review_plan(candidates, f"{asked}\nfeitos_comprovados: {', '.join(sorted(proven)) or 'nenhum'}",
                              target_duration, avoid=avoid, aspect=aspect)
+    if whole and plan.items:
+        only = max(plan.items, key=lambda item: item.end - item.start)
+        start, end = min(i.start for i in plan.items), max(i.end for i in plan.items)
+        plan.items, plan.reserves = [replace(only, start=start, end=min(end, start + target_duration), transition="corte")], []
     planned = sum(item.end - item.start for item in plan.items)
     clean, plan.removed = guard.enforce([asdict(item) for item in plan.items], ranges)
     spare, _ = guard.enforce([asdict(item) for item in plan.reserves], ranges)
-    if clean and env_flag("PAJAU_FISCAL", True):
+    if clean and not whole and env_flag("PAJAU_FISCAL", True):
         progress(0.8, "O fiscal está conferindo os trechos, a abertura e o final…")
         clean, spare = _inspect(output, clean, spare, avoid, asked, plan, warnings, ranges,
                                 {c.id: c.end for c in candidates}, aspect, target_duration,
@@ -351,7 +367,7 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
     elif aspect == "9:16":
         clean = lively(clean)
     total = sum(item["end"] - item["start"] for item in clean)
-    if clean and sheet and sheet["duracao_segundos"] and total < 0.75 * target_duration:
+    if clean and sheet and not whole and sheet["duracao_segundos"] and total < 0.75 * target_duration:
         warnings.append(f"⚠️ Ficou com {intent.length_text(total)} dos {intent.length_text(target_duration)} pedidos: não havia "
                         "mais trechos bons que obedecessem ao pedido.")
     plan.items, plan.reserves = [PlanItem(**item) for item in clean], [PlanItem(**item) for item in spare]
@@ -390,7 +406,7 @@ def video_path(output: Path) -> str:
 
 
 def export_plan(output: Path, items: list[PlanItem] | list[dict], aspect: str, shorts: dict | None = None,
-                notes: list[str] | None = None, progress=None, hook: str = "") -> Path:
+                notes: list[str] | None = None, progress=None, hook: str = "", fade_out: float = 0.0) -> Path:
     from .export.ffmpeg import export_cuts
     from .export.transitions import join_with_transitions
 
@@ -407,7 +423,7 @@ def export_plan(output: Path, items: list[PlanItem] | list[dict], aspect: str, s
     focuses = [float(row.get("focus", 0.5)) for row in rows]
     clips_dir = output / f"clips-{stamp}"
     clips = export_cuts(project["video_path"], cuts, clips_dir, aspect, "precise",
-                        focuses=focuses, shorts=shorts, notes=notes, progress=progress, hook=hook)
+                        focuses=focuses, shorts=shorts, notes=notes, progress=progress, hook=hook, fade_out=fade_out)
     final = join_with_transitions(clips, [row.get("transition", "corte") for row in rows], output / f"video-final-{stamp}.mp4")
     # Os cortes soltos só servem para montar o vídeo final: apagar economiza o mesmo tanto de disco que o vídeo.
     shutil.rmtree(clips_dir, ignore_errors=True)

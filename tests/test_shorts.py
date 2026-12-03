@@ -11,7 +11,7 @@ def test_recorte_segue_o_foco_sem_sair_da_imagem():
 def test_camera_no_canto_certo():
     assert camera_rect(1920, 1080, "inferior direito", 25) == (1440, 810, 480, 270)
     assert camera_rect(1920, 1080, "superior esquerdo", 25) == (0, 0, 480, 270)
-    assert "vstack" in vertical_graph(1920, 1080, {"layout": "camera", "corner": "superior esquerdo"}, 0.5)
+    assert "vstack" not in vertical_graph(1920, 1080, {"layout": "camera"}, 0.5)  # sem câmera: a cena inteira
 
 
 def test_legenda_quebra_na_pontuacao_e_em_blocos_curtos():
@@ -45,3 +45,11 @@ def test_zoom_entra_no_pico_de_volume(tmp_path):
     peaks = reaction_peaks(video, 0, 9)
     assert len(peaks) == 1 and 3.9 <= peaks[0] <= 4.6 and isinstance(peaks[0], float)
     assert punch_filter([]) == "" and "eval=frame" in punch_filter(peaks)
+
+
+def test_recorte_do_jogo_nao_repete_a_camera():
+    from highlights.export.shorts import DEFAULTS
+    graph = lambda x: vertical_graph(1280, 720, {**DEFAULTS, "layout": "camera", "camera_height": 42}, 1.0 if x > 0.5 else 0.0,
+                                     timeline=[(0.0, 9.0, {"x": x, "y": 0.75, "w": 0.15, "h": 0.2})])
+    width = int(graph(0.83).split("[g]crop=")[1].split(":")[0])
+    assert f"crop={width}:720:{int(0.83 * 1280) - width}:0" in graph(0.83) and f"crop={width}:720:205:0" in graph(0.01)

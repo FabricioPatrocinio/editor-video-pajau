@@ -68,7 +68,7 @@ Você **não precisa de chave nem de créditos**. O Pajau usa o **Claude Code** 
 
 Dois cliques no `Pajau.bat` (ou `make pajau` no Linux/Mac). O navegador abre sozinho; se não abrir, acesse http://127.0.0.1:7860.
 
-**1. Pedido** · escolha o vídeo no PC (ele é lido onde está, sem copiar), Vídeo ou Short, e diga o que quer.
+**1. Pedido** · escolha o vídeo no PC (ele é lido onde está, sem copiar), diga o que quer e veja na hora como o Short fica. A sua câmera é achada sozinha, mesmo que ela suma ou mude de canto no meio.
 
 ![Pedido](docs/img/1-pedido.jpg)
 
@@ -80,13 +80,17 @@ Dois cliques no `Pajau.bat` (ou `make pajau` no Linux/Mac). O navegador abre soz
 
 ![Pronto](docs/img/3-pronto.jpg)
 
-No **Short**, o Pajau também põe um **gancho** grande no topo dos primeiros segundos, dá **zoom nas reações**, acha a sua **facecam** sozinho e faz **até 5 Shorts de uma vez**.
+No **Short**, o Pajau também põe um **gancho** grande no topo dos primeiros segundos, dá **zoom nas reações**, acha a sua **facecam** sozinho (o tamanho dela você ajusta no Conferir) e faz **até 5 Shorts de uma vez**.
 
 **O que você escreve vale mais do que o que está marcado.** Escreveu "14 minutos, sem mortes, só corte seco" e o campo dizia 10? Antes de gastar com a análise, o Pajau mostra o que entendeu e você corrige se precisar.
 
 **A montagem já vem pensada para prender.** Abre na ação, não repete cena no meio e termina num momento marcante. A IA confere a abertura e o final e ajusta se estiverem fracos. Se você disser como quer, vale o seu jeito.
 
+**Vídeo já editado ou com música de fundo?** Ligue **Sem cortes no meio** (ou escreva "só corta o final"): o Pajau apara só as pontas e não picota a música.
+
 **O que você manda ignorar é cortado de verdade.** Se o pedido diz "sem tomar dano" ou "sem mortes", o Pajau mede a barra de vida e, depois, um **fiscal** confere os trechos escolhidos a 4 fotos por segundo. O que for proibido sai, mesmo que o vídeo fique mais curto. Telas pretas também saem, a não ser que você peça por elas.
+
+**Seus pedidos ficam guardados**, palavra por palavra, mesmo se a análise falhar. Em **🕘 Histórico**, um clique traz o texto e as opções de volta.
 
 Quer outro vídeo da mesma live? Em **📂 Suas lives**, clique em **➕ Novo vídeo desta live**: a IA reaproveita o que já viu e sai bem mais barato.
 

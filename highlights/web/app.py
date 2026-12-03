@@ -7,21 +7,24 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import time
 import uuid
 from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from ..ai.style import load_style, save_style_text
 from ..export.covers import COLORS, FONT_NAMES, FONTS, load_covers, restyle_cover, use_scene
-from ..export.shorts import CORNERS, load_settings, preview_frame, save_settings
+from ..export.shorts import CORNERS, camera_moment, camera_timeline, load_settings, preview_frame, save_settings, video_size, with_camera
 from ..export.transitions import TRANSITIONS, make_preview
-from . import jobs
-from .logic import (DURATION, TRANSITION_NAMES, ai_label, briefing, clean_path, friendly_reason,
+from . import jobs, logic
+from .history import past_requests, save_request
+from .logic import (DURATION, asked_text, TRANSITION_NAMES, ai_label, briefing, clean_path, friendly_reason,
                     add_item, kept_items, live_dir, load_review, new_cut, parse_intervals, previous_lives, project_dir,
                     publication_parts, web_name,
                     save_review, swap_item, target_seconds, time_text, total_seconds)
@@ -57,7 +60,7 @@ def file_url(folder: Path, path: str | Path) -> str:
 # ---------------- 1. Pedido ----------------
 
 @app.get("/", response_class=HTMLResponse)
-def home(request: Request, live: str = ""):
+def home(request: Request, live: str = "", repetir: int = 0):
     chosen = None
     if live:
         from ..pipeline import video_path
@@ -68,16 +71,18 @@ def home(request: Request, live: str = ""):
                       "has_map": (folder / "mapa.json").exists()}
         except (FileNotFoundError, OSError, ValueError, KeyError):
             chosen = None
-    return page(request, "pedido.html", step=1, lives=previous_lives(), chosen=chosen, style=load_style()["estilo"],
+    return page(request, "pedido.html", step=1, lives=previous_lives(), chosen=chosen,
+                past=past_requests(logic.OUTPUT_DIR), repeat=bool(repetir), style=load_style()["estilo"],
                 short=load_settings(), DURATION=DURATION, CORNERS=CORNERS)
 
 
 @app.post("/escolher-arquivo")
 def pick_file():
     """Abre a janela "Abrir arquivo" do sistema, aqui no seu PC. O vídeo não é copiado."""
-    from .files import choose_file
-    path = choose_file()
-    return JSONResponse({"caminho": path, "nome": Path(path).name if path else ""})
+    from .files import can_choose, choose_file
+    if not can_choose():
+        return JSONResponse({"caminho": "", "sem_janela": True})
+    return JSONResponse({"caminho": choose_file(), "sem_janela": False})
 
 
 @app.get("/videos-recentes", response_class=HTMLResponse)
@@ -90,26 +95,77 @@ def _shorts_from_form(form) -> dict:
     return {"layout": form.get("layout", "jogo"), "zoom": float(form.get("zoom") or 35),
             "follow": form.get("seguir") == "on", "subtitles": form.get("legenda") == "on",
             "punch": form.get("reacoes") == "on",
-            "corner": form.get("canto", CORNERS[0]), "camera_size": float(form.get("camera") or 25)}
+            "corner": form.get("canto", CORNERS[0]), "camera_size": float(form.get("camera") or 25),
+            "camera_height": float(form.get("camera_altura") or 42)}
+
+
+@app.post("/video-escolhido", response_class=HTMLResponse)
+def chosen_video(request: Request, caminho: str = Form("")):
+    """O vídeo escolhido, com imagem, nome e duração: é o que a pessoa reconhece (o caminho fica escondido)."""
+    from ..download.youtube import probe_video
+    from .files import size_text
+    source = Path(clean_path(caminho))
+    context = {"name": source.name, "problem": "", "info": ""}
+    try:
+        length = float(probe_video(source)["duration"])
+        context["info"] = f"{time_text(length)} · {size_text(source.stat().st_size)}"
+        out = Path("data") / "video-escolhido.jpg"
+        out.parent.mkdir(exist_ok=True)
+        subprocess.run([shutil.which("ffmpeg") or "ffmpeg", "-y", "-v", "error", "-ss", f"{length / 3:.1f}", "-i", str(source),
+                        "-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "4", str(out)], check=True)
+        context["image"] = f"/video-escolhido.jpg?v={time.time_ns()}"
+        if _is_vertical(str(source)):
+            context["problem"] = VERTICAL_SOURCE
+    except (OSError, subprocess.CalledProcessError, KeyError, ValueError):
+        context["problem"] = "Não consegui abrir este vídeo. Escolha outro."
+    return templates.TemplateResponse(request, "_video.html", context)
+
+
+@app.get("/video-escolhido.jpg")
+def chosen_video_image():
+    return FileResponse(Path("data") / "video-escolhido.jpg")
+
+
+@app.post("/procurar-camera")
+def search_camera(caminho: str = Form("")):
+    """Procura a webcam assim que o vídeo é escolhido, para a tela já abrir com o layout certo."""
+    from ..analysis.camera import cameras_for
+    source = clean_path(caminho)
+    try:
+        return JSONResponse({"cameras": 0 if _is_vertical(source) else len(cameras_for(source))})
+    except (OSError, subprocess.CalledProcessError, KeyError, ValueError):
+        return JSONResponse({"cameras": 0})
 
 
 @app.post("/previa-short", response_class=HTMLResponse)
 async def short_preview(request: Request):
     form = await request.form()
-    source = clean_path(form.get("caminho", ""))
+    return await run_in_threadpool(_short_preview, clean_path(form.get("caminho", "")), _shorts_from_form(form))
+
+
+def _short_preview(source: str, settings: dict) -> HTMLResponse:
+    """A foto de como o Short fica. Roda fora da fila da tela: procurar a câmera numa live longa leva alguns segundos."""
     if not source or not Path(source).exists():
-        return HTMLResponse('<p class="text-warning small mb-0">Escolha a live primeiro para ver a prévia.</p>')
+        return HTMLResponse('<small class="muted">Escolha o vídeo para ver como fica.</small>')
+    if _is_vertical(source):
+        return HTMLResponse(f'<small class="text-warning">⚠️ {VERTICAL_SOURCE}</small>')
     from ..download.youtube import probe_video
     out = Path("data") / "previa-short.jpg"
-    settings = _shorts_from_form(form)
-    preview_frame(source, probe_video(source)["duration"] / 3, settings, out)
+    try:
+        settings = with_camera(source, settings)
+        preview_frame(source, camera_moment(settings, probe_video(source)["duration"] / 3), settings, out)
+    except (OSError, subprocess.CalledProcessError, KeyError, ValueError):
+        return HTMLResponse('<small class="text-warning">Não consegui montar a prévia deste vídeo.</small>')
     note = ""
-    if settings["layout"] == "camera" and settings["corner"] == "detectar sozinho":
-        from ..analysis.camera import camera_for
-        note = ("📷 Câmera encontrada na gravação." if camera_for(source) else
-                "Não achei a câmera: escolha o canto onde ela fica.")
-        note = f'<small class="muted d-block mt-2">{note}</small>'
-    return HTMLResponse(f'<img src="/previa-short.jpg?v={int(out.stat().st_mtime)}" class="pj-short-preview">{note}')
+    if settings["layout"] == "camera":
+        places = len(settings.get("cameras") or [])
+        note = ("Não achei a câmera sozinho. Diga o canto em \"A câmera está errada?\"." if not places else
+                "Ajuste a largura até aparecer só a câmera." if not settings.get("camera_found") else
+                "Sua câmera muda de lugar no vídeo: o Short acompanha." if places > 1 else "")
+        if places:
+            note += " Quando ela não está na tela, aparece a cena inteira."
+    return HTMLResponse(f'<img src="/previa-short.jpg?v={time.time_ns()}" class="pj-short-preview" alt="Como o Short vai ficar">'
+                        f'<small class="muted d-block mt-2">{note.strip()}</small>')
 
 
 @app.get("/previa-short.jpg")
@@ -117,8 +173,21 @@ def short_preview_image():
     return FileResponse(Path("data") / "previa-short.jpg")
 
 
+VERTICAL_SOURCE = ("Este vídeo já é vertical: parece um Short pronto. Escolha a gravação original (horizontal), "
+                   "senão o recorte sai em cima de outro recorte.")
+
+
+def _is_vertical(source: str) -> bool:
+    try:
+        width, height = video_size(source)
+    except (subprocess.CalledProcessError, ValueError):
+        return False  # quem abre o vídeo depois explica o erro
+    return height > width
+
+
 # Pedidos lidos e esperando a pessoa confirmar (só enquanto o Pajau está aberto).
 DRAFTS: dict[str, dict] = {}
+SHORT_SOURCE = 300  # gravação de até 5 min: pode ser um vídeo já pronto, e picotar estraga a música
 
 
 @app.post("/analisar")
@@ -126,6 +195,7 @@ async def analyze(request: Request):
     """Lê o pedido (a ficha). Se o texto muda algo da tela, pergunta antes de gastar; senão, já começa a análise."""
     from ..ai import intent
     form = await request.form()
+    save_request(form)
     aspect = "9:16" if form.get("formato") == "9:16" else "16:9"
     if form.get("estilo") is not None:
         save_style_text(form.get("estilo", ""))
@@ -136,19 +206,30 @@ async def analyze(request: Request):
              "count": max(1, min(5, int(form.get("quantidade") or 1))) if aspect == "9:16" else 1,
              "request": form.get("pedido", "").strip(), "game": form.get("jogo", ""), "avoid": form.get("ignorar", ""),
              "skip": parse_intervals(form.get("pular", "")), "shorts": shorts,
-             "reuse_map": form.get("refazer_mapa") != "on"}
+             "whole": form.get("inteiro") == "on", "reuse_map": form.get("refazer_mapa") != "on"}
 
     def read(job: jobs.Job) -> str:
         from ..ai.config import check_ai_ready
         if not draft["source"] or not Path(draft["source"]).exists():
-            raise RuntimeError("Não achei a live. Escolha o vídeo ou cole o caminho de novo.")
+            raise RuntimeError("Não achei o vídeo no PC. Escolha ele de novo.")
+        if _is_vertical(draft["source"]):
+            raise RuntimeError(VERTICAL_SOURCE)
         problem = check_ai_ready()
         if problem:
             raise RuntimeError(problem)
         sheet, _ = intent.read_request(draft["request"], draft["avoid"], load_style()["estilo"])
+        sheet["inteiro"] = sheet["inteiro"] or draft["whole"]
         draft["sheet"] = sheet
+        from ..download.youtube import probe_video
+        try:
+            length = float(probe_video(draft["source"])["duration"])
+        except (subprocess.CalledProcessError, KeyError, ValueError):
+            raise RuntimeError("Não consegui abrir esse vídeo. O arquivo está completo?")
         draft["aspect"], draft["seconds"], draft["count"], changes = intent.resolve(
-            sheet, draft["aspect"], draft["seconds"], draft["count"])
+            sheet, draft["aspect"], draft["seconds"], draft["count"], length, draft["whole"])
+        if length <= SHORT_SOURCE and not sheet["inteiro"]:
+            changes.append(f"Este vídeo já é curto ({time_text(length)}). Se ele já está editado ou tem música de fundo, "
+                           "ligue \"Sem cortes no meio\" aqui embaixo.")
         if not changes:
             return _start_analysis(draft)
         key = uuid.uuid4().hex[:12]
@@ -165,7 +246,7 @@ def understood(request: Request, key: str):
     if not draft:
         return RedirectResponse("/", status_code=303)
     from ..ai.intent import chips
-    rest = chips({**draft["sheet"], "proibir": [], "proibir_outros": [], "comeco": "", "fim": "", "transicoes": []},
+    rest = chips({**draft["sheet"], "inteiro": False, "proibir": [], "proibir_outros": [], "comeco": "", "fim": "", "transicoes": []},
                  draft["aspect"], draft["seconds"], draft["count"])[2:]
     return page(request, "entendi.html", step=1, key=key, draft=draft, sheet=draft["sheet"], DURATION=DURATION, rest=rest)
 
@@ -173,6 +254,7 @@ def understood(request: Request, key: str):
 @app.post("/comecar/{key}")
 async def begin(request: Request, key: str):
     """A ficha confirmada (e corrigida, se precisou): agora sim começa a análise."""
+    from ..ai import intent
     draft = DRAFTS.get(key)
     if not draft:
         return RedirectResponse("/", status_code=303)
@@ -185,11 +267,14 @@ async def begin(request: Request, key: str):
         value = limits["value"]
     seconds = target_seconds(max(limits["min"], min(limits["max"], value)), aspect)
     sheet = {**draft["sheet"], "formato": aspect, "duracao_segundos": round(seconds),
+             "inteiro": form.get("inteiro") == "on",
              "proibir": [r for r in ("golpe sofrido", "morte") if r in form.getlist("proibir")],
              "proibir_outros": form.getlist("proibir_outros"),
              "comeco": form.get("comeco", "").strip()[:200], "fim": form.get("fim", "").strip()[:200],
              "transicoes": [t for t in form.getlist("transicoes") if t in TRANSITIONS]}
-    count = max(1, min(5, int(form.get("quantidade") or 1))) if aspect == "9:16" else 1
+    count = max(1, min(5, int(form.get("quantidade") or 1))) if aspect == "9:16" and not sheet["inteiro"] else 1
+    if sheet["inteiro"] and not draft["sheet"]["inteiro"]:  # ligou aqui: a duração que estava na tela não vale
+        seconds = float(intent.MAX_SECONDS[aspect])
     del DRAFTS[key]
     return RedirectResponse(_start_analysis({**draft, "aspect": aspect, "seconds": seconds, "count": count,
                                              "sheet": sheet}), status_code=303)
@@ -212,16 +297,18 @@ def _start_analysis(draft: dict) -> str:
         from datetime import datetime
 
         from ..pipeline import analysis_mode, find_candidates, find_segments_with_map, muted_warning
-        brief = briefing(game, request_text, aspect, duration)
+        # Sem cortes no meio não há momento para escolher: o aviso de Short ("comece direto na ação") só atrapalha.
+        brief = briefing(game, request_text, "16:9" if sheet["inteiro"] else aspect, duration)
         wishes = f" {for_planner(sheet)}".rstrip()  # o mapa também precisa achar o começo e o fim pedidos
         if count > 1:
             brief += (f" Quero {count} Shorts diferentes desta live: marque usar=true em exatamente {count} momentos "
                       f"fortes e independentes, cada um de até {target:.0f} s e que se entenda sozinho. Se o pedido "
                       "descreve tipos diferentes de Short, escolha um momento para cada tipo, na descrição diga qual é.")
         report = lambda f, t: job.report(f * 0.9, t)
-        if analysis_mode() == "mapa":
+        if analysis_mode() == "mapa" or sheet["inteiro"]:
             output, candidates, summary = find_segments_with_map(source, brief + wishes, avoid, target * count, skip,
-                                                                 progress=report, reuse_map=reuse_map)
+                                                                 progress=report, reuse_map=reuse_map,
+                                                                 whole=sheet["inteiro"])
             if not candidates:
                 raise RuntimeError(f"A IA não achou trechos para o pedido. {summary}")
         else:
@@ -276,7 +363,7 @@ def _make_cut(live: Path, candidates: list, brief: str, avoid: str, target: floa
     review = load_review(folder)
     warning = extra.get("warning")
     review.update(aspect=extra["aspect"], duration=extra["duration"], shorts=extra["shorts"], usage=plan.usage,
-                  chips=extra["chips"],
+                  chips=extra["chips"], whole=extra["sheet"]["inteiro"],
                   summary=(f"⚠️ {warning} " if warning else "") + plan.summary)
     save_review(folder, review)
     return folder
@@ -304,7 +391,7 @@ def progress_state(request: Request, job_id: str):
 
 def _review_context(folder: Path, review: dict, selected: int) -> dict:
     kept = kept_items(review)
-    return {"name": web_name(folder), "review": review, "selected": selected, "kept_count": len(kept),
+    return {"name": web_name(folder), "review": review, "selected": selected, "asked": asked_text(folder), "kept_count": len(kept),
             "kept_time": time_text(total_seconds(kept)), "transitions": list(TRANSITIONS),
             "spares": [(i, item) for i, item in enumerate(review["items"]) if item.get("reserva")]}
 
@@ -421,6 +508,27 @@ def adjust_clip(request: Request, name: str, index: int, campo: str = Form(""), 
     return _player(request, folder, review, index)
 
 
+@app.post("/conferir/{name}/trecho/{index}/camera", response_class=HTMLResponse)
+def resize_camera(request: Request, name: str, index: int, altura: float = Form(...)):
+    """Tamanho da câmera no Short: vale para o vídeo todo e não precisa analisar de novo."""
+    folder = folder_of(name)
+    review = load_review(folder)
+    review["shorts"] = {**(review.get("shorts") or {}), "camera_height": max(25.0, min(55.0, altura))}
+    save_review(folder, review)
+    save_settings({**load_settings(), "camera_height": review["shorts"]["camera_height"]})
+    # Uma foto sai na hora; refazer a prévia de um trecho longo levaria meio minuto a cada ajuste.
+    from ..pipeline import video_path
+    item = review["items"][index]
+    video = video_path(folder)
+    look = with_camera(video, review["shorts"])
+    shown = max((p for p in camera_timeline(video, item["start"], item["end"], look) if p[2]), key=lambda p: p[1] - p[0],
+                default=(0.0, item["end"] - item["start"], None))
+    photo = preview_frame(video, item["start"] + (shown[0] + shown[1]) / 2, look,
+                          folder / "previas" / "camera.jpg", float(item.get("focus", 0.5)))
+    return templates.TemplateResponse(request, "_player.html", {
+        **_review_context(folder, review, index), "item": item, "index": index, "photo_url": file_url(folder, photo)})
+
+
 @app.post("/conferir/{name}/gancho", response_class=HTMLResponse)
 def save_hook(name: str, gancho: str = Form("")):
     folder = folder_of(name)
@@ -441,7 +549,8 @@ def export_cut(folder: Path, report) -> None:
     notes: list[str] = []
     step = lambda done, total, text: report(0.85 * done / max(1, total), f"{text}: trecho {min(done + 1, total)} de {total}")
     path = export_plan(folder, items, aspect, review.get("shorts") if aspect == "9:16" else None, notes, step,
-                       hook=review.get("hook", "") if aspect == "9:16" else "")
+                       hook=review.get("hook", "") if aspect == "9:16" else "",
+                       fade_out=1.5 if review.get("whole") else 0.0)
     write_publication(folder, review.get("publication") or {}, items, aspect)
     report(0.9, "A IA está escolhendo as capas…")
     make_publication_covers(folder, review.get("publication") or {}, items, aspect, notes)
@@ -529,7 +638,7 @@ def done_page(request: Request, name: str):
     review = load_review(folder)
     result = json.loads((folder / "resultado.json").read_text(encoding="utf-8"))
     items = kept_items(review)
-    context = {**_covers_context(folder), "aspect": review.get("aspect", "16:9")}
+    context = {**_covers_context(folder), "asked": asked_text(folder), "aspect": review.get("aspect", "16:9")}
     return page(request, "pronto.html", step=3, video_url=file_url(folder, result["video"]),
                 video_name=Path(result["video"]).name, notes=result.get("notes", []),
                 pub=publication_parts(review.get("publication") or {}, items, review.get("aspect", "16:9")), **context)

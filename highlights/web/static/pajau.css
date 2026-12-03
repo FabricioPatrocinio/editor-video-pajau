@@ -47,8 +47,13 @@ body { background: var(--pj-bg); color: #e8ebf1; font-family: "Inter", system-ui
 .recent-video .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recent-video .where { font-size: .75rem; color: var(--pj-muted); }
 .recent-video:hover { border-color: var(--pj-orange); color: #fff; }
-.chosen-file { border: 1px solid #2f6b45; background: rgba(47,107,69,.1); border-radius: 10px; padding: .6rem .9rem;
-               margin-bottom: .5rem; font-weight: 600; word-break: break-all; }
+.chosen-file { display: flex; align-items: center; gap: .9rem; border: 1px solid var(--pj-line); background: #0f1218; border-radius: 12px; padding: .6rem; }
+.chosen-file img { width: 112px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; }
+.chosen-file .info { min-width: 0; }
+.look { display: grid; grid-template-columns: 220px 1fr; gap: 1.2rem; align-items: start; }
+.look-photo { min-height: 392px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+              background: #0b0d11; border-radius: 12px; padding: .5rem; }
+.look-photo .pj-short-preview { width: 100%; max-height: none; aspect-ratio: 9 / 16; margin: 0; }
 .seg { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
 .seg .opt { border: 1px solid var(--pj-line); border-radius: 12px; padding: .8rem 1rem; background: #0f1218; cursor: pointer; margin: 0; }
 .seg .opt input { display: none; }
@@ -70,6 +75,11 @@ body { background: var(--pj-bg); color: #e8ebf1; font-family: "Inter", system-ui
 .reuse { border: 1px solid rgba(249,115,22,.4); background: rgba(249,115,22,.07); border-radius: 12px; padding: .8rem 1rem; }
 .live-card { padding: 1rem 1.1rem; }
 .cut { display: flex; justify-content: space-between; gap: 1rem; padding: .4rem .6rem; border-radius: 8px; color: #cdd3de; text-decoration: none; font-size: .92rem; }
+.cut .asked { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.asked-box { border: 1px solid var(--pj-line); background: #12151c; border-radius: 12px; padding: .7rem 1rem; font-size: .95rem; white-space: pre-line; overflow-wrap: anywhere; }
+.past { display: grid; gap: .4rem; max-height: 340px; overflow-y: auto; }
+.past-item { background: #0f1218; border: 1px solid var(--pj-line); border-radius: 10px; padding: .6rem .8rem; font-size: .92rem; }
+.past-item p { margin: 0 0 .4rem; white-space: pre-line; overflow-wrap: anywhere; }
 .cut:hover { background: #1b2029; color: #fff; }
 .recent .list-group-item { background: var(--pj-card); border-color: var(--pj-line); color: #cdd3de; }
 .recent .list-group-item:hover { background: #1b2029; color: #fff; }
@@ -89,7 +99,7 @@ body { background: var(--pj-bg); color: #e8ebf1; font-family: "Inter", system-ui
 .player video { width: 100%; max-height: 58vh; display: block; background: #000; }
 .player.result.vertical video { max-height: 70vh; }
 .player.vertical { background: transparent; }
-.player.vertical video { width: auto; height: min(62vh, 640px); max-height: none; aspect-ratio: 9 / 16; margin: 0 auto; border-radius: 14px; }
+.player.vertical video, .player.vertical img { display: block; width: auto; height: min(62vh, 640px); max-height: none; aspect-ratio: 9 / 16; margin: 0 auto; border-radius: 14px; }
 .swap { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: .5rem; }
 .swap button { background: #0f1218; border: 1px solid var(--pj-line); border-radius: 10px; padding: .35rem; color: #cdd3de; font-size: .8rem; text-align: left; }
 .swap button:hover { border-color: var(--pj-orange); color: #fff; }
@@ -119,6 +129,7 @@ body { background: var(--pj-bg); color: #e8ebf1; font-family: "Inter", system-ui
 .scenes img:hover { outline: 2px solid var(--pj-orange); }
 
 @media (max-width: 576px) {
+  .look { grid-template-columns: 1fr; } .look-photo { max-width: 240px; width: 100%; margin: 0 auto; }
   .pj-card { padding: 1.1rem; border-radius: 14px; }
   .steps .s span { display: none; } .steps .bar { width: 28px; }
   .clip img { width: 92px; }
