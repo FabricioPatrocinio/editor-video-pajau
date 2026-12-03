@@ -3,7 +3,7 @@ MIN ?= 10
 PEDIDO ?=
 IGNORAR ?=
 
-.PHONY: instalar setup ui cortar plano testes
+.PHONY: instalar setup pajau cortar plano testes
 
 instalar: ## cria o ambiente e instala tudo
 	test -d .venv || python3 -m venv .venv
@@ -15,7 +15,7 @@ instalar: ## cria o ambiente e instala tudo
 setup: ## escolhe a IA (assinatura ou chave) e confere o que falta
 	$(PY) -m highlights.setup
 
-ui: ## abre a interface no navegador
+pajau: ## abre o Pajau no navegador
 	$(PY) main.py ui
 
 cortar: ## make cortar VIDEO=live.mp4 PEDIDO="..." [MIN=10] [IGNORAR="..."]

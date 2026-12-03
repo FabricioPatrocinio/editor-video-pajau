@@ -51,7 +51,7 @@ Ele baixa a versão nova e troca só os arquivos do programa. Seus vídeos e an�
    cd editor-video-pajau
    make instalar
    ```
-3. Para usar: `make ui`.
+3. Para usar: `make pajau`.
 4. Para atualizar: `git pull && make instalar`.
 
 </details>
@@ -66,7 +66,7 @@ Você **não precisa de chave nem de créditos**. O Pajau usa o **Claude Code** 
 
 ## Usar
 
-Dois cliques no `Pajau.bat` (ou `make ui` no Linux/Mac). O navegador abre sozinho; se não abrir, acesse http://127.0.0.1:7860.
+Dois cliques no `Pajau.bat` (ou `make pajau` no Linux/Mac). O navegador abre sozinho; se não abrir, acesse http://127.0.0.1:7860.
 
 **1. Pedido** · escolha o vídeo no PC (ele é lido onde está, sem copiar), Vídeo ou Short, e diga o que quer.
 

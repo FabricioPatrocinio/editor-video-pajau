@@ -13,7 +13,7 @@ from pathlib import Path
 ENV = Path(".env")
 EXAMPLE = Path(".env.example")
 WINDOWS = os.name == "nt"
-ABRIR = "dois cliques no Pajau.bat" if WINDOWS else "make ui"
+ABRIR = "dois cliques no Pajau.bat" if WINDOWS else "make pajau"
 DE_NOVO = "instalar.bat" if WINDOWS else "make setup"
 
 OPCOES = {

@@ -102,6 +102,47 @@ def find_camera(frames: np.ndarray) -> dict | None:
     return {"x": x / W, "y": y / H, "w": width / W, "h": height / H, "confianca": round(best_score, 2)}
 
 
+def _moving(frames: np.ndarray) -> np.ndarray:
+    """Tira as fotos repetidas (tela final parada, pausa): nelas tudo parece fixo, não só a câmera."""
+    if len(frames) < 2:
+        return frames
+    return frames[np.concatenate([[True], np.abs(np.diff(frames, axis=0)).mean(axis=(1, 2, 3)) > 1.5])]
+
+
+def find_still_camera(frames: np.ndarray) -> dict | None:
+    """Segunda tentativa, para câmera sem moldura nítida: o quarto fica parado enquanto o jogo muda o tempo todo.
+    Procura, perto das bordas da tela, o maior retângulo calmo, cercado de movimento e com uma pessoa dentro."""
+    if len(frames) < 8:
+        return None
+    gray = frames.mean(axis=3)
+    change = np.median(np.abs(gray - np.median(gray, axis=0)), axis=0)  # quanto cada ponto da tela costuma mudar
+    total = lambda mask: np.pad(mask.astype(float), ((1, 0), (1, 0))).cumsum(0).cumsum(1)
+    calm, skin = total(change < 0.35 * np.median(change)), total(_skin(frames))
+    area = lambda t, x1, y1, x2, y2: t[y2, x2] - t[y1, x2] - t[y2, x1] + t[y1, x1]
+    best, best_score = None, 0.0
+    for width in range(int(0.12 * W), W // 2 + 1, 2):
+        xs = [x for x in range(0, W - width + 1, 2) if min(x, W - x - width) <= 16]
+        for height in range(int(0.12 * H), int(0.6 * H) + 1, 2):
+            if not 0.9 <= width / height <= 2.4:
+                continue
+            size = width * height
+            for y in (y for y in range(0, H - height + 1, 2) if min(y, H - y - height) <= 16):
+                for x in xs:
+                    inside = area(calm, x, y, x + width, y + height)
+                    score = inside - 1.5 * (size - inside)
+                    if inside < 0.8 * size or score <= best_score or \
+                            area(skin, x, y, x + width, y + height) < 0.04 * size:
+                        continue
+                    x1, y1, x2, y2 = max(0, x - 6), max(0, y - 6), min(W, x + width + 6), min(H, y + height + 6)
+                    around = (area(calm, x1, y1, x2, y2) - inside) / max(1, (x2 - x1) * (y2 - y1) - size)
+                    if around <= 0.35:
+                        best, best_score = (x, y, width, height, inside / size), score
+    if not best:
+        return None
+    x, y, width, height, sure = best
+    return {"x": x / W, "y": y / H, "w": width / W, "h": height / H, "confianca": round(float(sure), 2)}
+
+
 def camera_for(video: str | Path) -> dict | None:
     """Câmera desta gravação, guardada em cache/camera para não analisar de novo."""
     import hashlib
@@ -111,11 +152,12 @@ def camera_for(video: str | Path) -> dict | None:
 
 def detect_camera(video: str | Path, cache_dir: Path | None = None) -> dict | None:
     """Detecta (e guarda) onde está a facecam desta gravação. None se não achar com segurança."""
-    cache = (cache_dir / "camera.json") if cache_dir else None
+    cache = (cache_dir / "camera-v2.json") if cache_dir else None
     if cache and cache.exists():
         data = json.loads(cache.read_text(encoding="utf-8"))
         return data or None
-    found = find_camera(_frames(video))
+    frames = _moving(_frames(video))
+    found = find_camera(frames) or find_still_camera(frames)
     if cache:
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_text(json.dumps(found or {}), encoding="utf-8")
