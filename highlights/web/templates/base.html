@@ -12,7 +12,10 @@
 <body>
   <nav class="navbar px-3 px-md-4 py-3">
     <a href="/" class="brand">🎬 Pa<span>jau</span></a>
-    <span class="ai-badge{% if ai_warning %} warn{% endif %}">{{ ai_label }}</span>
+    <details class="ai-use">
+      <summary class="ai-badge{% if ai_warning %} warn{% endif %}" id="uso-selo">{{ ai_label }}</summary>
+      <div class="ai-panel" id="uso" hx-get="/uso" hx-trigger="load, every 120s"><small class="muted">Vendo quanto já foi usado…</small></div>
+    </details>
   </nav>
   <main class="container pb-5" style="max-width: 1120px">
     {% if step %}

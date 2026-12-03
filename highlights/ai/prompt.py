@@ -49,8 +49,15 @@ Como montar (vale para qualquer jogo, SEMPRE que o pedido não disser outra cois
   ou espera. Ajuste o "start" para cair logo antes do impacto. Em Short pode abrir com o momento mais forte do meio,
   mesmo fora da ordem, mas nunca entregando o final.
 - MEIO: cada trecho traz algo que os anteriores não mostraram (outro golpe, fase do boss, lugar, perigo, virada) e o
-  perigo cresce. Dois trechos parecidos: fica só o melhor. Em Short, trechos de 3 a 8 s. Em vídeo longo, alterne ação
-  intensa com respiros curtos (conversa, exploração bonita, piada), sem parte morta.
+  perigo cresce. Dois trechos parecidos: fica só o melhor. Em Short, trechos de 3 a 8 s.
+- VÍDEO LONGO (16:9) é feito de CENAS, não de retalhos. Cada cena é um acontecimento que se entende sozinho: aparece o
+  inimigo, o obstáculo ou o lugar, a coisa acontece e chega a um resultado. Cena costuma ter de 15 a 60 s; 8 min são umas
+  10 a 20 cenas, nunca 40 pedacinhos. Uma luta boa entra do começo ao fim (se algo proibido estiver no meio, pule só aquilo
+  e continue na mesma luta). Trecho solto de menos de 10 s só se for um golpe ou susto completo.
+- Nada de parte morta: parado, ponto de save, menu, mapa, só andar, subir escada, pegar item, mirar sem acertar. Exploração
+  só entra quando algo aparece (lugar impressionante, inimigo, obstáculo resolvido), com no máximo 4 s de caminhada antes.
+  Entre caminhada bonita e luta comum, fique com a luta.
+- Só aprove o que as fotos MOSTRAM. "Deve ser", "parece" ou só a descrição não bastam: deixe de fora.
 - FINAL: termina no ponto mais marcante: golpe decisivo, boss caindo, fuga, explosão, cena cinematográfica, diálogo ou
   frase que fecha. Deixe a cena ACABAR: o golpe acertou, a frase terminou, mais 1 a 2 s de resultado. Nunca corte no
   meio da ação nem encerre com loot, menu ou caminhada.
@@ -66,7 +73,7 @@ Transições (campo "transition", é a entrada de cada trecho; a do primeiro é 
 - "deslizar": quebra cômica; use pouco.
 Em Short de ação, prefira zoom, flash e chicote, variando entre eles e combinando com o que acontece no corte.
 
-Reservas (campo "reservas"): de 3 a 5 outros trechos bons que também atendem ao pedido e não se sobrepõem aos
+Reservas (campo "reservas"): de 3 a 5 (em vídeo longo, de 6 a 10, cenas completas) outros trechos bons que também atendem ao pedido e não se sobrepõem aos
 aprovados, cada um com 4 a 12 s em Short. O criador usa para trocar um trecho de que não gostou, então eles têm
 que obedecer às mesmas regras. Se não houver, devolva a lista vazia.
 
@@ -212,6 +219,10 @@ Se algo bom ficou de fora só por causa do item 1, cite no resumo como "ficou de
 
 - Leia o pedido e as dicas visuais que ele der (ex.: "a barra de vida do boss fica no topo da tela").
 - Encontre TODAS as ocorrências pedidas, não só a mais óbvia (ex.: se ele enfrentou dois bosses, ache os dois).
+- Um trecho usar=true é um ACONTECIMENTO (luta, finalização, boss, descoberta, obstáculo resolvido, conversa boa), do começo
+  ao resultado. Andar, subir, pegar item, ponto de save, mapa, menu e ficar parado são usar=false, mesmo em lugar bonito.
+- "forca": 3 = um dos melhores da live para este pedido; 2 = bom; 1 = só se faltar coisa melhor. Seja exigente.
+- Para o vídeo, bastam trechos usar=true somando umas 3 vezes a duração alvo, espalhados pela live toda.
 - Separe cada tentativa: uma tela de morte ou derrota termina uma tentativa. Marque usar=false nas
   tentativas e partes que o pedido manda ignorar (mortes, menus, loading, inimigos comuns, conversa).
 - Para usar=true, start e end devem cobrir o trecho inteiro com uma foto de folga antes e depois.
@@ -231,6 +242,8 @@ Sua tarefa é escolher, para o NOVO pedido, quais trechos do índice usar (usar=
 - Use só os horários do índice. Pode juntar trechos vizinhos do mesmo momento em um só.
 - Se o índice não tiver nada que atenda ao pedido, devolva todos com usar=false e diga no resumo o que faltou.
 - descricao: o que acontece, em poucas palavras. motivo: por que entra ou sai.
+- forca: 3 = um dos melhores para este pedido; 2 = bom; 1 = só se faltar coisa melhor. Trechos usar=true somando umas 3 vezes
+  a duração alvo bastam.
 """
 
 MAP_SCHEMA: dict = {
@@ -246,9 +259,10 @@ MAP_SCHEMA: dict = {
                     "end": {"type": "number"},
                     "descricao": {"type": "string"},
                     "usar": {"type": "boolean"},
+                    "forca": {"type": "integer", "enum": [1, 2, 3]},
                     "motivo": {"type": "string"},
                 },
-                "required": ["start", "end", "descricao", "usar", "motivo"],
+                "required": ["start", "end", "descricao", "usar", "forca", "motivo"],
                 "additionalProperties": False,
             },
         },
@@ -259,5 +273,5 @@ MAP_SCHEMA: dict = {
 
 MAP_JSON_INSTRUCTION = """\
 Responda somente com um objeto JSON válido, sem texto antes ou depois, neste formato:
-{"resumo": "...", "segmentos": [{"start": 0, "end": 0, "descricao": "...", "usar": true, "motivo": "..."}]}
+{"resumo": "...", "segmentos": [{"start": 0, "end": 0, "descricao": "...", "usar": true, "forca": 3, "motivo": "..."}]}
 """

@@ -110,7 +110,8 @@
   </details>
 
   <button class="btn btn-pj w-100 mt-4" id="analisar">Analisar o vídeo</button>
-  <p class="text-center muted small mt-2 mb-0">Leva uns 2 min · {{ "usa o limite da sua assinatura" if "assinatura" in ai_label else "cerca de US$ 1 por live" }}</p>
+  <p class="text-center muted small mt-2 mb-0">Vídeo curto leva uns 2 min; live de 1h30, uns 15 · {{ "usa o limite da sua assinatura" if "assinatura" in ai_label else "cerca de US$ 1 por live" }}</p>
+  <div id="uso-aviso"></div>
 </form>
 
 {% if lives %}
