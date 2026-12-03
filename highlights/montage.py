@@ -96,6 +96,46 @@ def close_strong(clean: list[dict], spare: list[dict], verdict: dict, ranges: li
     return clean, spare, note
 
 
+def insert(clean: list[dict], item: dict) -> list[dict]:
+    """Põe uma reserva na ordem da gravação, nem antes da abertura nem depois do final."""
+    place = next((i for i, other in enumerate(clean) if other["start"] > item["start"]), len(clean))
+    place = min(max(place, 1), len(clean) - 1) if len(clean) > 1 else len(clean)
+    return clean[:place] + [item] + clean[place:]
+
+
+def polish(clean: list[dict], spare: list[dict], verdicts: dict[int, dict], target: float, cut) \
+        -> tuple[list[dict], list[dict], list[dict], list[str]]:
+    """Aplica as notas do diretor (ai/director.py; posições em clean + spare): cena fraca sai, parte morta é cortada e as
+    melhores reservas entram até perto da duração. `cut(items, ranges)` é rules.enforce. Devolve também o que saiu."""
+    removed, kept, good = [], [], []
+    for index, item in enumerate(clean + spare):
+        verdict = verdicts.get(index)
+        if not verdict:  # sem nota: o plano continua como está, mas reserva não conferida não entra sozinha
+            (kept if index < len(clean) else good).append((1, [item]))
+            continue
+        if verdict["nota"] < 2:
+            if index < len(clean):
+                removed.append({"tipo": f"cena fraca: {verdict['o_que']}", "de": item["start"], "ate": item["end"]})
+            continue
+        pieces, gone = cut([item], [(a, b, "parte morta") for a, b in verdict["mortas"]])
+        if index < len(clean):
+            removed += gone
+            kept.append((verdict["nota"], pieces))
+        else:
+            good.append((verdict["nota"], pieces))
+    result = [piece for _, pieces in kept for piece in pieces]
+    left = []
+    for grade, pieces in sorted(good, key=lambda g: -g[0]):
+        if grade >= 2 and pieces and _length(result) < 0.9 * target and _length(result) + _length(pieces) <= 1.1 * target:
+            for piece in pieces:
+                result = insert(result, {**piece, "reserva": False} if "reserva" in piece else piece)
+        else:
+            left += pieces
+    weak = sum(r["tipo"].startswith("cena fraca") for r in removed)
+    notes = [f"O diretor assistiu à montagem e tirou {weak} cena{'s' * (weak > 1)} sem graça."] if weak else []
+    return result, left[:5], removed, notes
+
+
 def windows(clean: list[dict], spare: list[dict], limits: dict[str, float], full: bool,
             peaks=lambda start, end: []) -> list[dict]:
     """O que o fiscal vai olhar. full = os trechos inteiros (Short com regras); senão, só a abertura, o final

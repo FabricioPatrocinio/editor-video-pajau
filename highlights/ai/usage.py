@@ -78,11 +78,23 @@ def ensure_budget(limit_usd: float) -> None:
         )
 
 
+def today_tokens(subscription: bool) -> dict:
+    """O que o Pajau usou hoje: {"chamadas", "entrada", "saida"}. Assinatura e API são contadas separadas."""
+    kept = _read().get("tokens", {}).get(date.today().isoformat(), {}).get("assinatura" if subscription else "api", {})
+    return {name: int(kept.get(name, 0)) for name in ("chamadas", "entrada", "saida")}
+
+
 def record(usage: Usage) -> None:
-    if usage.cost_usd is None:
-        return
     data = _read()
     today = date.today().isoformat()
-    data[today] = round(float(data.get(today, 0.0)) + usage.cost_usd, 6)
+    if usage.cost_usd is not None:
+        data[today] = round(float(data.get(today, 0.0)) + usage.cost_usd, 6)
+    days = data.setdefault("tokens", {})
+    kept = days.setdefault(today, {}).setdefault("assinatura" if usage.subscription else "api", {})
+    for name, value in (("chamadas", 1), ("entrada", usage.input_tokens + usage.cache_read + usage.cache_write),
+                        ("saida", usage.output_tokens)):
+        kept[name] = int(kept.get(name, 0)) + value
+    for old in sorted(days)[:-30]:
+        del days[old]
     LEDGER.parent.mkdir(parents=True, exist_ok=True)
     LEDGER.write_text(json.dumps(data, indent=2), encoding="utf-8")

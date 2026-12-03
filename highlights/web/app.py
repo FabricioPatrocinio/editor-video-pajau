@@ -58,6 +58,13 @@ def file_url(folder: Path, path: str | Path) -> str:
     return f"/arquivo/{quote(web_name(folder))}/{quote(relative.as_posix())}?v={int(path.stat().st_mtime)}"
 
 
+@app.get("/uso", response_class=HTMLResponse)
+def ai_usage(request: Request):
+    """Quanto da IA já foi usado e quando renova (o selo no topo de todas as telas)."""
+    from ..ai.quota import status
+    return templates.TemplateResponse(request, "_uso.html", {"uso": status(), "ai_label": ai_label()[0]})
+
+
 # ---------------- 1. Pedido ----------------
 
 @app.get("/", response_class=HTMLResponse)

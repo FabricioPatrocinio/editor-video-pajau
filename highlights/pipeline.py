@@ -9,8 +9,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import shutil
+import math
 import os
+import re
+import shutil
 import time
 from dataclasses import asdict, replace
 from datetime import datetime
@@ -159,7 +161,8 @@ def find_segments_with_map(
         muted_file.write_text(json.dumps(find_muted_ranges(path)), encoding="utf-8")
     muted = [tuple(item) for item in json.loads(muted_file.read_text(encoding="utf-8"))]
 
-    interval = float(os.getenv("PAJAU_MAPA_SEGUNDOS", "20") or 20)
+    # Até ~900 fotos pequenas (uns 45 mil tokens): com uma a cada 20 s, quase toda finalização ficava entre duas fotos.
+    interval = min(float(os.getenv("PAJAU_MAPA_SEGUNDOS", "20") or 20), max(4.0, math.ceil(duration / 900)))
     index_file = output / "mapa.json"
     live_map = None
     if whole:
@@ -169,10 +172,9 @@ def find_segments_with_map(
         for start, end in sorted(ignore_intervals or [], reverse=True):
             high = start if start < high <= end + 1 else high
         live_map, usage_text = {"segmentos": []}, "sem mapa (vídeo sem cortes no meio)"
-    elif reuse_map and index_file.exists():
+    elif reuse_map and (index := _good_index(index_file)):
         from .ai.plan import build_map_from_index
         progress(0.15, "Live já mapeada: a IA escolhe pelo índice, sem olhar as fotos de novo...")
-        index = json.loads(index_file.read_text(encoding="utf-8"))
         live_map, usage_text = build_map_from_index(index, briefing, avoid, target_duration)
         if any(raw.get("usar") for raw in live_map.get("segmentos", [])):
             usage_text = f"pelo índice, sem fotos: {usage_text}"
@@ -182,19 +184,19 @@ def find_segments_with_map(
 
     if live_map is None:
         progress(0.05, "Tirando fotos da live inteira para o mapa...")
-        frames = sample_frames(path, output / "mapa", interval, fast=True)
+        frames = sample_frames(path, output / f"mapa-{interval:g}", interval, fast=True)
         for start, end in ignore_intervals or []:
             frames = [(t, f) for t, f in frames if not start <= t <= end]
         progress(0.15, f"IA olhando o mapa da live ({len(frames)} fotos)...")
-        live_map, usage_text = build_live_map(frames, output / "mapa-folhas", briefing, avoid, target_duration)
+        live_map, usage_text = build_live_map(frames, output / f"mapa-{interval:g}-folhas", briefing, avoid, target_duration)
         index_file.write_text(json.dumps(live_map, ensure_ascii=False, indent=2), encoding="utf-8")
 
     chosen = [(low, high, "O vídeo inteiro, já pronto")] if whole and high - low >= 5 else []
-    for raw in live_map.get("segmentos", []):
-        if not raw.get("usar"):
-            continue
+    for raw in _strongest(live_map.get("segmentos", []), target_duration):
         start = max(0.0, float(raw["start"]) - interval)
         end = min(duration, float(raw["end"]) + interval)
+        if chosen and start < chosen[-1][1]:  # a folga de um trecho não repete o vizinho
+            start = chosen[-1][1]
         if any(a <= start and end <= b for a, b in ignore_intervals or []):
             continue  # o pedido mandou pular esse pedaço da live
         if end - start >= 5:
@@ -203,8 +205,8 @@ def find_segments_with_map(
         return output, [], live_map.get("resumo", "")
 
     total = sum(end - start for start, end, _ in chosen)
-    # Até ~300 fotos no total para o zoom; em Short, uma a cada 2 s, porque os trechos são curtos.
-    step = max(2.0 if target_duration <= 300 else 4.0, round(total / 300))
+    # Uma foto a cada 2 s (até ~900 no total): é o que permite ver o golpe, e não só o antes e o depois.
+    step = max(2.0, math.ceil(2 * total / 900) / 2)
     candidates = []
     for index, (start, end, description) in enumerate(chosen, 1):
         progress(0.35 + 0.3 * index / len(chosen), f"Zoom no trecho {index} de {len(chosen)}: {description[:60]}")
@@ -234,6 +236,26 @@ def find_segments_with_map(
     return output, candidates, muted_warning(output) + live_map.get("resumo", "")
 
 
+def _good_index(path: Path) -> dict | None:
+    """O mapa guardado, se foi feito com fotos suficientes (os antigos, sem "forca", perdiam quase toda a ação)."""
+    try:
+        index = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return index if any("forca" in s for s in index.get("segmentos", [])) else None
+
+
+def _strongest(segments: list[dict], target: float) -> list[dict]:
+    """Os trechos que o mapa mandou usar, em ordem. Se são muitos, só os mais fortes: assim cabem mais fotos de cada um."""
+    used = [s for s in segments if s.get("usar")]
+    limit, total, kept = max(600.0, 4 * target), 0.0, []
+    for segment in sorted(used, key=lambda s: -int(s.get("forca") or 2)):
+        total += float(segment["end"]) - float(segment["start"])
+        if not kept or total <= limit or int(segment.get("forca") or 2) == 3:
+            kept.append(segment)
+    return sorted(kept, key=lambda s: float(s["start"]))
+
+
 def muted_warning(output: Path) -> str:
     """Aviso legível dos trechos mudos da live, ou texto vazio."""
     try:
@@ -245,6 +267,27 @@ def muted_warning(output: Path) -> str:
     clock = lambda s: f"{int(s // 3600)}:{int(s % 3600 // 60):02d}:{int(s % 60):02d}"
     ranges = ", ".join(f"{clock(a)}–{clock(b)}" for a, b in muted)
     return f"⚠️ A live original não tem áudio em: {ranges}. Os cortes nesses trechos sairão mudos. "
+
+
+def _direct(output: Path, clean: list[dict], spare: list[dict], avoid: str, briefing: str, plan: ReviewPlan,
+            warnings: list[str], target: float) -> tuple[list[dict], list[dict]]:
+    """O diretor (ai/director.py) vê a montagem inteira; as cenas fracas e as partes mortas saem (montage.polish)."""
+    from . import montage
+    from .ai import director
+    from .analysis import rules as guard
+    folder = output / "diretor"
+    try:
+        verdicts, usage = director.watch(video_path(output), clean + spare, briefing, avoid, folder)
+    except Exception as error:
+        warnings.append(f"⚠️ Não consegui assistir à montagem antes de mostrar ({error}): confira cada cena.")
+        return clean, spare
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    warnings.append(f"Diretor: {usage}")
+    clean, spare, removed, notes = montage.polish(clean, spare, verdicts, target, guard.enforce)
+    plan.removed += removed
+    plan.montage += notes
+    return clean, spare
 
 
 def _inspect(output: Path, clean: list[dict], spare: list[dict], avoid: str, briefing: str, plan: ReviewPlan,
@@ -260,7 +303,7 @@ def _inspect(output: Path, clean: list[dict], spare: list[dict], avoid: str, bri
     seconds = lambda items: sum(item["end"] - item["start"] for item in items)
     full = rules and seconds(clean) <= check.MAX_SECONDS
     if rules and not full:
-        warnings.append("⚠️ Vídeo longo demais para a conferência quadro a quadro: confira se sobrou algo do Ignorar.")
+        warnings.append("Vídeo longo: o que você mandou ignorar foi conferido com uma foto por segundo, não quadro a quadro.")
     checked = []  # reservas que cabem na conferência; as outras ficam de fora, para não oferecer trecho sem conferir
     for item in spare:
         if not full or seconds(clean) + seconds(checked) + item["end"] - item["start"] <= check.MAX_SECONDS:
@@ -332,7 +375,8 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
             output, video_path(output), [(c.start, c.end) for c in candidates], rules,
             lambda done, total: progress(0.5 * done / max(1, total),
                                          f"Medindo golpes e telas pretas: trecho {done + 1} de {total}"),
-            keep_black=keep_black)
+            keep_black=keep_black,
+            speech=[float(t) for c in candidates for t in re.findall(r"\[t=([\d.]+)\]", c.transcript or "")])
     except Exception as error:
         warnings = [f"⚠️ Não consegui medir os trechos ({error}): confira golpes, mortes e telas pretas."]
     for candidate in candidates:
@@ -351,6 +395,11 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
     planned = sum(item.end - item.start for item in plan.items)
     clean, plan.removed = guard.enforce([asdict(item) for item in plan.items], ranges)
     spare, _ = guard.enforce([asdict(item) for item in plan.reserves], ranges)
+    long_video = aspect != "9:16" or sum(i["end"] - i["start"] for i in clean) > 150
+    if clean and not whole and long_video and env_flag("PAJAU_DIRETOR", True):
+        progress(0.7, "O diretor está assistindo à montagem, cena por cena…")
+        clean, spare = _direct(output, clean, spare, avoid, asked, plan, warnings, target_duration)
+        planned = sum(item["end"] - item["start"] for item in clean)
     if clean and not whole and env_flag("PAJAU_FISCAL", True):
         progress(0.8, "O fiscal está conferindo os trechos, a abertura e o final…")
         clean, spare = _inspect(output, clean, spare, avoid, asked, plan, warnings, ranges,
@@ -361,14 +410,15 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
                                 {"golpe sofrido", "morte"} - rules if sheet or not avoid.strip() else set())
     clean, spare = _refill(clean, spare, planned, target_duration)
     if plan.items and not clean:
-        plan.summary = "Todos os trechos escolhidos tinham algo que o pedido manda ignorar. " + plan.summary
+        plan.summary = ("Nenhuma cena escolhida passou na conferência (parada, sem sentido ou com algo que você mandou "
+                        "ignorar), e vídeo ruim não vale a pena gerar. Tente outro pedido ou outra live. ") + plan.summary
     from .export.transitions import lively, only_allowed
     if sheet and sheet["transicoes"]:
         clean = only_allowed(clean, sheet["transicoes"])
     elif aspect == "9:16":
         clean = lively(clean)
     total = sum(item["end"] - item["start"] for item in clean)
-    if clean and sheet and not whole and sheet["duracao_segundos"] and total < 0.75 * target_duration:
+    if clean and sheet and not whole and (sheet["duracao_segundos"] or aspect != "9:16") and total < 0.75 * target_duration:
         warnings.append(f"⚠️ Ficou com {intent.length_text(total)} dos {intent.length_text(target_duration)} pedidos: não havia "
                         "mais trechos bons que obedecessem ao pedido.")
     plan.items, plan.reserves = [PlanItem(**item) for item in clean], [PlanItem(**item) for item in spare]

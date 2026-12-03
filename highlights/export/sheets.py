@@ -51,8 +51,10 @@ def build_timeline_sheets(
     cols: int = 6,
     rows: int = 8,
     thumb: tuple[int, int] = (256, 144),
+    ordered: bool = True,
 ) -> list[tuple[str, Path]]:
-    """Grade de fotos com o segundo de cada uma (ex.: "t=5020 1:23:40"), em ordem de tempo."""
+    """Grade de fotos com o segundo de cada uma (ex.: "t=5020 1:23:40"), em ordem de tempo.
+    `frames` pode trazer um terceiro valor, escrito antes do segundo (ex.: "CENA 3"); aí a ordem pode não ser a do tempo."""
     from PIL import Image, ImageDraw
 
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -64,15 +66,18 @@ def build_timeline_sheets(
         lines = (len(group) + cols - 1) // cols
         sheet = Image.new("RGB", (cols * thumb[0], lines * (thumb[1] + label_h)), "black")
         draw = ImageDraw.Draw(sheet)
-        for index, (second, path) in enumerate(group):
+        for index, (second, path, *tag) in enumerate(group):
             x = (index % cols) * thumb[0]
             y = (index // cols) * (thumb[1] + label_h)
-            draw.text((x + 4, y + 2), f"t={second:.0f}  {_clock(second)}", fill="yellow")
+            draw.text((x + 4, y + 2), f"{tag[0]}  t={second:.0f}" if tag else f"t={second:g}  {_clock(second)}", fill="yellow")
             if Path(path).exists():
                 sheet.paste(Image.open(path).convert("RGB").resize(thumb), (x, y + label_h))
         number = offset // per_sheet + 1
         path = output_dir / f"{title or 'mapa'}-{number:02d}.jpg"
         sheet.save(path, quality=80)
+        if not ordered:
+            sheets.append((f"Folha {number}: {group[0][2]} a {group[-1][2]}", path))
+            continue
         sheets.append((
             f"{title or 'Mapa'} folha {number}: de t={group[0][0]:.0f} ({_clock(group[0][0])}) "
             f"a t={group[-1][0]:.0f} ({_clock(group[-1][0])}), da esquerda para a direita, de cima para baixo",

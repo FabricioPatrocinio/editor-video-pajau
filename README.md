@@ -119,6 +119,7 @@ A IA nunca assiste ao vídeo: recebe só fotos pequenas e o texto falado. Cortes
 | Novo vídeo da mesma live | o mapa vira uma consulta curta em texto; o resto igual |
 
 - **Assinatura do Claude:** sem custo extra, só usa o limite do plano.
+- **Quanto já usei?** Clique no selo no alto da tela. Na assinatura do Claude ele mostra a % usada da sessão de 5 horas e da semana, e quando cada uma renova. Na API (Claude ou OpenAI) mostra o gasto do dia contra o seu limite; o saldo só aparece no site deles.
 - **API:** cerca de US$ 1 por live, com trava diária em `PAJAU_AI_DAILY_LIMIT_USD` (padrão US$ 2).
 
 Valores medidos antes de uma otimização recente; a tendência é ficarem menores.

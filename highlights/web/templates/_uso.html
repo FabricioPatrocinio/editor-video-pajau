@@ -1,0 +1,17 @@
+{% macro milhar(n) %}{{ "{:,}".format(n).replace(",", ".") }}{% endmacro %}
+<div class="fw-bold mb-2">{{ ai_label }}</div>
+{% for b in uso.barras %}
+<div class="mb-3">
+  <div class="d-flex justify-content-between small"><span>{{ b.nome }}</span><b>{{ b.usado }}% usado</b></div>
+  <div class="progress my-1" style="height: 8px" role="progressbar" aria-label="{{ b.nome }}" aria-valuenow="{{ b.usado }}" aria-valuemin="0" aria-valuemax="100"><div class="progress-bar{% if b.usado >= 80 %} high{% endif %}" style="width: {{ b.usado }}%"></div></div>
+  <small class="muted">{% if b.detalhe %}{{ b.detalhe }} · {% endif %}resta {{ 100 - b.usado }}%{% if b.renova %} · renova {{ b.renova }}{% endif %}</small>
+</div>
+{% else %}
+<small class="muted d-block mb-3">{% if uso.assinatura %}O Claude Code não informou o uso do plano. Veja se ele está logado e atualizado.{% else %}Sem limite diário no Pajau (PAJAU_AI_DAILY_LIMIT_USD=0). Gasto de hoje: US$ {{ "%.2f"|format(uso.gasto) }}.{% endif %}</small>
+{% endfor %}
+<div class="small border-top pt-2">
+  <b>Pajau hoje:</b> {% if uso.hoje.chamadas %}{{ milhar(uso.hoje.entrada) }} tokens lidos e {{ milhar(uso.hoje.saida) }} escritos, em {{ uso.hoje.chamadas }} chamada{{ "s" if uso.hoje.chamadas > 1 }}{% else %}nada ainda{% endif %}
+  <small class="muted d-block mt-1">{% if uso.assinatura %}A porcentagem é da sua conta toda: conta também o que você usa do Claude fora do Pajau.{% else %}{% if uso.sem_preco %}Não sei o preço deste modelo, então o gasto em dólar não é contado. {% endif %}A API é pré-paga, e o saldo só aparece no site: <a class="link" href="{{ uso.link }}" target="_blank" rel="noopener">ver saldo</a>.{% endif %}</small>
+</div>
+<summary class="ai-badge{% if uso.pior and uso.pior.usado >= 80 %} warn{% endif %}" id="uso-selo" hx-swap-oob="true">{{ ai_label }}{% if uso.pior %} · {{ uso.pior.usado }}% usado{% endif %}</summary>
+{% if uso.pior and uso.pior.usado >= 80 %}<div id="uso-aviso" hx-swap-oob="true" class="text-warning small text-center mt-2">⚠️ {{ uso.pior.nome }}: só resta {{ 100 - uso.pior.usado }}%{% if uso.pior.renova %}, renova {{ uso.pior.renova }}{% endif %}. Pode acabar no meio de um vídeo longo.</div>{% endif %}

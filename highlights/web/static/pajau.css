@@ -10,6 +10,12 @@ body { background: var(--pj-bg); color: #e8ebf1; font-family: "Inter", system-ui
 .brand span { color: var(--pj-orange); }
 .ai-badge { font-size: .75rem; background: rgba(249,115,22,.12); color: #fdba74; border: 1px solid rgba(249,115,22,.35);
             border-radius: 999px; padding: .2rem .65rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60%; }
+.ai-use { position: relative; max-width: 60%; }
+.ai-use > summary { display: block; max-width: 100%; list-style: none; cursor: pointer; }
+.ai-use > summary::-webkit-details-marker { display: none; }
+.ai-panel { position: absolute; right: 0; top: calc(100% + .5rem); width: min(330px, 92vw); z-index: 20; background: var(--pj-card);
+            border: 1px solid var(--pj-line); border-radius: 14px; padding: 1rem; box-shadow: 0 12px 32px rgba(0,0,0,.5); }
+.progress-bar.high { background: #eab308; }
 .ai-badge.warn { background: rgba(234,179,8,.12); color: #fde047; border-color: rgba(234,179,8,.4); }
 .muted { color: var(--pj-muted) !important; }
 .link { color: var(--pj-orange); text-decoration: none; font-weight: 600; }

@@ -2,6 +2,7 @@
 
 - Golpes sofridos e mortes: pela barra de vida do jogador (analysis/health.py), se o pedido proibir.
 - Telas pretas (loading, transição): sempre.
+- Imagem parada (ponto de save, menu, personagem esperando): sempre, menos quando alguém está falando.
 O que é proibido vai para a IA escolher melhor e, depois dela, é cortado do plano de qualquer jeito.
 O vídeo pode ficar mais curto, mas não desobedece.
 """
@@ -11,6 +12,7 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 import unicodedata
 from pathlib import Path
 
@@ -19,7 +21,10 @@ import numpy as np
 from . import health
 
 # Quanto tirar em volta de cada evento, em segundos (antes, depois).
-MARGIN = {"golpe sofrido": (0.8, 1.2), "morte": (5.0, 12.0), "tela preta": (0.15, 0.15)}
+MARGIN = {"golpe sofrido": (0.8, 1.2), "morte": (5.0, 12.0), "tela preta": (0.15, 0.15), "parado": (0.0, 0.0)}
+# Quanto a imagem muda em 0,25 s, em relação ao brilho dela. Medido: save 0,01 a 0,03; andar ou lutar, de 0,08 para cima.
+STILL, STILL_SECONDS, STILL_FPS = 0.04, 2.5, 4
+
 MIN_PIECE = 3.0
 
 _DAMAGE = r"(\bdano|golpes? sofrid|sofr\w* (golpe|dano)|apanh|(tom|lev|receb)\w* (\w+ )?(golpe|dano|porrada|hit)|" \
@@ -81,19 +86,44 @@ def find_bar(video: str | Path, live: Path, times: list[float], notes: list[str]
     return box
 
 
+def still(frames: np.ndarray, start: float) -> list[dict]:
+    """Intervalos em que a imagem quase não muda. `frames`: quadros pequenos em cinza, STILL_FPS por segundo."""
+    if len(frames) < STILL_FPS:
+        return []
+    frames = frames.astype(np.float32)
+    light = frames[1:].mean(axis=(1, 2))
+    change = np.abs(np.diff(frames, axis=0)).mean(axis=(1, 2)) / (light + 4)
+    change[light < 3] = 1.0  # tela preta tem regra própria
+    smooth = np.convolve(np.pad(change, 1, mode="edge"), np.ones(3) / 3, mode="valid")
+    found, since = [], None
+    for index, quiet in enumerate([*(smooth < STILL), False]):
+        if quiet and since is None:
+            since = index
+        elif not quiet and since is not None:
+            if (index - since) / STILL_FPS >= STILL_SECONDS:
+                found.append({"tipo": "parado", "em": round(start + since / STILL_FPS, 2),
+                              "ate": round(start + index / STILL_FPS, 2)})
+            since = None
+    return found
+
+
 def scan(video: str | Path, start: float, end: float, box: dict | None) -> list[dict]:
-    """Golpes, mortes e telas pretas de um trecho, numa passada só pelo vídeo."""
+    """Golpes, mortes, telas pretas e imagem parada de um trecho, numa passada só pelo vídeo."""
     ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
     base = [ffmpeg, "-v", "info", "-nostats", "-ss", f"{max(0.0, start):.2f}", "-t", f"{end - start:.2f}", "-i",
             str(video), "-an"]
     black = "fps=10,scale=160:-2,blackdetect=d=0.4:pix_th=0.08"
-    if box:
-        command = base + ["-filter_complex", f"[0:v]split=2[a][b];[a]{health.crop_filter(box)}[bar];[b]{black}[blk]",
-                          "-map", "[bar]", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1", "-map", "[blk]", "-f", "null", "-"]
-    else:
-        command = base + ["-vf", black, "-f", "null", "-"]
-    run = subprocess.run(command, capture_output=True)
-    found = []
+    small = f"fps={STILL_FPS},scale=96:54:flags=area"
+    with tempfile.TemporaryDirectory(prefix="pajau-") as folder:
+        motion = Path(folder) / "movimento.raw"
+        graph = f"[0:v]split={3 if box else 2}[b][c]{'[a]' if box else ''};[b]{black}[blk];[c]{small}[mov]"
+        command = base + ["-filter_complex", graph + (f";[a]{health.crop_filter(box)}[bar]" if box else "")]
+        if box:
+            command += ["-map", "[bar]", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
+        command += ["-map", "[blk]", "-f", "null", "-", "-map", "[mov]", "-f", "rawvideo", "-pix_fmt", "gray", "-y", str(motion)]
+        run = subprocess.run(command, capture_output=True)
+        gray = np.frombuffer(motion.read_bytes() if motion.exists() else b"", np.uint8)
+    found = still(gray[: len(gray) // (96 * 54) * (96 * 54)].reshape(-1, 54, 96), start)
     if box:
         size = health.SAMPLE_W * health.SAMPLE_H * 3
         raw = run.stdout[: len(run.stdout) // size * size]
@@ -113,8 +143,10 @@ def scan(video: str | Path, start: float, end: float, box: dict | None) -> list[
 
 
 def measure(output: Path, video: str | Path, windows: list[tuple[float, float]], rules: set[str],
-            progress=lambda done, total: None, keep_black: bool = False) -> tuple[list[tuple[float, float, str]], list[str]]:
-    """Intervalos proibidos nos trechos candidatos + avisos. O que já foi medido nesta live é reaproveitado."""
+            progress=lambda done, total: None, keep_black: bool = False,
+            speech: list[float] = ()) -> tuple[list[tuple[float, float, str]], list[str]]:
+    """Intervalos proibidos nos trechos candidatos + avisos. O que já foi medido nesta live é reaproveitado.
+    speech: segundos em que começa uma fala (conversa com a imagem parada não é parte morta)."""
     live, notes = live_folder(output), []
     box, asked = None, bool(rules & {"golpe sofrido", "morte"})
     try:  # sempre procura (uma vez por live): é o que permite dizer "sem tomar dano" quando for verdade
@@ -133,13 +165,18 @@ def measure(output: Path, video: str | Path, windows: list[tuple[float, float]],
     events: list[dict] = []
     for number, (start, end) in enumerate(windows):
         progress(number, len(windows))
-        key = f"v3-{start:.1f}-{end:.1f}-{'vida' if box else 'sem'}"  # v3: guarda quanto a barra ficou visível
+        key = f"v4-{start:.1f}-{end:.1f}-{'vida' if box else 'sem'}"  # v4: guarda também a imagem parada
         if key not in known:
             known[key] = scan(video, start, end, box)
         events += known[key]
     cache.write_text(json.dumps(known, ensure_ascii=False), encoding="utf-8")
     if keep_black:
         events = [event for event in events if event["tipo"] != "tela preta"]
+    quiet = [e for e in events if e["tipo"] == "parado"]
+    # Vídeo quase todo parado (conversa, tabuleiro, tutorial) é assim mesmo: ali isso não é defeito.
+    usual = sum(e["ate"] - e["em"] for e in quiet) > 0.35 * sum(b - a for a, b in windows)
+    events = [e for e in events if e["tipo"] != "parado" or
+              not (usual or any(e["em"] - 3 <= t <= e["ate"] for t in speech))]
     return forbidden(events, rules), notes
 
 
@@ -152,7 +189,7 @@ def feats(output: Path, windows: list[tuple[float, float]]) -> dict[str, bool | 
         known = {}
     events: list[dict] = []
     for start, end in windows:
-        found = known.get(f"v3-{start:.1f}-{end:.1f}-vida")
+        found = known.get(f"v4-{start:.1f}-{end:.1f}-vida")
         if found is None:
             return {"sem tomar dano": None, "sem morrer": None}
         events += found
@@ -166,7 +203,7 @@ def forbidden(events: list[dict], rules: set[str]) -> list[tuple[float, float, s
     """Intervalos proibidos (com folga em volta), já juntando os que se encostam."""
     ranges = []
     for event in events:
-        if event["tipo"] != "tela preta" and event["tipo"] not in rules:
+        if event["tipo"] not in ("tela preta", "parado") and event["tipo"] not in rules:
             continue
         before, after = MARGIN[event["tipo"]]
         ranges.append((event["em"] - before, event.get("ate", event["em"]) + after, event["tipo"]))

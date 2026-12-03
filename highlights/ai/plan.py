@@ -104,7 +104,9 @@ def _request_parts(
     }
     parts: list[Part] = [TextPart(json.dumps(fixed, ensure_ascii=False, indent=1))]
 
-    with_images = sorted(candidates[:max_image_candidates], key=lambda item: item.start)
+    # Trecho com linha do tempo vai sempre com fotos (o total já é limitado no zoom): escolher sem ver dá vídeo sem sentido.
+    with_images = sorted([c for i, c in enumerate(candidates) if c.frame_times or i < max_image_candidates],
+                         key=lambda item: item.start)
     first_preview = next((Path(p) for c in with_images for p in c.previews if Path(p).exists()), None)
     if first_preview is not None:
         short = [c for c in with_images if not c.frame_times]
@@ -194,7 +196,7 @@ def plan_from_result(result: dict, ranked: list[Candidate], target_duration: flo
     spare = [raw for raw in result.get("reservas") or [] if isinstance(raw, dict)]
     return ReviewPlan(
         items=items,
-        reserves=_items(spare, ranked, target_duration, items)[:5],
+        reserves=_items(spare, ranked, target_duration, items)[:10],
         rejected=[dict(item) for item in result.get("rejected", []) if isinstance(item, dict)],
         summary=str(result.get("summary", "")),
         provider=provider,

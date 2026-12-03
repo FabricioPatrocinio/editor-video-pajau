@@ -1,0 +1,81 @@
+"""O diretor: antes de o vídeo ficar pronto, a IA assiste à montagem inteira (uma foto por segundo) e dá nota a cada cena.
+
+Quem escolheu as cenas viu a live de longe e pode errar. Aqui não se acredita na descrição: vale o que as fotos mostram.
+Cena sem nada acontecendo sai, parte morta é cortada, e uma reserva boa entra no lugar (montage.polish)."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from ..analysis.frames import sample_frames
+from ..export.sheets import build_timeline_sheets
+from . import usage as usage_ledger
+from .config import load_ai_settings
+from .providers import ImagePart, Part, TextPart, get_provider
+
+MAX_PHOTOS = 800
+
+DIRECTOR_PROMPT = """\
+Você é o diretor que assiste ao corte de um vídeo antes de ele ser publicado. Você recebe as fotos de cada cena em
+sequência, da esquerda para a direita e de cima para baixo, com o número da cena e o segundo da gravação em cada foto.
+Quem montou não viu a gravação de perto: NÃO confie na descrição dele, só no que as fotos mostram.
+
+Pense em quem não conhece o canal e está com o dedo no botão de sair. Para CADA cena, uma nota:
+- 0 = nada acontece: personagem parado, ponto de save, menu, mapa, loading, só andar, subir escada ou pegar item, mirar
+  sem acertar em nada, escuro demais para entender.
+- 1 = fraca: luta que não chega a lugar nenhum, começa ou acaba no meio sem dar para entender, repete outra cena melhor,
+  ou não tem nada do que o criador pediu.
+- 2 = boa: um acontecimento que se entende sozinho e chega a um resultado (o inimigo cai, o obstáculo abre, o lugar novo
+  aparece, a conversa diz alguma coisa).
+- 3 = forte: quem pulou o resto do vídeo pararia aqui.
+Não seja bonzinho: um vídeo curto só com cenas boas é melhor que um longo com enrolação. Mas luta comum com golpe acertando
+e inimigo caindo é cena boa (2), não precisa ser espetacular.
+
+"mortas": os pedaços DENTRO da cena (em segundos da gravação, de 1,5 s ou mais) em que nada acontece ou aparece menu, mapa,
+inventário ou roda de itens, inclusive no começo e no fim dela. Deixe 1 s de respiro antes da ação e 1 a 2 s de resultado.
+Não pique uma luta: pausa curta entre golpes faz parte. Cena nota 0 ou 1 não precisa de "mortas".
+"o_que": o que se vê, em até 12 palavras.
+"""
+
+DIRECTOR_SCHEMA: dict = {
+    "type": "object",
+    "properties": {"cenas": {"type": "array", "items": {
+        "type": "object",
+        "properties": {
+            "cena": {"type": "integer"}, "o_que": {"type": "string"}, "nota": {"type": "integer", "enum": [0, 1, 2, 3]},
+            "mortas": {"type": "array", "items": {
+                "type": "object", "properties": {"de": {"type": "number"}, "ate": {"type": "number"}},
+                "required": ["de", "ate"], "additionalProperties": False}}},
+        "required": ["cena", "o_que", "nota", "mortas"], "additionalProperties": False}}},
+    "required": ["cenas"], "additionalProperties": False,
+}
+DIRECTOR_JSON = ('Responda só com JSON, uma entrada para cada cena: {"cenas": [{"cena": 1, "o_que": "...", "nota": 2, '
+                 '"mortas": [{"de": 10.0, "ate": 13.5}]}]}')
+
+
+def watch(video: str | Path, items: list[dict], request: str, avoid: str, folder: Path) -> tuple[dict[int, dict], str]:
+    """{posição na lista: {"nota", "mortas": [(de, ate)], "o_que"}} e o uso de tokens."""
+    settings = load_ai_settings()
+    usage_ledger.ensure_budget(settings.daily_limit_usd)
+    step = max(1.0, round(sum(i["end"] - i["start"] for i in items) / MAX_PHOTOS, 1))
+    photos = []
+    for number, item in enumerate(items, 1):
+        photos += [(t, path, f"CENA {number}") for t, path in
+                   sample_frames(video, folder / f"{number}", step, item["start"], item["end"] - item["start"])]
+    parts: list[Part] = []
+    for text, sheet in build_timeline_sheets(photos, folder / "folhas", title="diretor", ordered=False):
+        parts += [TextPart(text), ImagePart(sheet)]
+    scenes = "\n".join(f"CENA {n}: {i['start']:.1f} a {i['end']:.1f} s" for n, i in enumerate(items, 1))
+    parts.append(TextPart(f"Cenas:\n{scenes}\n\nPedido do criador: {request}\nIgnorar: {avoid or 'nada além de menus e loading'}"))
+    result, usage = get_provider(settings).generate_plan(DIRECTOR_PROMPT, parts, DIRECTOR_SCHEMA, DIRECTOR_JSON)
+    usage_ledger.record(usage)
+    verdicts = {}
+    for raw in result.get("cenas", []):
+        try:
+            index, item = int(raw["cena"]) - 1, items[int(raw["cena"]) - 1]
+            dead = [(max(item["start"], float(m["de"])), min(item["end"], float(m["ate"]))) for m in raw.get("mortas", [])]
+            if index >= 0:
+                verdicts[index] = {"nota": int(raw["nota"]), "o_que": str(raw.get("o_que", ""))[:120],
+                                   "mortas": [(a, b) for a, b in dead if b - a >= 1.5]}
+        except (KeyError, IndexError, TypeError, ValueError):
+            continue
+    return verdicts, usage.text

@@ -124,3 +124,59 @@ def test_sem_dano_so_com_a_luta_inteira_limpa(live):
     assert rules.feats(live, [(0.0, 6.5)]) == {"sem tomar dano": True, "sem morrer": True}
     assert rules.feats(live, [(0.0, 20.0)])["sem tomar dano"] is False
     assert rules.feats(live, [(5.0, 9.0)])["sem tomar dano"] is None  # não medido
+
+
+@pytest.fixture()
+def saving(tmp_path):
+    """20 s de ação com o personagem parado no save de 8 a 14 s."""
+    video = tmp_path / "live.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=20", "-vf",
+                    "geq=lum='if(between(T,8,14),60,mod(X*3+Y+T*400,255))':cb=128:cr=128", "-t", "20", str(video)], check=True)
+    (tmp_path / "project.json").write_text(json.dumps({"video_path": str(video)}))
+    (tmp_path / "barra.json").write_text("{}")
+    return tmp_path
+
+
+def test_personagem_parado_sai_sozinho_menos_quando_alguem_fala(saving):
+    video = saving / "live.mp4"
+    (low, high, kind), = rules.measure(saving, video, [(0.0, 20.0)], set())[0]
+    assert kind == "parado" and abs(low - 8) < 0.8 and abs(high - 14) < 0.8
+    assert rules.measure(saving, video, [(0.0, 20.0)], set(), speech=[9.0])[0] == []
+    assert rules.measure(saving, video, [(7.0, 15.0)], set())[0] == []  # vídeo quase todo parado é assim mesmo
+
+
+def test_diretor_tira_cena_fraca_corta_parte_morta_e_chama_reserva(saving, monkeypatch):
+    from highlights import pipeline
+    from highlights.ai import director
+    item = lambda a, b: PlanItem("a", a, b, True, "x", 1.0, "luta")
+    monkeypatch.setattr(pipeline, "build_review_plan", lambda *a, **k: ReviewPlan(
+        [item(0, 3), item(3, 8), item(16, 20)], [], "", "t", "", reserves=[item(14.0, 17.5)]))
+    monkeypatch.setattr(pipeline, "log_run", lambda *a, **k: None)
+    monkeypatch.setenv("PAJAU_FISCAL", "false")
+    grade = lambda n, *dead: {"nota": n, "mortas": list(dead), "o_que": "andando"}
+    monkeypatch.setattr(director, "watch", lambda *a: ({0: grade(0), 1: grade(3, (3.0, 4.6)), 2: grade(2)}, "uso"))
+    plan = pipeline.plan_with_ai(saving, [Candidate("a", 0.0, 20.0, 1.0, [])], "luta", "", 10, "16:9")
+    assert [(i.start, i.end) for i in plan.items] == [(4.6, 8), (16, 20)]  # reserva sem nota não entra sozinha
+    assert "1 cena" in plan.montage[0] and any("andando" in r["tipo"] for r in plan.removed)
+    monkeypatch.setattr(director, "watch", lambda *a: ({i: grade(0) for i in range(4)}, "uso"))
+    plan = pipeline.plan_with_ai(saving, [Candidate("a", 0.0, 20.0, 1.0, [])], "luta", "", 10, "16:9")
+    assert not plan.items and "não vale a pena gerar" in plan.summary
+
+
+def test_reserva_boa_entra_no_lugar_da_fraca():
+    from highlights.montage import polish
+    scene = lambda a, b: {"id": "a", "start": a, "end": b, "transition": "zoom"}
+    grade = lambda n: {"nota": n, "mortas": [], "o_que": "x"}
+    clean, spare, removed, _ = polish([scene(0, 20), scene(30, 50), scene(90, 110)], [scene(60, 80), scene(120, 125)],
+                                      {0: grade(2), 1: grade(1), 2: grade(3), 3: grade(3), 4: grade(1)}, 60, rules.enforce)
+    assert [i["start"] for i in clean] == [0, 60, 90] and not spare and len(removed) == 1
+
+
+def test_todo_trecho_com_linha_do_tempo_vai_com_fotos(tmp_path):
+    from PIL import Image
+    from highlights.ai.plan import ImagePart, _request_parts
+    photo = tmp_path / "zoom" / "f.jpg"
+    photo.parent.mkdir()
+    Image.new("RGB", (64, 36)).save(photo)
+    many = [Candidate(f"s{i}", i * 10.0, i * 10.0 + 9, 1.0, [str(photo)], frame_times=[i * 10.0]) for i in range(35)]
+    assert sum(isinstance(p, ImagePart) for p in _request_parts(many, "x", "", 60, 25)) == 35
