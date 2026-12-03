@@ -2,7 +2,7 @@
 <div class="label mt-3 mb-1">Vídeos recentes</div>
 <div class="recent-videos">
   {% for v in videos %}
-  <button type="button" class="recent-video" data-path="{{ v.path }}" title="{{ v.path }}">
+  <button type="button" class="recent-video" data-path="{{ v.path }}" title="{{ v.name }}">
     <span class="name">🎬 {{ v.name }}<br><span class="where">{{ v.where }}</span></span><small class="muted text-nowrap">{{ v.size }} · {{ v.when }}</small>
   </button>
   {% endfor %}

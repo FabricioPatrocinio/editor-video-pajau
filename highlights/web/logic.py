@@ -138,20 +138,21 @@ def _readable(brief: str) -> str:
     return text or (re.search(r"Tipo de vídeo: ([^.]*)", brief or "") or [None, ""])[1]
 
 
+def asked_info(folder: Path) -> dict:
+    try:
+        return json.loads((folder / "pedido.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 def asked_text(folder: Path) -> str:
     """O pedido deste vídeo, exatamente como a pessoa escreveu."""
-    try:
-        return str(json.loads((folder / "pedido.json").read_text(encoding="utf-8")).get("pedido", "")).strip()
-    except (OSError, ValueError):
-        return ""
+    return str(asked_info(folder).get("pedido", "")).strip()
 
 
 def _cut_info(folder: Path) -> dict:
     when = datetime.fromtimestamp((folder / "ia-plan.json").stat().st_mtime)
-    try:
-        asked = json.loads((folder / "pedido.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        asked = {}
+    asked = asked_info(folder)
     label = asked.get("pedido") or _readable(json.loads((folder / "ia-plan.json").read_text(encoding="utf-8"))
                                              .get("briefing", ""))
     aspect = asked.get("aspect") or load_review(folder).get("aspect", "16:9")

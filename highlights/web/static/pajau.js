@@ -149,12 +149,26 @@ function setupRequest(form) {
   else { try { field("pedido").value ||= localStorage.getItem("pajau-rascunho") || ""; } catch {} }
   if (path.value) use(path.value);
 
+  // Canal: Enter salva o canal (não manda o pedido), e quem esquece de salvar não perde o que digitou.
+  let sendAfterChannel = false;
+  form.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && e.target.closest("#canal-painel input")) { e.preventDefault(); $("salvar-canal").click(); }
+  });
+  document.body.addEventListener("htmx:afterSettle", (e) => {
+    if (!sendAfterChannel || !$("canal")) return;
+    sendAfterChannel = false;
+    if ($("canal-painel")) { $("canal").scrollIntoView({ block: "center" }); field("canal_quem").focus(); }
+    else form.requestSubmit();
+  });
+  ["htmx:sendError", "htmx:responseError"].forEach((name) => document.body.addEventListener(name, () => (sendAfterChannel = false)));
+
   // Voltou da tela "Entendi assim" para mudar o texto: o botão tem que funcionar de novo.
   window.addEventListener("pageshow", () => { button.disabled = false; button.textContent = "Analisar o vídeo"; });
   form.addEventListener("submit", (e) => {
     if (!path.value) {
       e.preventDefault(); pick.textContent = "⚠️ Escolha o vídeo primeiro"; pick.scrollIntoView({ block: "center" }); return;
     }
+    if (field("canal_quem")?.value.trim()) { e.preventDefault(); sendAfterChannel = true; $("salvar-canal").click(); return; }
     try { localStorage.removeItem("pajau-rascunho"); } catch {}  // daqui em diante ele está no histórico
     button.disabled = true; button.textContent = "Começando…";
   });

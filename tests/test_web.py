@@ -107,7 +107,10 @@ def test_fluxo_completo_pedido_conferir_gerar_pronto(tmp_path, monkeypatch):
         progress(0.5, "lendo")
         return folder, []
 
-    def fake_plan(output, candidates, brief, avoid, target, aspect, progress=None, sheet=None):
+    sent = []
+
+    def fake_plan(output, candidates, brief, avoid, target, aspect, progress=None, sheet=None, channel=""):
+        sent.append(channel)
         items = [dict(id="x", start=1.0, end=5.0, accepted=True, reason="ok", confidence=1, kind="luta",
                       transition="corte", chapter="Luta", focus=0.5)]
         (output / "ia-plan.json").write_text(json.dumps({"summary": "Resumo.", "approved": items,
@@ -139,8 +142,12 @@ def test_fluxo_completo_pedido_conferir_gerar_pronto(tmp_path, monkeypatch):
     assert url == "/pronto/live-teste--01" and "Baixar vídeo" in page.text and "capa-1.jpg" in page.text
 
     # Segundo vídeo da mesma live: vira o corte 02, sem apagar o 01.
-    url = finish(client.post("/analisar", data={"caminho": str(video), "formato": "9:16", "duracao": "30",
+    from highlights.channel import last_used, save_channel
+    mine, other = save_channel("Receitas da Vó", "Receitas fáceis")["id"], save_channel("Outro", "Carros")["id"]
+    url = finish(client.post("/analisar", data={"caminho": str(video), "formato": "9:16", "duracao": "30", "canal": mine,
                                                 "pedido": "outro boss"}, follow_redirects=False))
+    assert "Receitas fáceis" in sent[-1] and "Carros" not in sent[-1] and sent[0] == ""
+    assert "📺 Receitas da Vó" in client.get(url).text and last_used() == mine != other
     assert url == "/conferir/live-teste--02" and (folder / "cortes" / "01" / "resultado.json").exists()
     home = client.get("/").text
     assert "Novo vídeo desta live" in home and "outro boss" in home and "📱" in home
@@ -177,7 +184,7 @@ def test_varios_shorts_de_uma_vez(tmp_path, monkeypatch):
         (folder / "project.json").write_text(json.dumps({"video_path": str(video)}))
         return folder, [Candidate(f"c{i}", start, start + 4, 1.0 - i / 10, []) for i, start in enumerate((2, 10, 20))]
 
-    def fake_plan(output, candidates, brief, avoid, target, aspect, progress=None, sheet=None):
+    def fake_plan(output, candidates, brief, avoid, target, aspect, progress=None, sheet=None, channel=""):
         c = candidates[0]
         items = [dict(id=c.id, start=c.start, end=c.end, accepted=True, reason="ok", confidence=1, kind="luta",
                       transition="corte", chapter=f"Momento {c.id}", focus=0.5)]

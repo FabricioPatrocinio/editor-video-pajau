@@ -18,6 +18,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from ..channel import channel_prompt, channels, get_channel, last_used, refresh, remember, remove_channel, save_channel
 from ..ai.style import load_style, save_style_text
 from ..export.covers import COLORS, FONT_NAMES, FONTS, load_covers, restyle_cover, use_scene
 from ..export.shorts import CORNERS, camera_moment, camera_timeline, load_settings, preview_frame, save_settings, video_size, with_camera
@@ -73,7 +74,47 @@ def home(request: Request, live: str = "", repetir: int = 0):
             chosen = None
     return page(request, "pedido.html", step=1, lives=previous_lives(), chosen=chosen,
                 past=past_requests(logic.OUTPUT_DIR), repeat=bool(repetir), style=load_style()["estilo"],
-                short=load_settings(), DURATION=DURATION, CORNERS=CORNERS)
+                short=load_settings(), DURATION=DURATION, CORNERS=CORNERS, **_channel_context(last_used()))
+
+
+def _channel_context(selected: str, panel: str = "", **extra) -> dict:
+    """"Para qual canal?". Sem nenhum cadastrado, o cadastro já aparece aberto (com "Meu estilo", que costuma ser isso)."""
+    known, channel = channels(), get_channel(selected)
+    panel = panel or ("" if known else "novo")
+    typed = {"who": channel["arroba"] or channel["endereco"] or channel["nome"], "about": channel["sobre"]} \
+        if panel == "editar" else {"who": "", "about": "" if known else load_style()["estilo"]}
+    return {"channels": known, "channel": channel, "panel": panel, **typed, **extra}
+
+
+def _channel_box(request: Request, **context) -> HTMLResponse:
+    return templates.TemplateResponse(request, "_canal.html", context)
+
+
+@app.get("/canais", response_class=HTMLResponse)
+def choose_channel(request: Request, canal: str = "", painel: str = ""):
+    return _channel_box(request, **_channel_context(canal, painel))
+
+
+@app.post("/canais", response_class=HTMLResponse)
+def set_channel(request: Request, canal_id: str = Form(""), canal: str = Form(""), canal_quem: str = Form(""),
+                canal_sobre: str = Form("")):
+    first = not channels()
+    try:
+        saved = save_channel(canal_quem, canal_sobre, canal_id)
+    except RuntimeError as error:
+        return _channel_box(request, **_channel_context(canal_id or canal, "editar" if canal_id else "novo",
+                                                        who=canal_quem, about=canal_sobre, error=str(error)))
+    style = load_style()["estilo"]
+    moved = first and bool(style) and style == canal_sobre.strip()
+    if moved:  # o texto virou a descrição deste canal: deixar em "Meu estilo" valeria para os outros também
+        save_style_text("")
+    return _channel_box(request, **_channel_context(saved["id"]), moved=moved)
+
+
+@app.post("/canais/remover", response_class=HTMLResponse)
+def delete_channel(request: Request, canal_id: str = Form("")):
+    remove_channel(canal_id)
+    return _channel_box(request, **_channel_context(""))
 
 
 @app.post("/escolher-arquivo")
@@ -206,7 +247,9 @@ async def analyze(request: Request):
              "count": max(1, min(5, int(form.get("quantidade") or 1))) if aspect == "9:16" else 1,
              "request": form.get("pedido", "").strip(), "game": form.get("jogo", ""), "avoid": form.get("ignorar", ""),
              "skip": parse_intervals(form.get("pular", "")), "shorts": shorts,
-             "whole": form.get("inteiro") == "on", "reuse_map": form.get("refazer_mapa") != "on"}
+             "whole": form.get("inteiro") == "on", "reuse_map": form.get("refazer_mapa") != "on",
+             "channel": get_channel(form.get("canal", ""))}
+    remember(draft["channel"]["id"])
 
     def read(job: jobs.Job) -> str:
         from ..ai.config import check_ai_ready
@@ -217,7 +260,9 @@ async def analyze(request: Request):
         problem = check_ai_ready()
         if problem:
             raise RuntimeError(problem)
-        sheet, _ = intent.read_request(draft["request"], draft["avoid"], load_style()["estilo"])
+        draft["channel"] = refresh(draft["channel"]["id"])
+        style = "\n".join(t for t in (load_style()["estilo"], draft["channel"]["sobre"]) if t)
+        sheet, _ = intent.read_request(draft["request"], draft["avoid"], style)
         sheet["inteiro"] = sheet["inteiro"] or draft["whole"]
         draft["sheet"] = sheet
         from ..download.youtube import probe_video
@@ -291,7 +336,8 @@ def _start_analysis(draft: dict) -> str:
     for field, name in (("legenda", "subtitles"), ("zoom_reacoes", "punch")):
         if sheet[field]:
             shorts[name] = sheet[field] == "sim"
-    tags = chips(sheet, aspect, target, count)
+    channel = draft["channel"]
+    tags = chips(sheet, aspect, target, count) + ([f"📺 {channel['nome']}"] if channel["id"] else [])
 
     def work(job: jobs.Job) -> str:
         from datetime import datetime
@@ -300,6 +346,8 @@ def _start_analysis(draft: dict) -> str:
         # Sem cortes no meio não há momento para escolher: o aviso de Short ("comece direto na ação") só atrapalha.
         brief = briefing(game, request_text, "16:9" if sheet["inteiro"] else aspect, duration)
         wishes = f" {for_planner(sheet)}".rstrip()  # o mapa também precisa achar o começo e o fim pedidos
+        if channel["sobre"]:
+            wishes += f" (Só contexto, o pedido vence: o vídeo é para um canal assim: {channel['sobre']})"
         if count > 1:
             brief += (f" Quero {count} Shorts diferentes desta live: marque usar=true em exatamente {count} momentos "
                       f"fortes e independentes, cada um de até {target:.0f} s e que se entenda sozinho. Se o pedido "
@@ -315,8 +363,9 @@ def _start_analysis(draft: dict) -> str:
             output, candidates = find_candidates(source, target * count, skip, progress=report)
             candidates = sorted(candidates, key=lambda c: c.score, reverse=True)
         live = Path(output).resolve()
-        info = {"pedido": request_text, "jogo": game, "aspect": aspect, "duracao": duration}
+        info = {"pedido": request_text, "jogo": game, "aspect": aspect, "duracao": duration, "canal": channel["id"]}
         extra = {"aspect": aspect, "duration": duration, "shorts": shorts, "sheet": sheet, "chips": tags,
+                 "channel": channel_prompt(channel, aspect),
                  "warning": " ".join(w for w in (sheet.get("aviso", "").replace("⚠️ ", ""), muted_warning(live)) if w)}
         if count == 1:
             folder = _make_cut(live, candidates, brief, avoid, target, info, extra,
@@ -356,7 +405,7 @@ def _make_cut(live: Path, candidates: list, brief: str, avoid: str, target: floa
     (folder / "candidates.json").write_text(json.dumps([asdict(c) for c in candidates], ensure_ascii=False),
                                             encoding="utf-8")
     plan = plan_with_ai(folder, candidates, brief, avoid, target, info["aspect"], progress=progress,
-                        sheet=extra["sheet"])
+                        sheet=extra["sheet"], channel=extra["channel"])
     if not plan.items:
         shutil.rmtree(folder, ignore_errors=True)
         raise RuntimeError(f"A IA não escolheu nenhum trecho. {plan.summary}")
@@ -553,7 +602,8 @@ def export_cut(folder: Path, report) -> None:
                        fade_out=1.5 if review.get("whole") else 0.0)
     write_publication(folder, review.get("publication") or {}, items, aspect)
     report(0.9, "A IA está escolhendo as capas…")
-    make_publication_covers(folder, review.get("publication") or {}, items, aspect, notes)
+    make_publication_covers(folder, review.get("publication") or {}, items, aspect, notes,
+                            get_channel(logic.asked_info(folder).get("canal", ""))["sobre"])
     report(0.98, "Finalizando…")
     (folder / "resultado.json").write_text(json.dumps({"video": str(path), "notes": notes}, ensure_ascii=False),
                                            encoding="utf-8")

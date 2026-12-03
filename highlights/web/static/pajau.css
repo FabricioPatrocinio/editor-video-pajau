@@ -41,7 +41,9 @@ body { background: var(--pj-bg); color: #e8ebf1; font-family: "Inter", system-ui
 .drop .big { font-size: 2rem; }
 .btn-pick { border: 2px dashed #334; background: #12151c; color: #fff; font-weight: 700; border-radius: 14px; padding: 1.1rem; }
 .btn-pick:hover { border-color: var(--pj-orange); background: rgba(249,115,22,.06); color: #fff; }
-.recent-videos { display: grid; gap: .35rem; }
+/* Dois vídeos e um pedaço do terceiro: dá para ver que tem mais, sem tomar a tela. */
+.recent-videos { display: grid; gap: .35rem; max-height: 178px; overflow-y: auto; padding-right: .4rem; overscroll-behavior: contain;
+                 scrollbar-width: thin; scrollbar-color: #4a5365 transparent; }
 .recent-video { display: flex; justify-content: space-between; align-items: center; gap: 1rem; text-align: left; background: #0f1218;
                 border: 1px solid var(--pj-line); border-radius: 10px; padding: .55rem .8rem; color: #cdd3de; width: 100%; min-width: 0; }
 .recent-video .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

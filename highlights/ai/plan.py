@@ -79,6 +79,7 @@ def _request_parts(
     target_duration: float,
     max_image_candidates: int,
     aspect: str = "16:9",
+    channel: str = "",
 ) -> list[Part]:
     """Parte fixa (candidatos + imagens) primeiro, parte que muda (estilo + briefing) por último.
 
@@ -123,9 +124,9 @@ def _request_parts(
         "duracao_alvo_segundos": round(target_duration),
         "formato": "Short vertical 9:16" if aspect == "9:16" else "vídeo horizontal 16:9",
     }
-    style = style_prompt()
-    if style:
-        parts.append(TextPart(style))
+    for context in (style_prompt(), channel):
+        if context:
+            parts.append(TextPart(context))
     parts.append(TextPart("Pedido do criador:\n" + json.dumps(request, ensure_ascii=False, indent=1)))
     return parts
 
@@ -182,10 +183,10 @@ def _items(raw_items: list[dict], candidates: list[Candidate], target_duration: 
 
 def prepare_request(
     candidates: Iterable[Candidate], briefing: str, target_duration: float, avoid: str, settings: AISettings,
-    aspect: str = "16:9",
+    aspect: str = "16:9", channel: str = "",
 ) -> tuple[list[Candidate], list[Part]]:
     ranked = sorted(candidates, key=lambda item: item.score, reverse=True)[: settings.max_candidates]
-    return ranked, _request_parts(ranked, briefing, avoid, target_duration, settings.max_image_candidates, aspect)
+    return ranked, _request_parts(ranked, briefing, avoid, target_duration, settings.max_image_candidates, aspect, channel)
 
 
 def plan_from_result(result: dict, ranked: list[Candidate], target_duration: float, provider: str, usage: str) -> ReviewPlan:
@@ -210,6 +211,7 @@ def build_review_plan(
     settings: AISettings | None = None,
     provider: AIProvider | None = None,
     aspect: str = "16:9",
+    channel: str = "",
 ) -> ReviewPlan:
     settings = settings or load_ai_settings()
     problem = check_ai_ready(settings)
@@ -217,7 +219,7 @@ def build_review_plan(
         raise RuntimeError(problem)
     usage_ledger.ensure_budget(settings.daily_limit_usd)
 
-    ranked, parts = prepare_request(candidates, briefing, target_duration, avoid, settings, aspect)
+    ranked, parts = prepare_request(candidates, briefing, target_duration, avoid, settings, aspect, channel)
     if not ranked:
         return ReviewPlan([], [], "Nenhum candidato para analisar.", settings.label, "")
 

@@ -1,0 +1,36 @@
+<div id="canal" class="mt-4">
+  <div class="label">Para qual canal? <span class="text-lowercase fw-normal">(opcional)</span></div>
+  {% if channels %}
+  <div class="d-flex flex-wrap gap-2 mb-2" role="radiogroup" aria-label="Para qual canal?">
+    {% for c in channels + [{"id": "", "nome": "Nenhum"}] %}
+    <input type="radio" class="btn-check" name="canal" id="canal-{{ c.id or 'nenhum' }}" value="{{ c.id }}" autocomplete="off" {% if c.id == channel.id %}checked{% endif %}
+           hx-get="/canais?canal={{ c.id }}" hx-trigger="change" hx-target="#canal" hx-swap="outerHTML" hx-params="none">
+    <label class="btn btn-ghost btn-sm text-truncate" for="canal-{{ c.id or 'nenhum' }}">{{ "📺 " if c.id }}{{ c.nome }}</label>
+    {% endfor %}
+    <button type="button" class="btn btn-link link btn-sm" hx-get="/canais?canal={{ channel.id }}&painel=novo" hx-target="#canal" hx-swap="outerHTML" hx-params="none">+ Outro canal</button>
+  </div>
+  {% endif %}
+  {% if panel %}
+  <div class="short-box" id="canal-painel">
+    <input type="hidden" name="canal_id" value="{{ channel.id if panel == 'editar' else '' }}">
+    <div class="row g-2">
+      <div class="col-md-5"><input class="form-control" name="canal_quem" value="{{ who }}" placeholder="@seucanal ou link" aria-label="@ ou link do canal"></div>
+      <div class="col-md-7"><input class="form-control" name="canal_sobre" maxlength="800" value="{{ about }}" placeholder="Do que ele é? Ex.: bosses de jogos de ação" aria-label="Do que é o canal"></div>
+    </div>
+    {% if error %}<div class="text-warning small mt-2" role="alert">⚠️ {{ error }}</div>{% endif %}
+    <small class="muted d-block mt-2">Os títulos, a descrição e a capa passam a combinar com ele. Leio só o que é público, sem login. Canal novo, sem @? Escreva só um nome.</small>
+    <div class="d-flex align-items-center gap-3 mt-2">
+      <button type="button" class="btn btn-ghost btn-sm" id="salvar-canal" hx-post="/canais" hx-include="#canal" hx-params="canal,canal_id,canal_quem,canal_sobre" hx-target="#canal" hx-swap="outerHTML" hx-disabled-elt="this">Salvar canal</button>
+      {% if channels %}<button type="button" class="btn btn-sm btn-link link p-0" hx-get="/canais?canal={{ channel.id }}" hx-target="#canal" hx-swap="outerHTML" hx-params="none">Cancelar</button>{% endif %}
+      {% if panel == "editar" %}<button type="button" class="btn btn-sm btn-link link p-0 ms-auto" hx-post="/canais/remover" hx-include="#canal" hx-params="canal_id" hx-confirm="Remover {{ channel.nome }} daqui? Nada muda no YouTube." hx-target="#canal" hx-swap="outerHTML">Remover</button>{% endif %}
+    </div>
+  </div>
+  {% elif channel.id %}
+  <small class="muted d-block">
+    {% if channel.endereco %}{{ channel.arroba }} · {{ channel.inscritos }} inscritos · li {{ channel.shorts|length }} Shorts e {{ channel.videos|length }} vídeos{% else %}Sem o @, uso só o que você disse dele{% endif %}
+    · <button type="button" class="btn btn-sm btn-link link p-0 align-baseline" hx-get="/canais?canal={{ channel.id }}&painel=editar" hx-target="#canal" hx-swap="outerHTML" hx-params="none">editar</button>
+    {% if channel.sobre %}<span class="d-block text-truncate" title="{{ channel.sobre }}">{{ channel.sobre }}</span>{% endif %}
+  </small>
+  {% endif %}
+</div>
+{% if moved %}<textarea class="form-control" name="estilo" id="estilo" rows="2" hx-swap-oob="true" placeholder="Ex.: cortes secos, manter a reação depois da vitória"></textarea>{% endif %}

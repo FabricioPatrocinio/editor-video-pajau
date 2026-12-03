@@ -15,6 +15,8 @@
   <div id="escolhido" class="chosen-file mb-2 d-none"></div>
   {% if chosen and chosen.has_map %}<small class="muted d-block mb-3">♻️ Este vídeo já foi analisado: fazer outro a partir dele sai bem mais barato.</small>{% endif %}
 
+  {% include "_canal.html" %}
+
   <div class="d-flex justify-content-between align-items-end mt-4 mb-2">
     <div class="label mb-0">O que você quer?</div>
     {% if past %}<button type="button" class="btn btn-ghost btn-sm" id="abrir-historico" aria-expanded="false" aria-controls="historico">🕘 Histórico ({{ past|length }})</button>{% endif %}
@@ -102,8 +104,8 @@
     <input class="form-control mb-3" name="ignorar" placeholder="Ex.: tentativas que falharam, menus, leitura de chat">
     <div class="label">Pular estes tempos da live</div>
     <input class="form-control mb-3" name="pular" placeholder="Ex.: 0:00-10:00, 2:30:00-2:32:00">
-    <div class="label">Meu estilo <span class="text-lowercase fw-normal">(vale para todo vídeo)</span></div>
-    <textarea class="form-control" name="estilo" rows="2" placeholder="Ex.: canal de soulslike, cortes secos, manter a reação depois da vitória">{{ style }}</textarea>
+    <div class="label">Meu estilo <span class="text-lowercase fw-normal">(vale para todos os canais)</span></div>
+    <textarea class="form-control" name="estilo" id="estilo" rows="2" placeholder="Ex.: cortes secos, manter a reação depois da vitória">{{ style }}</textarea>
     <div class="form-check form-switch mt-3"><input class="form-check-input" type="checkbox" name="refazer_mapa" id="refazer_mapa"><label class="form-check-label" for="refazer_mapa">Olhar a live inteira de novo, mesmo que ela já tenha sido mapeada (mais caro)</label></div>
   </details>
 

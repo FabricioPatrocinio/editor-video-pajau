@@ -311,10 +311,11 @@ def _refill(clean: list[dict], spare: list[dict], planned: float, target: float)
 
 
 def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid: str, target_duration: float,
-                 aspect: str = "16:9", progress: Progress = _no_progress, sheet: dict | None = None) -> ReviewPlan:
+                 aspect: str = "16:9", progress: Progress = _no_progress, sheet: dict | None = None,
+                 channel: str = "") -> ReviewPlan:
     """Plano da IA com as regras do pedido valendo à força (ver analysis/rules.py): o que é proibido é medido
     antes, vai para a IA evitar, e o que ainda sobrar é cortado do plano. `sheet` é a ficha do pedido (ai/intent.py);
-    sem ela (linha de comando), as regras saem das palavras do texto."""
+    sem ela (linha de comando), as regras saem das palavras do texto. `channel` é o canal em texto (channel_prompt)."""
     from .ai import intent
     from .ai.config import env_flag
     from .analysis import rules as guard
@@ -342,7 +343,7 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
     proven, _ = prove(guard.feats(output, [(c.start, c.end) for c in candidates]), briefing)
     progress(0.5, "A IA está montando o vídeo…")
     plan = build_review_plan(candidates, f"{asked}\nfeitos_comprovados: {', '.join(sorted(proven)) or 'nenhum'}",
-                             target_duration, avoid=avoid, aspect=aspect)
+                             target_duration, avoid=avoid, aspect=aspect, channel=channel)
     if whole and plan.items:
         only = max(plan.items, key=lambda item: item.end - item.start)
         start, end = min(i.start for i in plan.items), max(i.end for i in plan.items)
@@ -521,7 +522,7 @@ def write_publication(output: Path, publication: dict, items: list[dict], aspect
 
 
 def make_publication_covers(output: Path, publication: dict, items: list[dict], aspect: str,
-                            notes: list[str] | None = None) -> list[dict]:
+                            notes: list[str] | None = None, about: str = "") -> list[dict]:
     """3 capas. A IA escolhe as cenas olhando as 12 mais fortes (uma imagem só, ~2 mil tokens);
     desligue com PAJAU_CAPA_IA=false. Sem IA, usa as ideias de capa que vieram no plano."""
     from .ai.config import env_flag
@@ -535,7 +536,8 @@ def make_publication_covers(output: Path, publication: dict, items: list[dict], 
             if scenes:
                 from .ai.covers_ai import pick_covers
                 titles = (publication or {}).get("titles") or []
-                picked, usage = pick_covers(scenes, folder / "cenas", titles[0] if titles else "", aspect,
+                context = (titles[0] if titles else "gameplay") + (f"\nCanal: {about[:300]}" if about else "")
+                picked, usage = pick_covers(scenes, folder / "cenas", context, aspect,
                                             (publication or {}).get("feitos"))
                 if picked:
                     ideas = picked

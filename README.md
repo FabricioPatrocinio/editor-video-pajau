@@ -68,6 +68,8 @@ Você **não precisa de chave nem de créditos**. O Pajau usa o **Claude Code** 
 
 Dois cliques no `Pajau.bat` (ou `make pajau` no Linux/Mac). O navegador abre sozinho; se não abrir, acesse http://127.0.0.1:7860.
 
+**Seus canais (opcional)** · diga o @ de cada canal e do que ele é, uma vez só. Em cada vídeo você escolhe para qual é (o último já vem marcado), e títulos, descrição e capa passam a combinar com ele. O Pajau lê só o que é público no YouTube, sem login, e guarda no seu PC. Canal novo, sem @, também serve: basta um nome e a descrição.
+
 **1. Pedido** · escolha o vídeo no PC (ele é lido onde está, sem copiar), diga o que quer e veja na hora como o Short fica. A sua câmera é achada sozinha, mesmo que ela suma ou mude de canto no meio.
 
 ![Pedido](docs/img/1-pedido.jpg)
