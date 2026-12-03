@@ -5,13 +5,15 @@ from __future__ import annotations
 import configparser
 import os
 import platform
+import re
 import shutil
 import subprocess
 from datetime import datetime
 from pathlib import Path
 
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".webm", ".flv"}
-MIN_SIZE = 50 * 1024 * 1024  # menos que isso não é live
+MIN_SIZE = 10 * 1024 * 1024  # menos que isso quase nunca é gravação
+MADE_HERE = re.compile(r"video-final-\d{6}")  # vídeo que o próprio Pajau gerou: não é para editar de novo
 
 
 def windows_path_on_linux(path: str) -> str:
@@ -71,6 +73,10 @@ def video_folders() -> list[Path]:
     return result
 
 
+def size_text(size: int) -> str:
+    return f"{size / 1e9:.1f} GB".replace(".", ",") if size >= 1e9 else f"{size / 1e6:.0f} MB"
+
+
 def recent_videos(limit: int = 6) -> list[dict]:
     """Os vídeos grandes mais novos das pastas do OBS e de vídeos (só olha o primeiro nível de cada pasta)."""
     found = {}
@@ -81,12 +87,12 @@ def recent_videos(limit: int = 6) -> list[dict]:
             continue
         for path in entries:
             try:
-                if path.suffix.lower() in VIDEO_EXTENSIONS and path.is_file() and path.stat().st_size >= MIN_SIZE:
+                if path.suffix.lower() in VIDEO_EXTENSIONS and not MADE_HERE.match(path.name) and path.is_file() and path.stat().st_size >= MIN_SIZE:
                     found[path.resolve()] = path
             except OSError:
                 continue
     videos = sorted(found.values(), key=lambda p: p.stat().st_mtime, reverse=True)[:limit]
-    return [{"path": str(p), "name": p.name, "where": _where(p), "size": f"{p.stat().st_size / 1e9:.1f} GB",
+    return [{"path": str(p), "name": p.name, "where": _where(p), "size": size_text(p.stat().st_size),
              "when": datetime.fromtimestamp(p.stat().st_mtime).strftime("%d/%m %H:%M")} for p in videos]
 
 
@@ -95,6 +101,11 @@ def _where(path: Path) -> str:
     if str(path).startswith("/mnt/"):
         return f"no Windows · {path.parent.name}"
     return "pasta pessoal" if path.parent == Path.home() else path.parent.name
+
+
+def can_choose() -> bool:
+    """Dá para abrir a janela "Abrir arquivo"? No Linux depende do zenity ou do kdialog."""
+    return platform.system() in ("Windows", "Darwin") or bool(shutil.which("zenity") or shutil.which("kdialog"))
 
 
 def choose_file() -> str:

@@ -138,16 +138,25 @@ def _readable(brief: str) -> str:
     return text or (re.search(r"Tipo de vídeo: ([^.]*)", brief or "") or [None, ""])[1]
 
 
+def asked_info(folder: Path) -> dict:
+    try:
+        return json.loads((folder / "pedido.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def asked_text(folder: Path) -> str:
+    """O pedido deste vídeo, exatamente como a pessoa escreveu."""
+    return str(asked_info(folder).get("pedido", "")).strip()
+
+
 def _cut_info(folder: Path) -> dict:
     when = datetime.fromtimestamp((folder / "ia-plan.json").stat().st_mtime)
-    try:
-        asked = json.loads((folder / "pedido.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        asked = {}
+    asked = asked_info(folder)
     label = asked.get("pedido") or _readable(json.loads((folder / "ia-plan.json").read_text(encoding="utf-8"))
                                              .get("briefing", ""))
     aspect = asked.get("aspect") or load_review(folder).get("aspect", "16:9")
-    return {"name": web_name(folder), "label": (label.strip() or "Melhores momentos")[:70],
+    return {"name": web_name(folder), "label": label.strip() or "Melhores momentos",
             "icon": "📱" if aspect == "9:16" else "🖥️", "when": when.strftime("%d/%m %H:%M"), "sort": when}
 
 
@@ -190,7 +199,7 @@ def load_review(folder: Path) -> dict:
               "hook": (plan.get("publication") or {}).get("hook", ""),
               "summary": plan.get("summary", ""), "usage": plan.get("usage", ""),
               "publication": plan.get("publication") or {}, "removed": plan.get("removidos") or [],
-              "warnings": plan.get("avisos") or []}
+              "warnings": plan.get("avisos") or [], "montage": plan.get("montagem") or [], "chips": []}
     save_review(folder, review)
     return review
 

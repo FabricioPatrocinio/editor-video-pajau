@@ -4,6 +4,7 @@ import subprocess
 import pytest
 from fastapi.testclient import TestClient
 
+from highlights.ai import intent
 from highlights.web import app as web
 from highlights.web import logic
 
@@ -29,14 +30,15 @@ def project(tmp_path, monkeypatch):
 
 def test_pagina_inicial_abre():
     page = TestClient(web.app).get("/")
-    assert page.status_code == 200 and "Analisar a live" in page.text
+    assert page.status_code == 200 and "Analisar o vídeo" in page.text
 
 
 def test_escolher_video_nao_copia_nada(tmp_path, monkeypatch):
     from highlights.web import files
+    monkeypatch.setattr(files, "can_choose", lambda: True)
     monkeypatch.setattr(files, "choose_file", lambda: "/videos/minha live.mkv")
     answer = TestClient(web.app).post("/escolher-arquivo").json()
-    assert answer == {"caminho": "/videos/minha live.mkv", "nome": "minha live.mkv"}
+    assert answer == {"caminho": "/videos/minha live.mkv", "sem_janela": False}
     video = tmp_path / "gravacao.mp4"
     video.write_bytes(b"x" * 10)
     monkeypatch.setattr(files, "MIN_SIZE", 1)
@@ -92,6 +94,8 @@ def test_fluxo_completo_pedido_conferir_gerar_pronto(tmp_path, monkeypatch):
     monkeypatch.setenv("PAJAU_MODO", "picos")
     monkeypatch.setattr("highlights.ai.config.check_ai_ready", lambda *a: "")
     monkeypatch.setattr(web, "save_settings", lambda s: s)
+    monkeypatch.setattr(web, "SHORT_SOURCE", 0)
+    monkeypatch.setattr(intent, "read_request", lambda *a: (intent.clean({}), ""))
     video = tmp_path / "live.mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=10", "-f", "lavfi",
                     "-i", "sine", "-t", "20", str(video)], check=True)
@@ -103,7 +107,10 @@ def test_fluxo_completo_pedido_conferir_gerar_pronto(tmp_path, monkeypatch):
         progress(0.5, "lendo")
         return folder, []
 
-    def fake_plan(output, candidates, brief, avoid, target, aspect, progress=None):
+    sent = []
+
+    def fake_plan(output, candidates, brief, avoid, target, aspect, progress=None, sheet=None, channel=""):
+        sent.append(channel)
         items = [dict(id="x", start=1.0, end=5.0, accepted=True, reason="ok", confidence=1, kind="luta",
                       transition="corte", chapter="Luta", focus=0.5)]
         (output / "ia-plan.json").write_text(json.dumps({"summary": "Resumo.", "approved": items,
@@ -122,7 +129,10 @@ def test_fluxo_completo_pedido_conferir_gerar_pronto(tmp_path, monkeypatch):
                 break
             time.sleep(0.1)
         assert not job.error, job.error
-        return job.result_url
+        return finish_url(job.result_url)
+
+    def finish_url(url):  # depois de ler o pedido, a análise é outra tarefa
+        return finish(SimpleNamespace(status_code=303, headers={"location": url})) if url.startswith("/progresso/") else url
 
     url = finish(client.post("/analisar", data={"caminho": str(video), "formato": "16:9", "duracao": "1",
                                                 "pedido": "tudo"}, follow_redirects=False))
@@ -132,12 +142,16 @@ def test_fluxo_completo_pedido_conferir_gerar_pronto(tmp_path, monkeypatch):
     assert url == "/pronto/live-teste--01" and "Baixar vídeo" in page.text and "capa-1.jpg" in page.text
 
     # Segundo vídeo da mesma live: vira o corte 02, sem apagar o 01.
-    url = finish(client.post("/analisar", data={"caminho": str(video), "formato": "9:16", "duracao": "30",
+    from highlights.channel import last_used, save_channel
+    mine, other = save_channel("Receitas da Vó", "Receitas fáceis")["id"], save_channel("Outro", "Carros")["id"]
+    url = finish(client.post("/analisar", data={"caminho": str(video), "formato": "9:16", "duracao": "30", "canal": mine,
                                                 "pedido": "outro boss"}, follow_redirects=False))
+    assert "Receitas fáceis" in sent[-1] and "Carros" not in sent[-1] and sent[0] == ""
+    assert "📺 Receitas da Vó" in client.get(url).text and last_used() == mine != other
     assert url == "/conferir/live-teste--02" and (folder / "cortes" / "01" / "resultado.json").exists()
     home = client.get("/").text
     assert "Novo vídeo desta live" in home and "outro boss" in home and "📱" in home
-    assert "♻️" in client.get("/?live=live-teste").text
+    assert f'value="{video}"' in client.get("/?live=live-teste").text
 
 
 def test_nomes_de_corte_nao_saem_da_pasta(project):
@@ -158,6 +172,8 @@ def test_varios_shorts_de_uma_vez(tmp_path, monkeypatch):
     monkeypatch.setenv("PAJAU_MODO", "picos")
     monkeypatch.setattr("highlights.ai.config.check_ai_ready", lambda *a: "")
     monkeypatch.setattr(web, "save_settings", lambda s: s)
+    monkeypatch.setattr(web, "SHORT_SOURCE", 0)
+    monkeypatch.setattr(intent, "read_request", lambda *a: (intent.clean({}), ""))
     video = tmp_path / "live.mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=10", "-f", "lavfi",
                     "-i", "sine", "-t", "30", str(video)], check=True)
@@ -168,7 +184,7 @@ def test_varios_shorts_de_uma_vez(tmp_path, monkeypatch):
         (folder / "project.json").write_text(json.dumps({"video_path": str(video)}))
         return folder, [Candidate(f"c{i}", start, start + 4, 1.0 - i / 10, []) for i, start in enumerate((2, 10, 20))]
 
-    def fake_plan(output, candidates, brief, avoid, target, aspect, progress=None):
+    def fake_plan(output, candidates, brief, avoid, target, aspect, progress=None, sheet=None, channel=""):
         c = candidates[0]
         items = [dict(id=c.id, start=c.start, end=c.end, accepted=True, reason="ok", confidence=1, kind="luta",
                       transition="corte", chapter=f"Momento {c.id}", focus=0.5)]
@@ -187,7 +203,8 @@ def test_varios_shorts_de_uma_vez(tmp_path, monkeypatch):
                 break
             time.sleep(0.1)
         assert not job.error, job.error
-        return job.result_url
+        url = job.result_url
+        return finish(SimpleNamespace(headers={"location": url})) if url.startswith("/progresso/") else url
 
     url = finish(client.post("/analisar", data={"caminho": str(video), "formato": "9:16", "duracao": "4",
                                                 "quantidade": "3", "pedido": "bosses"}, follow_redirects=False))
@@ -225,3 +242,41 @@ def test_previa_do_short_e_vertical(project):
     size = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
                            "-of", "csv=p=0", str(clip)], capture_output=True, text=True).stdout.strip()
     assert size == "540,960"
+
+
+def test_tamanho_da_camera_muda_no_conferir_com_foto_na_hora(project, monkeypatch):
+    monkeypatch.setattr(web, "save_settings", lambda s: s)
+    review = logic.load_review(project)
+    review.update(aspect="9:16", shorts={"layout": "camera", "corner": "inferior direito", "follow": False})
+    logic.save_review(project, review)
+    answer = TestClient(web.app).post("/conferir/minha-live/trecho/0/camera", data={"altura": "90"})
+    assert answer.status_code == 200 and "camera.jpg" in answer.text and "Ver em vídeo" in answer.text
+    assert logic.load_review(project)["shorts"]["camera_height"] == 55
+
+
+def test_video_ja_gerado_nao_vira_gravacao(tmp_path, monkeypatch):
+    from highlights.web import files
+    for name in ("video-final-083625.mp4", "video-final-083625 (1).mp4", "original.mp4"):
+        (tmp_path / name).write_bytes(b"x" * 10)
+    monkeypatch.setattr(files, "MIN_SIZE", 1)
+    monkeypatch.setattr(files, "video_folders", lambda: [tmp_path])
+    assert [v["name"] for v in files.recent_videos()] == ["original.mp4"]
+    short = tmp_path / "short.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=360x640:rate=5", "-t", "2",
+                    str(short)], check=True)
+    answer = TestClient(web.app).post("/previa-short", data={"caminho": str(short), "layout": "camera"})
+    assert "já é vertical" in answer.text
+
+
+def test_video_escolhido_aparece_com_imagem_e_sem_caminho(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    video = tmp_path / "minha live.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=5", "-t", "6",
+                    str(video)], check=True)
+    client = TestClient(web.app)
+    card = client.post("/video-escolhido", data={"caminho": str(video)}).text
+    assert "minha live.mp4" in card and "0:06" in card and str(tmp_path) not in card and "video-escolhido.jpg" in card
+    assert client.get("/video-escolhido.jpg").status_code == 200
+    assert "Não consegui abrir" in client.post("/video-escolhido", data={"caminho": str(tmp_path / "nada.mp4")}).text
+    monkeypatch.setattr("highlights.analysis.camera.cameras_for", lambda path: [{}, {}])
+    assert client.post("/procurar-camera", data={"caminho": str(video)}).json() == {"cameras": 2}

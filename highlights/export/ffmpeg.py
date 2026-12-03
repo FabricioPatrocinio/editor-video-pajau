@@ -16,9 +16,9 @@ def _ffmpeg() -> str:
 
 def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspect: str = "16:9", mode: str = "precise",
                 focuses: list[float] | None = None, shorts: dict | None = None, notes: list[str] | None = None,
-                progress=None, hook: str = "") -> list[Path]:
+                progress=None, hook: str = "", fade_out: float = 0.0) -> list[Path]:
     """Corta cada trecho. No 9:16 aplica o layout do Short e, se ligada, a legenda. Áudio sempre normalizado."""
-    from .shorts import (_clean, caption_top, copy_fonts, punch_filter, reaction_peaks, subtitles_ass, track_action,
+    from .shorts import (_clean, camera_timeline, caption_top, copy_fonts, punch_filter, reaction_peaks, subtitles_ass, track_action,
                          vertical_graph, video_size)
 
     output_dir = Path(output_dir).resolve()
@@ -53,7 +53,7 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
                 if progress:
                     progress(index - 1, len(cuts), "Seguindo a ação")
                 track = track_action(video, cut.start, cut.end, focus)
-            graph = vertical_graph(width, height, shorts, focus, track)
+            graph = vertical_graph(width, height, shorts, focus, track, camera_timeline(video, cut.start, cut.end, shorts))
             if shorts.get("punch"):
                 punch = punch_filter(reaction_peaks(video, cut.start, cut.end))
                 if punch:
@@ -77,8 +77,11 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
             copy_fonts(output_dir)
             graph = graph[:-3] + f"[raw];[raw]ass={name}:fontsdir=.[v]"
 
+        sound = "loudnorm=I=-14:TP=-1.5:LRA=11"
+        if fade_out and index == len(cuts):  # música cortada seco no fim fica estranha: some devagar
+            sound += f",afade=t=out:st={max(0.0, cut.duration - fade_out):.2f}:d={fade_out:.2f}"
         command += ["-filter_complex", graph, "-map", "[v]", "-map", "0:a?",
-                    "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-ar", "48000",
+                    "-af", sound, "-ar", "48000",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-c:a", "aac", "-b:a", "160k",
                     # Mantém o fps da gravação (60 do OBS continua 60); acima de 60, limita em 60.
                     "-fpsmax", "60", "-movflags", "+faststart", str(path)]

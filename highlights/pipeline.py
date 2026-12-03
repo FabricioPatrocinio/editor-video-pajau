@@ -12,7 +12,7 @@ import json
 import shutil
 import os
 import time
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -128,11 +128,13 @@ def find_segments_with_map(
     ignore_intervals: list[list[float]] | None = None,
     progress: Progress = _no_progress,
     reuse_map: bool = True,
+    whole: bool = False,
 ) -> tuple[Path, list[Candidate], str]:
     """Etapa 1 (mapa da live) + preparação da etapa 2 (zoom e fala nos trechos escolhidos).
 
     Se a live já foi mapeada (mapa.json), a IA escolhe pelo índice em texto, sem olhar as fotos de novo.
-    Se o índice não tiver o que foi pedido, olha a live inteira como da primeira vez."""
+    Se o índice não tiver o que foi pedido, olha a live inteira como da primeira vez.
+    whole (sem cortes no meio): não precisa de mapa, o único trecho é o vídeo todo."""
     from .ai.plan import build_live_map
     from .analysis.audio import extract_mono_audio
     from .analysis.frames import sample_frames
@@ -160,7 +162,14 @@ def find_segments_with_map(
     interval = float(os.getenv("PAJAU_MAPA_SEGUNDOS", "20") or 20)
     index_file = output / "mapa.json"
     live_map = None
-    if reuse_map and index_file.exists():
+    if whole:
+        low, high = 0.0, duration
+        for start, end in sorted(ignore_intervals or []):  # "pular" só vale nas pontas
+            low = end if start <= low < end else low
+        for start, end in sorted(ignore_intervals or [], reverse=True):
+            high = start if start < high <= end + 1 else high
+        live_map, usage_text = {"segmentos": []}, "sem mapa (vídeo sem cortes no meio)"
+    elif reuse_map and index_file.exists():
         from .ai.plan import build_map_from_index
         progress(0.15, "Live já mapeada: a IA escolhe pelo índice, sem olhar as fotos de novo...")
         index = json.loads(index_file.read_text(encoding="utf-8"))
@@ -180,7 +189,7 @@ def find_segments_with_map(
         live_map, usage_text = build_live_map(frames, output / "mapa-folhas", briefing, avoid, target_duration)
         index_file.write_text(json.dumps(live_map, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    chosen = []
+    chosen = [(low, high, "O vídeo inteiro, já pronto")] if whole and high - low >= 5 else []
     for raw in live_map.get("segmentos", []):
         if not raw.get("usar"):
             continue
@@ -239,32 +248,53 @@ def muted_warning(output: Path) -> str:
 
 
 def _inspect(output: Path, clean: list[dict], spare: list[dict], avoid: str, briefing: str, plan: ReviewPlan,
-             warnings: list[str]) -> tuple[list[dict], list[dict]]:
-    """O fiscal (ai/check.py): olha os trechos escolhidos e as reservas a 4 fotos por segundo e corta o proibido."""
+             warnings: list[str], ranges: list[tuple[float, float, str]], limits: dict[str, float], aspect: str,
+             target: float, rules: bool, keep_order: bool, asked_start: bool, allowed: set[str]) -> tuple[list[dict], list[dict]]:
+    """O fiscal (ai/check.py): corta o que é proibido e arruma a abertura e o final (montage.py).
+
+    Com regras e vídeo curto, olha tudo a 4 fotos por segundo. Senão, só a abertura, o final e outros começos."""
+    from . import montage
     from .ai import check
     from .analysis import rules as guard
+    from .export.shorts import reaction_peaks
     seconds = lambda items: sum(item["end"] - item["start"] for item in items)
-    if seconds(clean) > check.MAX_SECONDS:
+    full = rules and seconds(clean) <= check.MAX_SECONDS
+    if rules and not full:
         warnings.append("⚠️ Vídeo longo demais para a conferência quadro a quadro: confira se sobrou algo do Ignorar.")
-        return clean, spare
     checked = []  # reservas que cabem na conferência; as outras ficam de fora, para não oferecer trecho sem conferir
     for item in spare:
-        if seconds(clean) + seconds(checked) + item["end"] - item["start"] <= check.MAX_SECONDS:
+        if not full or seconds(clean) + seconds(checked) + item["end"] - item["start"] <= check.MAX_SECONDS:
             checked.append(item)
-    folder = output / "fiscal"
+    video, folder = video_path(output), output / "fiscal"
+    peaks = lambda start, end: reaction_peaks(video, start, end)
     try:
-        found, usage = check.find_violations(video_path(output), [(i["start"], i["end"]) for i in clean + checked],
-                                             avoid, briefing, folder)
+        seen, usage = check.inspect(video, montage.windows(clean, checked, limits, full, peaks), avoid, briefing, folder,
+                                    peaks)
     except Exception as error:
-        warnings.append(f"⚠️ A conferência quadro a quadro falhou ({error}): confira os trechos.")
+        if rules:
+            warnings.append(f"⚠️ A conferência quadro a quadro falhou ({error}): confira os trechos.")
         return clean, spare
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     warnings.append(f"Fiscal: {usage}")
-    ranges = [(f["de"] - 0.4, f["ate"] + 0.3, f["o_que"] if f["tipo"] == "outro" else f["tipo"]) for f in found]
-    clean, removed = guard.enforce(clean, ranges)
+    found = [(f["de"] - 0.4, f["ate"] + 0.3, f["o_que"] if f["tipo"] == "outro" else f["tipo"]) for f in seen["achados"]
+             if f["tipo"] not in allowed]
+    banned = ranges + found
+    # O final primeiro: a abertura conta as posições da lista que o fiscal viu, então guarda o trecho antes de mudar.
+    opening, ending = seen["abertura"], seen["final"]
+    chosen = (clean + checked)[opening["trecho"]] if opening else None
+    if ending:
+        clean, checked, note = montage.close_strong(clean, checked, ending, banned, limits, aspect, target, keep_order)
+        plan.montage += [note] * bool(note)
+    if opening:
+        place = next((i for i, item in enumerate(clean + checked)
+                      if (item["id"], item["start"]) == (chosen["id"], chosen["start"])), -1)
+        clean, checked, note = montage.open_strong(clean, checked, {**opening, "trecho": place}, banned, aspect, target,
+                                                   keep_order or (asked_start and aspect != "9:16"))
+        plan.montage += [note] * bool(note)
+    clean, removed = guard.enforce(clean, found)
     plan.removed += removed
-    return clean, guard.enforce(checked, ranges)[0]
+    return clean, guard.enforce(checked, found)[0]
 
 
 def _refill(clean: list[dict], spare: list[dict], planned: float, target: float) -> tuple[list[dict], list[dict]]:
@@ -275,46 +305,83 @@ def _refill(clean: list[dict], spare: list[dict], planned: float, target: float)
     while spare and clean and total() < 0.7 * planned and total() + spare[0]["end"] - spare[0]["start"] <= target * 1.05:
         item = spare.pop(0)
         place = next((i for i, other in enumerate(clean) if other["start"] > item["start"]), len(clean))
-        clean.insert(min(place, len(clean) - 1), item)
+        # Nem antes da abertura, nem depois do final.
+        clean.insert(min(max(place, 1), len(clean) - 1), item)
     return clean, spare
 
 
 def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid: str, target_duration: float,
-                 aspect: str = "16:9", progress: Progress = _no_progress) -> ReviewPlan:
+                 aspect: str = "16:9", progress: Progress = _no_progress, sheet: dict | None = None,
+                 channel: str = "") -> ReviewPlan:
     """Plano da IA com as regras do pedido valendo à força (ver analysis/rules.py): o que é proibido é medido
-    antes, vai para a IA evitar, e o que ainda sobrar é cortado do plano."""
+    antes, vai para a IA evitar, e o que ainda sobrar é cortado do plano. `sheet` é a ficha do pedido (ai/intent.py);
+    sem ela (linha de comando), as regras saem das palavras do texto. `channel` é o canal em texto (channel_prompt)."""
+    from .ai import intent
     from .ai.config import env_flag
     from .analysis import rules as guard
     started = time.monotonic()
-    rules = guard.wanted(avoid, briefing)
+    rules = guard.wanted(avoid, briefing) if sheet is None else set(sheet["proibir"])
+    keep_black = guard.asks_for_black(briefing) if sheet is None else sheet["manter_tela_preta"]
+    whole = bool(sheet and sheet["inteiro"])
+    avoid, asked = intent.full_avoid(avoid, sheet or {}), f"{briefing}\n{intent.for_planner(sheet or {})}".strip()
     ranges, warnings = [], []
+    if whole and (rules or avoid.strip()):
+        warnings.append("⚠️ Você pediu sem cortes no meio: o que era para ignorar só saiu se estava no começo ou no fim.")
     try:
-        ranges, warnings = guard.measure(
+        ranges, warnings = ([], warnings) if whole else guard.measure(
             output, video_path(output), [(c.start, c.end) for c in candidates], rules,
             lambda done, total: progress(0.5 * done / max(1, total),
                                          f"Medindo golpes e telas pretas: trecho {done + 1} de {total}"),
-            keep_black=guard.asks_for_black(briefing))
+            keep_black=keep_black)
     except Exception as error:
         warnings = [f"⚠️ Não consegui medir os trechos ({error}): confira golpes, mortes e telas pretas."]
     for candidate in candidates:
         candidate.forbidden = [{"de": round(a, 1), "ate": round(b, 1), "motivo": kind} for a, b, kind in ranges
                                if b > candidate.start and a < candidate.end]
+    from .honesty import clean_publication, prove
+    # Antes da escolha não se sabe quais trechos entram: só é feito comprovado o que vale para todos os candidatos.
+    proven, _ = prove(guard.feats(output, [(c.start, c.end) for c in candidates]), briefing)
     progress(0.5, "A IA está montando o vídeo…")
-    plan = build_review_plan(candidates, briefing, target_duration, avoid=avoid, aspect=aspect)
+    plan = build_review_plan(candidates, f"{asked}\nfeitos_comprovados: {', '.join(sorted(proven)) or 'nenhum'}",
+                             target_duration, avoid=avoid, aspect=aspect, channel=channel)
+    if whole and plan.items:
+        only = max(plan.items, key=lambda item: item.end - item.start)
+        start, end = min(i.start for i in plan.items), max(i.end for i in plan.items)
+        plan.items, plan.reserves = [replace(only, start=start, end=min(end, start + target_duration), transition="corte")], []
     planned = sum(item.end - item.start for item in plan.items)
     clean, plan.removed = guard.enforce([asdict(item) for item in plan.items], ranges)
     spare, _ = guard.enforce([asdict(item) for item in plan.reserves], ranges)
-    if clean and (rules or avoid.strip()) and env_flag("PAJAU_FISCAL", True):
-        progress(0.8, "O fiscal está conferindo os trechos, quadro a quadro…")
-        clean, spare = _inspect(output, clean, spare, avoid, briefing, plan, warnings)
+    if clean and not whole and env_flag("PAJAU_FISCAL", True):
+        progress(0.8, "O fiscal está conferindo os trechos, a abertura e o final…")
+        clean, spare = _inspect(output, clean, spare, avoid, asked, plan, warnings, ranges,
+                                {c.id: c.end for c in candidates}, aspect, target_duration,
+                                bool(rules or avoid.strip()), bool(sheet and sheet["ordem_da_live"]),
+                                bool(sheet and sheet["comeco"]),
+                                # Golpe e morte só saem se o pedido proíbe. Sem a ficha, na dúvida, o campo Ignorar decide.
+                                {"golpe sofrido", "morte"} - rules if sheet or not avoid.strip() else set())
     clean, spare = _refill(clean, spare, planned, target_duration)
     if plan.items and not clean:
         plan.summary = "Todos os trechos escolhidos tinham algo que o pedido manda ignorar. " + plan.summary
-    if aspect == "9:16":
-        from .export.transitions import lively
+    from .export.transitions import lively, only_allowed
+    if sheet and sheet["transicoes"]:
+        clean = only_allowed(clean, sheet["transicoes"])
+    elif aspect == "9:16":
         clean = lively(clean)
+    total = sum(item["end"] - item["start"] for item in clean)
+    if clean and sheet and not whole and sheet["duracao_segundos"] and total < 0.75 * target_duration:
+        warnings.append(f"⚠️ Ficou com {intent.length_text(total)} dos {intent.length_text(target_duration)} pedidos: não havia "
+                        "mais trechos bons que obedecessem ao pedido.")
     plan.items, plan.reserves = [PlanItem(**item) for item in clean], [PlanItem(**item) for item in spare]
     plan.warnings = warnings
+    used = [(c.start, c.end) for c in candidates if any(i.id == c.id for i in plan.items)]
+    proven, denied = prove(guard.feats(output, used), briefing)
+    plan.warnings += denied
+    plan.publication = clean_publication(
+        plan.publication, next((i.chapter for i in plan.items if i.chapter), "Melhores momentos"), proven)
+    if sheet and sheet["gancho"] == "nao":
+        plan.publication["hook"] = ""
+    elif sheet and sheet["gancho_texto"]:
+        plan.publication["hook"] = sheet["gancho_texto"]
     write_publication(output, plan.publication, [asdict(item) for item in plan.items], aspect)
     log_run(output, candidates, plan, briefing, avoid, target_duration, time.monotonic() - started)
     (output / "ia-plan.json").write_text(json.dumps({
@@ -329,6 +396,8 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
         "publication": plan.publication,
         "removidos": plan.removed,
         "avisos": plan.warnings,
+        "montagem": plan.montage,
+        "ficha": sheet,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
     return plan
 
@@ -338,7 +407,7 @@ def video_path(output: Path) -> str:
 
 
 def export_plan(output: Path, items: list[PlanItem] | list[dict], aspect: str, shorts: dict | None = None,
-                notes: list[str] | None = None, progress=None, hook: str = "") -> Path:
+                notes: list[str] | None = None, progress=None, hook: str = "", fade_out: float = 0.0) -> Path:
     from .export.ffmpeg import export_cuts
     from .export.transitions import join_with_transitions
 
@@ -355,7 +424,7 @@ def export_plan(output: Path, items: list[PlanItem] | list[dict], aspect: str, s
     focuses = [float(row.get("focus", 0.5)) for row in rows]
     clips_dir = output / f"clips-{stamp}"
     clips = export_cuts(project["video_path"], cuts, clips_dir, aspect, "precise",
-                        focuses=focuses, shorts=shorts, notes=notes, progress=progress, hook=hook)
+                        focuses=focuses, shorts=shorts, notes=notes, progress=progress, hook=hook, fade_out=fade_out)
     final = join_with_transitions(clips, [row.get("transition", "corte") for row in rows], output / f"video-final-{stamp}.mp4")
     # Os cortes soltos só servem para montar o vídeo final: apagar economiza o mesmo tanto de disco que o vídeo.
     shutil.rmtree(clips_dir, ignore_errors=True)
@@ -453,7 +522,7 @@ def write_publication(output: Path, publication: dict, items: list[dict], aspect
 
 
 def make_publication_covers(output: Path, publication: dict, items: list[dict], aspect: str,
-                            notes: list[str] | None = None) -> list[dict]:
+                            notes: list[str] | None = None, about: str = "") -> list[dict]:
     """3 capas. A IA escolhe as cenas olhando as 12 mais fortes (uma imagem só, ~2 mil tokens);
     desligue com PAJAU_CAPA_IA=false. Sem IA, usa as ideias de capa que vieram no plano."""
     from .ai.config import env_flag
@@ -467,7 +536,9 @@ def make_publication_covers(output: Path, publication: dict, items: list[dict], 
             if scenes:
                 from .ai.covers_ai import pick_covers
                 titles = (publication or {}).get("titles") or []
-                picked, usage = pick_covers(scenes, folder / "cenas", titles[0] if titles else "", aspect)
+                context = (titles[0] if titles else "gameplay") + (f"\nCanal: {about[:300]}" if about else "")
+                picked, usage = pick_covers(scenes, folder / "cenas", context, aspect,
+                                            (publication or {}).get("feitos"))
                 if picked:
                     ideas = picked
                     notes.append(f"Capas escolhidas pela IA · {usage}")

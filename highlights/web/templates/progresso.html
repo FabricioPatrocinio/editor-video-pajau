@@ -3,6 +3,7 @@
 <div class="pj-card mx-auto text-center" style="max-width: 560px">
   <div class="spinner-border mb-3 pj-spin"></div>
   <h4 class="fw-bold">{{ job.title }}…</h4>
+  {% if job.chips %}<div class="d-flex flex-wrap gap-2 justify-content-center my-3">{% for c in job.chips %}<span class="tag">{{ c }}</span>{% endfor %}</div>{% endif %}
   <p class="muted">Pode deixar esta aba aberta.</p>
   <div hx-get="/progresso/{{ job_id }}/estado" hx-trigger="load, every 1s" hx-swap="innerHTML">
     {% include "_progresso.html" %}

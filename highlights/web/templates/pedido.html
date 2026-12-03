@@ -4,21 +4,35 @@
   <h4 class="fw-bold mb-1">Que vídeo você quer?</h4>
   <p class="muted mb-4">A IA assiste por você e escolhe os melhores trechos. Você só confere.</p>
 
-  {% if chosen %}
-  <div class="reuse mb-3">
-    <div class="d-flex justify-content-between gap-2"><div>♻️ <b>Novo vídeo de:</b> {{ chosen.title }}</div><a class="link small text-nowrap" href="/">trocar</a></div>
-    {% if chosen.has_map %}<small class="muted">A live já foi mapeada: a IA escolhe pelos trechos já descritos, sem olhar a live inteira de novo. Bem mais barato.</small>{% endif %}
-    {% if not chosen.path %}<small class="text-warning d-block">A live mudou de lugar: cole o caminho atual abaixo.</small>{% endif %}
-  </div>
-  {% endif %}
-  <div class="label">Sua live</div>
-  <div class="pick mb-2{% if chosen and chosen.path %} d-none{% endif %}" id="pick">
+  <input type="hidden" name="caminho" id="caminho" value="{{ chosen.path if chosen else '' }}">
+  <div class="label">Seu vídeo</div>
+  <div id="pick" class="mb-4{% if chosen and chosen.path %} d-none{% endif %}">
+    {% if chosen and not chosen.path %}<small class="text-warning d-block mb-2">"{{ chosen.title }}" mudou de lugar no PC. Escolha de novo.</small>{% endif %}
     <button type="button" class="btn btn-pick w-100" id="escolher">📂 Escolher o vídeo no PC</button>
+    <div id="sem-janela" class="d-none mt-2"><input class="form-control" id="colar" placeholder="Não consegui abrir a janela aqui. Cole o caminho do vídeo e tecle Enter"></div>
     <div id="recentes" hx-get="/videos-recentes" hx-trigger="load"></div>
   </div>
-  <div class="chosen-file d-none" id="escolhido"></div>
-  <input class="form-control mb-1" name="caminho" id="caminho" value="{{ chosen.path if chosen else '' }}" placeholder="…ou cole o caminho do vídeo">
-  <small class="muted d-block mb-4">O vídeo é lido onde ele está, sem copiar nada.</small>
+  <div id="escolhido" class="chosen-file mb-2 d-none"></div>
+  {% if chosen and chosen.has_map %}<small class="muted d-block mb-3">♻️ Este vídeo já foi analisado: fazer outro a partir dele sai bem mais barato.</small>{% endif %}
+
+  {% include "_canal.html" %}
+
+  <div class="d-flex justify-content-between align-items-end mt-4 mb-2">
+    <div class="label mb-0">O que você quer?</div>
+    {% if past %}<button type="button" class="btn btn-ghost btn-sm" id="abrir-historico" aria-expanded="false" aria-controls="historico">🕘 Histórico ({{ past|length }})</button>{% endif %}
+  </div>
+  <div class="past mb-2 d-none" id="historico">
+    {% for r in past %}<div class="past-item">
+      <p>{{ r.pedido }}</p>
+      <div class="d-flex justify-content-between align-items-center gap-2">
+        <small class="muted">{{ "📱" if r.formato == "9:16" else "🖥️" }} {{ r.jogo }}{{ " · " if r.jogo and r.data }}{{ r.data }}</small>
+        <span class="text-nowrap"><button type="button" class="btn btn-link link p-0 me-3 small" data-copy="{{ r.pedido }}">copiar</button><button type="button" class="btn btn-ghost btn-sm" data-past="{{ loop.index0 }}">Usar</button></span>
+      </div>
+    </div>{% endfor %}
+  </div>
+  <textarea class="form-control mb-2" name="pedido" rows="3" placeholder="Ex.: só as vitórias contra os bosses, sem as mortes"></textarea>
+  <script type="application/json" id="pedidos-json" data-repetir="{{ 1 if repeat else 0 }}">{{ past|tojson }}</script>
+  <div class="form-check form-switch mb-4"><input class="form-check-input" type="checkbox" name="inteiro" id="inteiro"><label class="form-check-label" for="inteiro">🎵 Sem cortes no meio <small class="muted d-block">Só apara o começo e o fim. Para vídeo já editado ou com música de fundo.</small></label></div>
 
   <div class="label">Formato</div>
   <div class="seg mb-3">
@@ -28,63 +42,61 @@
              data-unit="{{ DURATION[value].unit }}" data-value="{{ DURATION[value].value }}"
              data-min="{{ DURATION[value].min }}" data-max="{{ DURATION[value].max }}" data-hint="{{ DURATION[value].hint }}">
       {{ icon }} <b>{{ name }}</b>
-      <small>{{ "horizontal · sugerido 8 a 12 min" if value == "16:9" else "vertical · sugerido 30 a 60 s" }}</small>
+      <small>{{ "horizontal" if value == "16:9" else "vertical" }}</small>
     </label>
     {% endfor %}
   </div>
-
-  <div id="short-opts" class="short-box mb-4 {% if short.aspect != '9:16' %}d-none{% endif %}">
-    <div class="row g-3 align-items-center">
-      <div class="col-12 d-flex align-items-center gap-3">
-        <div class="label mb-0">Quantos Shorts?</div>
-        <input class="form-control" type="number" name="quantidade" value="1" min="1" max="5" style="max-width: 90px">
-        <small class="muted">Com mais de 1, a IA acha momentos diferentes e cada um vira um Short.</small>
-      </div>
-      <div class="col-12">
-        <div class="label">Layout</div>
-        <div class="btn-group w-100" role="group">
-          <input type="radio" class="btn-check" name="layout" id="lay-jogo" value="jogo" {% if short.layout != "camera" %}checked{% endif %}>
-          <label class="btn btn-ghost" for="lay-jogo">🎮 Jogo em destaque</label>
-          <input type="radio" class="btn-check" name="layout" id="lay-cam" value="camera" {% if short.layout == "camera" %}checked{% endif %}>
-          <label class="btn btn-ghost" for="lay-cam">🎥 Câmera + jogo</label>
-        </div>
-      </div>
-      <div class="col-12 {% if short.layout == 'camera' %}d-none{% endif %}" id="zoom-box">
-        <div class="label d-flex justify-content-between">Zoom no jogo <span id="zoom-val">{{ short.zoom|int }}</span></div>
-        <input type="range" class="form-range" name="zoom" min="0" max="100" step="5" value="{{ short.zoom|int }}">
-      </div>
-      <div class="col-md-6 cam-box {% if short.layout != 'camera' %}d-none{% endif %}">
-        <div class="label">Onde fica sua câmera</div>
-        <select class="form-select" name="canto">
-          {% for c in CORNERS %}<option {% if short.corner == c %}selected{% endif %}>{{ c }}</option>{% endfor %}
-        </select>
-      </div>
-      <div class="col-md-6 cam-box {% if short.layout != 'camera' %}d-none{% endif %}">
-        <div class="label d-flex justify-content-between">Largura da câmera <span class="text-lowercase fw-normal">(se escolher o canto)</span> <span id="cam-val">{{ short.camera_size|int }}%</span></div>
-        <input type="range" class="form-range" name="camera" min="10" max="50" value="{{ short.camera_size|int }}">
-      </div>
-      <div class="col-12 d-flex flex-wrap gap-4">
-        <div class="form-check form-switch"><input class="form-check-input" type="checkbox" name="seguir" id="seguir" {% if short.follow %}checked{% endif %}><label class="form-check-label" for="seguir">🎯 Seguir a ação</label></div>
-        <div class="form-check form-switch"><input class="form-check-input" type="checkbox" name="legenda" id="legenda" {% if short.subtitles %}checked{% endif %}><label class="form-check-label" for="legenda">💬 Legenda na tela</label></div>
-        <div class="form-check form-switch"><input class="form-check-input" type="checkbox" name="reacoes" id="reacoes" {% if short.punch %}checked{% endif %}><label class="form-check-label" for="reacoes">💥 Zoom nas reações</label></div>
-        <button type="button" class="btn btn-ghost btn-sm ms-auto" hx-post="/previa-short" hx-include="#pedido" hx-target="#short-preview" hx-indicator="#short-preview">👀 Ver como fica</button>
-      </div>
-      <div class="col-12 text-center" id="short-preview"></div>
-    </div>
-  </div>
-
-  <div class="label">O que você quer?</div>
-  <textarea class="form-control mb-2" name="pedido" rows="3" placeholder="Ex.: só as vitórias contra os bosses, sem as mortes"></textarea>
   <div class="row g-2 mb-1">
-    <div class="col-7 col-md-8"><input class="form-control" name="jogo" placeholder="Jogo (opcional) · Ex.: Elden Ring"></div>
-    <div class="col-5 col-md-4">
+    <div class="col-6 col-md-4">
+      <div class="label">Duração</div>
       <div class="input-group">
         <input class="form-control" type="number" name="duracao" id="duracao">
         <span class="input-group-text" id="dur-unit">min</span>
       </div>
     </div>
+    <div class="col-6 col-md-3 only-short"><div class="label">Quantos?</div><input class="form-control" type="number" name="quantidade" value="1" min="1" max="5" title="Com mais de 1, a IA acha momentos diferentes e cada um vira um Short"></div>
+    <div class="col"><div class="label">Jogo <span class="text-lowercase fw-normal">(opcional)</span></div><input class="form-control" name="jogo" placeholder="Ex.: Elden Ring"></div>
   </div>
-  <small class="muted d-block mb-3" id="dur-hint"></small>
+  <small class="muted d-block mb-4" id="dur-hint"></small>
+
+  <div id="short-opts" class="short-box only-short mb-4">
+    <div class="look">
+      <div class="look-photo" id="short-preview" hx-post="/previa-short" hx-include="#pedido" hx-trigger="previa" hx-sync="this:replace">
+        <small class="muted">Escolha o vídeo para ver como fica.</small>
+      </div>
+      <div class="look-controls">
+        <div class="label">Como o Short fica</div>
+        <div class="btn-group w-100 mb-2" role="group">
+          <input type="radio" class="btn-check" name="layout" id="lay-jogo" value="jogo" {% if short.layout != "camera" %}checked{% endif %}>
+          <label class="btn btn-ghost" for="lay-jogo">🎮 Só o jogo</label>
+          <input type="radio" class="btn-check" name="layout" id="lay-cam" value="camera" {% if short.layout == "camera" %}checked{% endif %}>
+          <label class="btn btn-ghost" for="lay-cam">🎥 Câmera + jogo</label>
+        </div>
+        <small class="muted d-block mb-3" id="cam-status" aria-live="polite"></small>
+        <div id="zoom-box">
+          <div class="label d-flex justify-content-between">Zoom no jogo <span id="zoom-val">{{ short.zoom|int }}</span></div>
+          <input type="range" class="form-range" name="zoom" min="0" max="100" step="5" value="{{ short.zoom|int }}">
+        </div>
+        <div class="cam-box">
+          <div class="label d-flex justify-content-between">Tamanho da câmera <span id="cam-h-val">{{ short.camera_height|int }}%</span></div>
+          <input type="range" class="form-range" name="camera_altura" min="25" max="55" value="{{ short.camera_height|int }}">
+          <details class="pj-details mb-2">
+            <summary>A câmera está errada?</summary>
+            <div class="label mt-2">Onde ela fica no vídeo</div>
+            <select class="form-select mb-2" name="canto">
+              {% for c in CORNERS %}<option {% if loop.first %}selected{% endif %}>{{ c }}</option>{% endfor %}
+            </select>
+            <div class="label d-flex justify-content-between">Largura dela no vídeo <span id="cam-val">{{ short.camera_size|int }}%</span></div>
+            <input type="range" class="form-range" name="camera" min="10" max="50" value="{{ short.camera_size|int }}">
+            <small class="muted">A largura só vale se ela não for achada no canto escolhido.</small>
+          </details>
+        </div>
+        <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" name="seguir" id="seguir" {% if short.follow %}checked{% endif %}><label class="form-check-label" for="seguir">🎯 Seguir a ação</label></div>
+        <div class="form-check form-switch"><input class="form-check-input" type="checkbox" name="legenda" id="legenda" {% if short.subtitles %}checked{% endif %}><label class="form-check-label" for="legenda">💬 Legenda na tela</label></div>
+        <div class="form-check form-switch"><input class="form-check-input" type="checkbox" name="reacoes" id="reacoes" {% if short.punch %}checked{% endif %}><label class="form-check-label" for="reacoes">💥 Zoom nas reações</label></div>
+      </div>
+    </div>
+  </div>
 
   <details class="pj-details">
     <summary>+ Mais opções (o que ignorar, meu estilo)</summary>
@@ -92,12 +104,12 @@
     <input class="form-control mb-3" name="ignorar" placeholder="Ex.: tentativas que falharam, menus, leitura de chat">
     <div class="label">Pular estes tempos da live</div>
     <input class="form-control mb-3" name="pular" placeholder="Ex.: 0:00-10:00, 2:30:00-2:32:00">
-    <div class="label">Meu estilo <span class="text-lowercase fw-normal">(vale para todo vídeo)</span></div>
-    <textarea class="form-control" name="estilo" rows="2" placeholder="Ex.: canal de soulslike, cortes secos, manter a reação depois da vitória">{{ style }}</textarea>
+    <div class="label">Meu estilo <span class="text-lowercase fw-normal">(vale para todos os canais)</span></div>
+    <textarea class="form-control" name="estilo" id="estilo" rows="2" placeholder="Ex.: cortes secos, manter a reação depois da vitória">{{ style }}</textarea>
     <div class="form-check form-switch mt-3"><input class="form-check-input" type="checkbox" name="refazer_mapa" id="refazer_mapa"><label class="form-check-label" for="refazer_mapa">Olhar a live inteira de novo, mesmo que ela já tenha sido mapeada (mais caro)</label></div>
   </details>
 
-  <button class="btn btn-pj w-100 mt-4" id="analisar">Analisar a live</button>
+  <button class="btn btn-pj w-100 mt-4" id="analisar">Analisar o vídeo</button>
   <p class="text-center muted small mt-2 mb-0">Leva uns 2 min · {{ "usa o limite da sua assinatura" if "assinatura" in ai_label else "cerca de US$ 1 por live" }}</p>
 </form>
 
@@ -112,7 +124,7 @@
     </div>
     <div class="cuts mt-2">
       {% for c in live.cuts %}
-      <a class="cut" href="/conferir/{{ quote(c.name) }}"><span class="text-truncate">{{ c.icon }} {{ c.label }}</span><small class="muted text-nowrap">{{ c.when }}</small></a>
+      <a class="cut" href="/conferir/{{ quote(c.name) }}"><span class="asked" title="{{ c.label }}">{{ c.icon }} {{ c.label }}</span><small class="muted text-nowrap">{{ c.when }}</small></a>
       {% endfor %}
     </div>
   </div>

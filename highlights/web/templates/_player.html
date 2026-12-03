@@ -1,4 +1,5 @@
-<div class="player mb-3{% if review.aspect == '9:16' %} vertical{% endif %}"><video src="{{ preview_url }}" controls autoplay playsinline></video></div>
+<div class="player mb-3{% if review.aspect == '9:16' %} vertical{% endif %}">{% if photo_url %}<img src="{{ photo_url }}" alt="Como fica com esse tamanho de câmera">{% else %}<video src="{{ preview_url }}" controls autoplay playsinline></video>{% endif %}</div>
+{% if photo_url %}<button type="button" class="btn btn-ghost btn-sm mb-3" hx-get="/conferir/{{ quote(name) }}/trecho/{{ index }}" hx-target="#player" hx-disabled-elt="this">▶ Ver em vídeo com esse tamanho</button>{% endif %}
 <div class="d-flex justify-content-between align-items-baseline flex-wrap gap-2">
   <h5 class="fw-bold mb-1">{{ item.chapter or item.kind }}</h5>
   <small class="muted">{{ time_text(item.start) }} → {{ time_text(item.end) }} · {{ (item.end - item.start)|round|int }} s</small>
@@ -15,14 +16,23 @@
   {% endfor %}
 </form>
 {% endif %}
+{% if review.aspect == "9:16" and (review.shorts or {}).layout == "camera" %}
+{% set size = (review.shorts.camera_height or 42)|int %}
+<div class="label d-flex justify-content-between mt-3">🎥 Tamanho da câmera <span id="cam-size">{{ size }}%</span></div>
+<input type="range" class="form-range" name="altura" min="25" max="55" value="{{ size }}" oninput="document.getElementById('cam-size').textContent = this.value + '%'"
+       hx-post="/conferir/{{ quote(name) }}/trecho/{{ index }}/camera" hx-trigger="change" hx-target="#player" hx-indicator="#cam-wait" aria-label="Tamanho da câmera">
+<small class="muted d-block mb-2">Vale para o Short todo. <span id="cam-wait" class="htmx-indicator">Um instante…</span></small>
+{% endif %}
 <details class="pj-details">
   <summary>✂️ Ajustar início, fim e transição</summary>
-  <div class="d-flex flex-wrap gap-2 mt-3">
-    {% for campo, delta, label in [("start", -5, "⏪ Começar 5s antes"), ("start", 5, "Começar 5s depois ⏩"), ("end", -5, "⏪ Terminar 5s antes"), ("end", 5, "Terminar 5s depois ⏩")] %}
+  {% for campo, texto in [("start", "Começar"), ("end", "Terminar")] %}
+  <div class="d-flex flex-wrap gap-2 mt-3 align-items-center"><span class="muted" style="width: 5rem">{{ texto }}</span>
+    {% for delta in (-5, -1, 1, 5) %}
     <button class="btn btn-ghost btn-sm" hx-post="/conferir/{{ quote(name) }}/trecho/{{ index }}/ajustar"
-            hx-vals='{"campo": "{{ campo }}", "delta": {{ delta }}}' hx-target="#player">{{ label }}</button>
+            hx-vals='{"campo": "{{ campo }}", "delta": {{ delta }}}' hx-target="#player">{{ delta|abs }} s {{ "antes" if delta < 0 else "depois" }}</button>
     {% endfor %}
   </div>
+  {% endfor %}
   <div class="label mt-3">Como este trecho entra</div>
   <select class="form-select" name="transicao" hx-post="/conferir/{{ quote(name) }}/trecho/{{ index }}/ajustar" hx-target="#player">
     {% for key in transitions %}<option value="{{ key }}" {% if item.transition == key %}selected{% endif %}>{{ TRANSITION_NAMES.get(key, key) }}</option>{% endfor %}

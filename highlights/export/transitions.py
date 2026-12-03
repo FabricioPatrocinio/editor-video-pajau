@@ -68,6 +68,17 @@ def lively(items: list[dict]) -> list[dict]:
     return result
 
 
+def only_allowed(items: list[dict], allowed: list[str]) -> list[dict]:
+    """As transições que o pedido citou, e nenhuma outra. Só "corte" = tudo seco."""
+    used, result = 0, []
+    for index, item in enumerate(items):
+        if index and item.get("transition", "corte") not in allowed:
+            item = {**item, "transition": allowed[used % len(allowed)]}
+            used += 1
+        result.append(item)
+    return result
+
+
 def join_with_transitions(clips: list[Path], transitions: list[str], output: Path) -> Path:
     """transitions[i] é a entrada do clipe i (a do primeiro é ignorada)."""
     ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
