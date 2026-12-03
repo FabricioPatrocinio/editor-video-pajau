@@ -343,13 +343,11 @@ def _inspect(output: Path, clean: list[dict], spare: list[dict], avoid: str, bri
 def _refill(clean: list[dict], spare: list[dict], planned: float, target: float) -> tuple[list[dict], list[dict]]:
     """Se os cortes tiraram mais de 30% do vídeo, reservas limpas entram no lugar, em ordem da live e sem
     mexer no último trecho (é o final que o pedido escolheu)."""
+    from .montage import insert
     spare = list(spare)
     total = lambda: sum(item["end"] - item["start"] for item in clean)
     while spare and clean and total() < 0.7 * planned and total() + spare[0]["end"] - spare[0]["start"] <= target * 1.05:
-        item = spare.pop(0)
-        place = next((i for i, other in enumerate(clean) if other["start"] > item["start"]), len(clean))
-        # Nem antes da abertura, nem depois do final.
-        clean.insert(min(max(place, 1), len(clean) - 1), item)
+        clean = insert(clean, spare.pop(0))
     return clean, spare
 
 
@@ -421,6 +419,8 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
     if clean and sheet and not whole and (sheet["duracao_segundos"] or aspect != "9:16") and total < 0.75 * target_duration:
         warnings.append(f"⚠️ Ficou com {intent.length_text(total)} dos {intent.length_text(target_duration)} pedidos: não havia "
                         "mais trechos bons que obedecessem ao pedido.")
+    if clean and plan.removed:  # o texto da IA foi escrito antes de a conferência tirar cenas
+        plan.summary = f"Depois da conferência ficou com {intent.length_text(total)}. Sobre a escolha: {plan.summary}"
     plan.items, plan.reserves = [PlanItem(**item) for item in clean], [PlanItem(**item) for item in spare]
     plan.warnings = warnings
     used = [(c.start, c.end) for c in candidates if any(i.id == c.id for i in plan.items)]

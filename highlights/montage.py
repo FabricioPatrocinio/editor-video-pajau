@@ -96,10 +96,21 @@ def close_strong(clean: list[dict], spare: list[dict], verdict: dict, ranges: li
     return clean, spare, note
 
 
+def _scene(item: dict) -> tuple:
+    return item.get("id"), item.get("reason")
+
+
 def insert(clean: list[dict], item: dict) -> list[dict]:
-    """Põe uma reserva na ordem da gravação, nem antes da abertura nem depois do final."""
-    place = next((i for i, other in enumerate(clean) if other["start"] > item["start"]), len(clean))
-    place = min(max(place, 1), len(clean) - 1) if len(clean) > 1 else len(clean)
+    """Põe uma reserva na ordem da gravação: nem antes da abertura, nem depois do final, nem no meio de uma cena que foi
+    cortada em pedaços."""
+    def joined(i: int) -> bool:
+        return 0 < i < len(clean) and _scene(clean[i - 1]) == _scene(clean[i]) and \
+            0 <= clean[i]["start"] - clean[i - 1]["end"] < 8
+    free = [i for i in range(1, len(clean)) if not joined(i)]
+    if not free:  # é uma cena só
+        free = [0, len(clean)]
+    wanted = next((i for i, other in enumerate(clean) if other["start"] > item["start"]), len(clean))
+    place = min(free, key=lambda i: abs(i - wanted))
     return clean[:place] + [item] + clean[place:]
 
 
@@ -107,7 +118,7 @@ def polish(clean: list[dict], spare: list[dict], verdicts: dict[int, dict], targ
         -> tuple[list[dict], list[dict], list[dict], list[str]]:
     """Aplica as notas do diretor (ai/director.py; posições em clean + spare): cena fraca sai, parte morta é cortada e as
     melhores reservas entram até perto da duração. `cut(items, ranges)` é rules.enforce. Devolve também o que saiu."""
-    removed, kept, good = [], [], []
+    removed, kept, good, broken = [], [], [], set()
     for index, item in enumerate(clean + spare):
         verdict = verdicts.get(index)
         if not verdict:  # sem nota: o plano continua como está, mas reserva não conferida não entra sozinha
@@ -116,6 +127,7 @@ def polish(clean: list[dict], spare: list[dict], verdicts: dict[int, dict], targ
         if verdict["nota"] < 2:
             if index < len(clean):
                 removed.append({"tipo": f"cena fraca: {verdict['o_que']}", "de": item["start"], "ate": item["end"]})
+                broken.add(_scene(item))
             continue
         pieces, gone = cut([item], [(a, b, "parte morta") for a, b in verdict["mortas"]])
         if index < len(clean):
@@ -123,7 +135,13 @@ def polish(clean: list[dict], spare: list[dict], verdicts: dict[int, dict], targ
             kept.append((verdict["nota"], pieces))
         else:
             good.append((verdict["nota"], pieces))
-    result = [piece for _, pieces in kept for piece in pieces]
+    result = []
+    for piece in (piece for _, pieces in kept for piece in pieces):
+        # A luta saiu e sobrou só um restinho dela (as almas, o inimigo já caído): sozinho não faz sentido.
+        if _scene(piece) in broken and piece["end"] - piece["start"] < 6:
+            removed.append({"tipo": "sobra de uma cena que saiu", "de": piece["start"], "ate": piece["end"]})
+        else:
+            result.append(piece)
     left = []
     for grade, pieces in sorted(good, key=lambda g: -g[0]):
         if grade >= 2 and pieces and _length(result) < 0.9 * target and _length(result) + _length(pieces) <= 1.1 * target:

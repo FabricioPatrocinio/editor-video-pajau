@@ -148,7 +148,7 @@ def test_personagem_parado_sai_sozinho_menos_quando_alguem_fala(saving):
 def test_diretor_tira_cena_fraca_corta_parte_morta_e_chama_reserva(saving, monkeypatch):
     from highlights import pipeline
     from highlights.ai import director
-    item = lambda a, b: PlanItem("a", a, b, True, "x", 1.0, "luta")
+    item = lambda a, b: PlanItem("a", a, b, True, f"cena {a}", 1.0, "luta")
     monkeypatch.setattr(pipeline, "build_review_plan", lambda *a, **k: ReviewPlan(
         [item(0, 3), item(3, 8), item(16, 20)], [], "", "t", "", reserves=[item(14.0, 17.5)]))
     monkeypatch.setattr(pipeline, "log_run", lambda *a, **k: None)
@@ -180,3 +180,14 @@ def test_todo_trecho_com_linha_do_tempo_vai_com_fotos(tmp_path):
     Image.new("RGB", (64, 36)).save(photo)
     many = [Candidate(f"s{i}", i * 10.0, i * 10.0 + 9, 1.0, [str(photo)], frame_times=[i * 10.0]) for i in range(35)]
     assert sum(isinstance(p, ImagePart) for p in _request_parts(many, "x", "", 60, 25)) == 35
+
+
+def test_sobra_de_cena_sai_e_reserva_nao_parte_a_luta():
+    from highlights.montage import insert, polish
+    scene = lambda a, b, why: {"id": "a", "start": a, "end": b, "transition": "corte", "reason": why}
+    grade = lambda n: {"nota": n, "mortas": [], "o_que": "x"}
+    clean = [scene(0, 20, "boss"), scene(30, 50, "luta"), scene(52, 56, "luta"), scene(90, 96, "duelo"), scene(98, 115, "duelo")]
+    kept, _, removed, _ = polish(clean, [], {0: grade(3), 1: grade(0), 2: grade(2), 3: grade(3), 4: grade(3)}, 60, rules.enforce)
+    assert [i["start"] for i in kept] == [0, 90, 98] and "sobra" in removed[-1]["tipo"]
+    assert [i["start"] for i in insert(kept, scene(200, 210, "fim"))] == [0, 200, 90, 98]
+    assert [i["start"] for i in insert([scene(50, 60, "x")], scene(10, 20, "y"))] == [10, 50]
