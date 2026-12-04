@@ -10,14 +10,16 @@ import subprocess
 import time
 import uuid
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
-from fastapi import FastAPI, Form, HTTPException, Request
+import httpx
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from .. import youtube
 from ..channel import channel_prompt, channels, get_channel, last_used, refresh, remember, remove_channel, save_channel
 from ..ai.style import load_style, save_style_text
 from ..export.covers import COLORS, FONT_NAMES, FONTS, load_covers, restyle_cover, use_scene
@@ -437,7 +439,7 @@ def progress_page(request: Request, job_id: str):
     job = jobs.JOBS.get(job_id)
     if not job:
         return RedirectResponse("/", status_code=303)
-    return page(request, "progresso.html", step=2 if job.steps is jobs.EXPORT_STEPS else 1, job=job, job_id=job_id)
+    return page(request, "progresso.html", step=3 if job.steps is jobs.UPLOAD_STEPS else 1 if job.steps in (jobs.REQUEST_STEPS, jobs.ANALYSIS_STEPS) else 2, job=job, job_id=job_id)
 
 
 @app.get("/progresso/{job_id}/estado", response_class=HTMLResponse)
@@ -452,7 +454,7 @@ def progress_state(request: Request, job_id: str):
 
 def _review_context(folder: Path, review: dict, selected: int) -> dict:
     kept = kept_items(review)
-    return {"name": web_name(folder), "review": review, "selected": selected, "asked": asked_text(folder), "kept_count": len(kept),
+    return {"name": web_name(folder), "review": review, "selected": selected, "publishes": _will_publish(folder), "asked": asked_text(folder), "kept_count": len(kept),
             "kept_time": time_text(total_seconds(kept)), "transitions": list(TRANSITIONS), "effects": EFFECTS,
             "spares": [(i, item) for i, item in enumerate(review["items"]) if item.get("reserva")]}
 
@@ -626,19 +628,26 @@ def export_cut(folder: Path, report) -> None:
     make_publication_covers(folder, review.get("publication") or {}, items, aspect, notes,
                             get_channel(logic.asked_info(folder).get("canal", ""))["sobre"])
     report(0.98, "Finalizando…")
-    (folder / "resultado.json").write_text(json.dumps({"video": str(path), "notes": notes}, ensure_ascii=False),
-                                           encoding="utf-8")
+    before = youtube.sent(folder)  # gerar de novo não esquece que este vídeo já foi para o YouTube
+    (folder / "resultado.json").write_text(json.dumps({"video": str(path), "notes": notes, **({"youtube": before} if before else {})},
+                                                      ensure_ascii=False), encoding="utf-8")
 
 
 @app.post("/gerar/{name}")
 def generate(name: str):
     folder = folder_of(name)
 
+    alone = _will_publish(folder)
+
     def work(job: jobs.Job) -> str:
-        export_cut(folder, job.report)
+        part = jobs.PUBLISH if alone else 1.0
+        export_cut(folder, lambda f, t: job.report(part * f, t))
+        if alone:
+            _publish_alone(folder, lambda f, t: job.report(part + (1 - part) * f, t))
         return f"/pronto/{quote(web_name(folder))}"
 
-    job_id = jobs.start("Gerando o seu vídeo", jobs.EXPORT_STEPS, work)
+    job_id = jobs.start("Gerando e publicando o seu vídeo" if alone else "Gerando o seu vídeo",
+                        jobs.EXPORT_AND_UPLOAD_STEPS if alone else jobs.EXPORT_STEPS, work)
     return RedirectResponse(f"/progresso/{job_id}", status_code=303)
 
 
@@ -660,26 +669,39 @@ def _batch(live_name: str, batch: str) -> list[Path]:
 
 @app.get("/lote/{live_name}/{batch}", response_class=HTMLResponse)
 def batch_page(request: Request, live_name: str, batch: str):
-    cards = []
-    for folder in _batch(live_name, batch):
+    cards, folders = [], _batch(live_name, batch)
+    channel = _cut_channel(folders[0])
+    for folder in folders:
         review = load_review(folder)
         kept = kept_items(review)
         titles = (review.get("publication") or {}).get("titles") or []
         cards.append({"name": web_name(folder), "hook": review.get("hook") or "", "title": titles[0] if titles else "",
                       "time": time_text(total_seconds(kept)), "ready": (folder / "resultado.json").exists(),
+                      "sent": youtube.sent(folder),
+                      "when": _day_hour(youtube.sent(folder)["agendado"]) if (youtube.sent(folder) or {}).get("agendado") else "", "error": (youtube.read_result(folder).get("youtube") or {}).get("erro"),
                       "chapter": (kept[0].get("chapter") if kept else "") or ""})
     pending = sum(not card["ready"] for card in cards)
-    return page(request, "lote.html", step=2, cards=cards, live_name=live_name, batch=batch, pending=pending)
+    return page(request, "lote.html", step=2, cards=cards, live_name=live_name, batch=batch, pending=pending,
+                yt={"account": youtube.account(channel), "options": youtube.options(channel), "release": youtube.RELEASE,
+                    "visibility": youtube.VISIBILITY,
+                    "channel": channel, "alone": youtube.publishes_alone(channel)},
+                to_send=sum(card["ready"] and not card["sent"] for card in cards))
 
 
 @app.post("/lote/{live_name}/{batch}/gerar")
 def batch_generate(live_name: str, batch: str):
-    cuts = [folder for folder in _batch(live_name, batch) if not (folder / "resultado.json").exists()]
+    everyone = _batch(live_name, batch)
+    cuts = [folder for folder in everyone if not (folder / "resultado.json").exists()]
+    alone = youtube.publishes_alone(_cut_channel(everyone[0]))
 
     def work(job: jobs.Job) -> str:
         for number, folder in enumerate(cuts, 1):
             low, high = (number - 1) / len(cuts), number / len(cuts)
-            export_cut(folder, lambda f, t: job.report(low + (high - low) * f, f"Short {number} de {len(cuts)} · {t}"))
+            part = jobs.PUBLISH if alone else 1.0
+            report = lambda f, t: job.report(low + (high - low) * f, f"Short {number} de {len(cuts)} · {t}")
+            export_cut(folder, lambda f, t: report(part * f, t))
+            if alone:
+                _publish_alone(folder, lambda f, t: report(part + (1 - part) * f, t), everyone)
         return f"/lote/{quote(live_name)}/{batch}"
 
     job_id = jobs.start(f"Gerando {len(cuts)} Shorts", jobs.EXPORT_STEPS, work)
@@ -710,9 +732,10 @@ def done_page(request: Request, name: str):
     result = json.loads((folder / "resultado.json").read_text(encoding="utf-8"))
     items = kept_items(review)
     context = {**_covers_context(folder), "asked": asked_text(folder), "aspect": review.get("aspect", "16:9")}
+    pub = publication_parts(review.get("publication") or {}, items, review.get("aspect", "16:9"))
     return page(request, "pronto.html", step=3, video_url=file_url(folder, result["video"]),
-                video_name=Path(result["video"]).name, notes=result.get("notes", []),
-                pub=publication_parts(review.get("publication") or {}, items, review.get("aspect", "16:9")), **context)
+                video_name=Path(result["video"]).name, notes=result.get("notes", []), pub=pub, yt=_youtube_context(folder, pub),
+                **context)
 
 
 @app.post("/pronto/{name}/capa", response_class=HTMLResponse)
@@ -730,6 +753,180 @@ def cover_action(request: Request, name: str, n: int = Form(1), texto: str | Non
     if any(v is not None for v in (texto, fonte, cor, lado)):
         restyle_cover(covers_dir, n, text=texto, font=fonte, color=cor, side=lado)
     return templates.TemplateResponse(request, "_capas.html", _covers_context(folder, n))
+
+
+# ---------------- YouTube ----------------
+
+_NOTICE: dict[str, str] = {}  # corte -> aviso para a próxima vez que a tela dele abrir
+
+
+def same_site(request: Request) -> None:
+    """Publicar é para valer: só aceita o clique feito na própria tela do Pajau, não um formulário escondido em outro site."""
+    origin = request.headers.get("origin")
+    if request.headers.get("sec-fetch-site") in ("cross-site", "same-site") or \
+            (origin and origin != f"{request.url.scheme}://{request.headers.get('host')}"):
+        raise HTTPException(403, "Esse pedido não veio da tela do Pajau.")
+
+
+def _cut_channel(folder: Path) -> str:
+    """O canal do Pajau escolhido no pedido deste corte."""
+    return get_channel(logic.asked_info(folder).get("canal", ""))["id"]
+
+
+def _will_publish(folder: Path) -> bool:
+    return youtube.publishes_alone(_cut_channel(folder)) and not youtube.sent(folder)
+
+
+def _youtube_context(folder: Path, pub: dict) -> dict:
+    key, sent = _cut_channel(folder), youtube.sent(folder)
+    draft = youtube.read_result(folder).get("youtube") or {}
+    error = _NOTICE.pop(web_name(folder), "") or draft.get("erro", "")
+    free = ""
+    if youtube.account(key):
+        try:
+            free = _day_hour(youtube.next_free(key))
+        except RuntimeError as full:
+            error = error or str(full)
+    return {"configured": youtube.configured(), "account": youtube.account(key), "channel": get_channel(key), "sent": sent,
+            "when": _day_hour(sent["agendado"]) if sent and sent.get("agendado") else "", "free": free, "options": youtube.options(key), "visibility": youtube.VISIBILITY, "error": error,
+            "title": draft.get("titulo") or (pub["titles"] or [""])[0], "description": draft.get("descricao") or pub["description"]}
+
+
+def _day_hour(iso: str) -> str:
+    from datetime import datetime
+    when = datetime.fromisoformat(iso)
+    days = (when.date() - datetime.now().date()).days
+    return f"{'hoje' if days == 0 else 'amanhã' if days == 1 else when.strftime('%d/%m')} às {when:%H:%M}"
+
+
+def _publish(folder: Path, report, title: str = "", visibility: str = "", publish_at: str = "",
+             description: str | None = None) -> None:
+    review = load_review(folder)
+    aspect = review.get("aspect", "16:9")
+    pub = publication_parts(review.get("publication") or {}, kept_items(review), aspect)
+    covers = _covers_context(folder)
+    cover = Path(covers["covers"][covers["selected"] - 1]["path"]) if covers["covers"] else None
+    youtube.publish(folder, _cut_channel(folder), title or (pub["titles"] or [""])[0],
+                    pub["description"] if description is None else description, aspect == "9:16",
+                    (review.get("publication") or {}).get("hashtags") or [], cover, visibility, publish_at, report)
+
+
+def _publish_alone(folder: Path, report, batch: list[Path] = ()) -> None:
+    """Depois de gerar. Se falhar, o vídeo continua pronto e a tela diz o motivo."""
+    if youtube.sent(folder):
+        return
+    chosen = youtube.options(_cut_channel(folder))
+    visibility = chosen["visibilidade"]
+    if len(batch) > 1 and visibility in ("publico", "fila"):  # não listado e privado vão todos direto
+        first = not any(youtube.sent(other) for other in batch)
+        visibility = "publico" if chosen["lancamento"] == "agora" or (chosen["lancamento"] == "primeiro" and first) else "fila"
+    try:
+        _publish(folder, report, visibility=visibility)
+    except Exception as error:
+        youtube.note_failure(folder, error)
+
+
+def _done_url(name: str) -> str:
+    return f"/pronto/{quote(web_name(folder_of(name)))}#youtube"
+
+
+@app.post("/youtube/chave", dependencies=[Depends(same_site)])
+async def youtube_key(nome: str = Form(...), arquivo: UploadFile = File(...)):
+    url = _done_url(nome)
+    try:
+        youtube.save_key((await arquivo.read(100_000)).decode("utf-8", "replace"))
+    except RuntimeError as error:
+        _NOTICE[web_name(folder_of(nome))] = str(error)
+    return RedirectResponse(url, status_code=303)
+
+
+@app.get("/youtube/conectar/{name}")
+def youtube_connect(request: Request, name: str):
+    url = _done_url(name)
+    if not youtube.configured():
+        return RedirectResponse(url, status_code=303)
+    back = f"http://127.0.0.1:{request.url.port or 80}/youtube/voltar"
+    return RedirectResponse(youtube.login_url(_cut_channel(folder_of(name)), url, back), status_code=303)
+
+
+@app.get("/youtube/voltar")
+def youtube_back(code: str = "", state: str = "", error: str = ""):
+    back = youtube.login_back(state)
+    if back == "/":
+        return RedirectResponse("/", status_code=303)
+    name = unquote(back.split("/pronto/", 1)[1].split("#")[0])
+    try:
+        if error or not code:
+            raise RuntimeError("Você não deu a permissão no Google, então nada foi conectado.")
+        youtube.finish_login(code, state, get_channel(_cut_channel(folder_of(name)))["arroba"])
+    except (RuntimeError, httpx.HTTPError) as problem:
+        _NOTICE[name] = str(problem)
+    return RedirectResponse(back, status_code=303)
+
+
+@app.post("/youtube/desconectar", dependencies=[Depends(same_site)])
+def youtube_disconnect(nome: str = Form(...)):
+    youtube.disconnect(_cut_channel(folder_of(nome)))
+    return RedirectResponse(_done_url(nome), status_code=303)
+
+
+@app.post("/youtube/sozinho", dependencies=[Depends(same_site)])
+def youtube_alone(canal: str = Form(""), sozinho: str = Form("")):
+    youtube.set_options(canal, sozinho=sozinho == "on")
+    return Response(status_code=204)
+
+
+@app.post("/youtube/horarios", dependencies=[Depends(same_site)])
+def youtube_hours(nome: str = Form(...), horarios: str = Form("")):
+    hours = youtube.read_hours(horarios)
+    if hours:
+        youtube.set_options(_cut_channel(folder_of(nome)), horarios=hours)
+    else:
+        _NOTICE[web_name(folder_of(nome))] = "Não entendi os horários. Escreva assim: 12:00, 18:00, 21:00."
+    return RedirectResponse(_done_url(nome), status_code=303)
+
+
+@app.post("/youtube/publicar/{name}", dependencies=[Depends(same_site)])
+def youtube_publish(name: str, titulo: str = Form(""), descricao: str | None = Form(None), visibilidade: str = Form("publico"), agendar: str = Form("")):
+    from datetime import datetime
+    folder, publish_at = folder_of(name), ""
+    if visibilidade == "agendar":
+        try:
+            moment_ = datetime.fromisoformat(agendar).astimezone()
+        except ValueError:
+            moment_ = None
+        if not moment_ or moment_ <= datetime.now().astimezone():
+            _NOTICE[web_name(folder)] = "Escolha um dia e uma hora que ainda vão chegar."
+            return RedirectResponse(_done_url(name), status_code=303)
+        visibilidade, publish_at = "publico", moment_.isoformat()
+    elif visibilidade in youtube.VISIBILITY:
+        youtube.set_options(_cut_channel(folder), visibilidade=visibilidade)
+    else:
+        raise HTTPException(400, "Opção desconhecida.")
+
+    def work(job: jobs.Job) -> str:
+        try:
+            _publish(folder, job.report, titulo, visibilidade, publish_at, descricao)
+        except Exception as error:
+            _NOTICE[web_name(folder)] = str(error)
+        return _done_url(name)
+
+    return RedirectResponse(f"/progresso/{jobs.start('Publicando no YouTube', jobs.UPLOAD_STEPS, work)}", status_code=303)
+
+
+@app.post("/lote/{live_name}/{batch}/publicar", dependencies=[Depends(same_site)])
+def batch_publish(live_name: str, batch: str, lancamento: str = Form("primeiro")):
+    everyone = _batch(live_name, batch)
+    youtube.set_options(_cut_channel(everyone[0]), lancamento=lancamento)
+    ready = [folder for folder in everyone if (folder / "resultado.json").exists() and not youtube.sent(folder)]
+
+    def work(job: jobs.Job) -> str:
+        for number, folder in enumerate(ready):
+            _publish_alone(folder, lambda f, t: job.report((number + f) / len(ready), f"Short {number + 1} de {len(ready)} · {t}"),
+                           everyone)
+        return f"/lote/{quote(live_name)}/{batch}"
+
+    return RedirectResponse(f"/progresso/{jobs.start('Publicando no YouTube', jobs.UPLOAD_STEPS, work)}", status_code=303)
 
 
 # ---------------- Arquivos da análise ----------------

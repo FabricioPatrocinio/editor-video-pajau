@@ -1,0 +1,411 @@
+"""Publicar no YouTube pela API oficial, com título, descrição e capa.
+
+Cada pessoa cria uma vez a própria chave no Google (docs/YOUTUBE.md). A chave e os acessos ficam só no PC, em
+data/youtube.json (fora do Git). Cada canal do Pajau tem a sua conta do YouTube, para um vídeo não cair no canal errado.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import json
+import re
+import secrets
+import threading
+import time
+from datetime import datetime, time as clock, timedelta
+from pathlib import Path
+
+import httpx
+
+AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+TOKEN_URL = "https://oauth2.googleapis.com/token"
+API = "https://www.googleapis.com/youtube/v3"
+UPLOAD = "https://www.googleapis.com/upload/youtube/v3"
+SCOPES = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"
+FILE = Path("data") / "youtube.json"
+CHUNK = 8 * 1024 * 1024  # múltiplo de 256 KB, como a API pede
+RETRIES, WAIT = 6, 2.0   # queda de internet no meio: espera 2, 4, 8… s e continua de onde parou
+GAMING = "20"
+VISIBILITY = {"publico": ("public", "🌎 Público agora"), "fila": ("public", "🗓️ Público no próximo horário livre"),
+              "nao_listado": ("unlisted", "🔗 Não listado"),
+              "privado": ("private", "🔒 Privado")}
+RELEASE = {"primeiro": "1º agora, os outros nos próximos horários", "fila": "todos nos próximos horários", "agora": "todos agora"}
+# Almoço, fim da tarde e noite: só um ponto de partida. Quem sabe o horário do canal é o YouTube Studio dele.
+OPTIONS = {"conta": "", "visibilidade": "publico", "sozinho": False, "lancamento": "primeiro", "horarios": ["12:00", "18:00", "21:00"]}
+APART = timedelta(hours=2)
+_PENDING: dict[str, tuple[str, str, str, str]] = {}  # state -> (code_verifier, canal do Pajau, voltar para, redirect)
+_LOCK = threading.RLock()
+_SENDING: set[str] = set()
+
+
+# ---------------- O que fica guardado ----------------
+
+def _load() -> dict:
+    try:
+        data = json.loads(FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    return {"chave": data.get("chave") or {}, "contas": data.get("contas") or {}, "canais": data.get("canais") or {}}
+
+
+def _save(data: dict) -> None:
+    FILE.parent.mkdir(parents=True, exist_ok=True)
+    new = FILE.with_suffix(".novo")
+    new.touch(mode=0o600)
+    new.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    new.replace(FILE)
+
+
+def save_key(text: str) -> None:
+    """O arquivo JSON que o Google dá ao criar a chave."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = {}
+    if isinstance(data, dict) and "web" in data:
+        raise RuntimeError("Essa chave é do tipo \"Aplicativo da Web\". Crie outra do tipo \"App para computador\".")
+    key = data.get("installed") if isinstance(data, dict) else None
+    if not (isinstance(key, dict) and key.get("client_id") and key.get("client_secret")):
+        raise RuntimeError("Esse não é o arquivo da chave. É o JSON que o Google oferece para baixar quando você cria a chave.")
+    with _LOCK:
+        _save({**_load(), "chave": {"id": str(key["client_id"]), "segredo": str(key["client_secret"])}})
+
+
+def configured() -> bool:
+    return bool(_load()["chave"])
+
+
+def options(channel: str) -> dict:
+    """Como publicar os vídeos deste canal do Pajau ("" = nenhum canal escolhido)."""
+    return {**OPTIONS, **_load()["canais"].get(channel, {})}
+
+
+def set_options(channel: str, **changes) -> dict:
+    with _LOCK:
+        data = _load()
+        new = {**OPTIONS, **data["canais"].get(channel, {}), **changes}
+        new["visibilidade"] = new["visibilidade"] if new["visibilidade"] in VISIBILITY else "publico"
+        new["lancamento"] = new["lancamento"] if new["lancamento"] in RELEASE else "primeiro"
+        new["horarios"] = new["horarios"] or OPTIONS["horarios"]
+        data["canais"][channel] = new
+        _save(data)
+    return new
+
+
+def account(channel: str) -> dict | None:
+    """A conta do YouTube ligada a este canal do Pajau."""
+    data = _load()
+    found = data["contas"].get(options(channel)["conta"])
+    return {"nome": found["nome"], "arroba": found.get("arroba", "")} if found and data["chave"] else None
+
+
+def publishes_alone(channel: str) -> bool:
+    return bool(options(channel)["sozinho"] and account(channel))
+
+
+def disconnect(channel: str) -> None:
+    with _LOCK:
+        key = options(channel)["conta"]
+        set_options(channel, conta="", sozinho=False)
+        data = _load()
+        if not any(c.get("conta") == key for c in data["canais"].values()):
+            data["contas"].pop(key, None)
+            _save(data)
+
+
+# ---------------- Login ----------------
+
+def login_url(channel: str, back: str, redirect_uri: str) -> str:
+    """Endereço do Google para a pessoa autorizar o Pajau a enviar vídeos para o canal dela."""
+    key = _load()["chave"]
+    if not key:
+        raise RuntimeError("Falta a chave do YouTube.")
+    verifier, state = secrets.token_urlsafe(48), secrets.token_urlsafe(16)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    _PENDING[state] = (verifier, channel, back, redirect_uri)
+    return str(httpx.URL(AUTH_URL, params={
+        "client_id": key["id"], "redirect_uri": redirect_uri, "response_type": "code", "scope": SCOPES,
+        "access_type": "offline", "prompt": "consent select_account", "state": state,
+        "code_challenge": challenge, "code_challenge_method": "S256"}))
+
+
+def login_back(state: str) -> str:
+    return _PENDING[state][2] if state in _PENDING else "/"
+
+
+def finish_login(code: str, state: str, handle: str = "", client: httpx.Client | None = None) -> dict:
+    """Guarda o acesso. `handle`: o @ do canal do Pajau, que tem que ser o mesmo da conta escolhida no Google."""
+    pending = _PENDING.pop(state, None)
+    if not pending:
+        raise RuntimeError("O login expirou. Clique em conectar de novo.")
+    verifier, channel, _, redirect_uri = pending
+    key = _load()["chave"]
+    with client or httpx.Client(timeout=30) as http:
+        answer = http.post(TOKEN_URL, data={"code": code, "client_id": key["id"], "client_secret": key["segredo"],
+                                            "redirect_uri": redirect_uri, "grant_type": "authorization_code",
+                                            "code_verifier": verifier})
+        if answer.status_code != 200:
+            raise RuntimeError("O Google não aceitou o login. Tente conectar de novo.")
+        token = answer.json()
+        if "youtube.upload" not in token.get("scope", SCOPES):
+            raise RuntimeError("Faltou marcar a permissão de enviar vídeos na tela do Google. Conecte de novo e marque tudo.")
+        mine = http.get(f"{API}/channels", params={"part": "snippet", "mine": "true"},
+                        headers={"Authorization": f"Bearer {token['access_token']}"})
+    if mine.status_code != 200:
+        raise RuntimeError(f"O YouTube recusou: {_error(mine)}")
+    items = mine.json().get("items") or []
+    if not items:
+        raise RuntimeError("Essa conta do Google não tem canal no YouTube. Escolha outra.")
+    name, at = items[0]["snippet"]["title"], items[0]["snippet"].get("customUrl", "")
+    if handle and at and handle.lower().lstrip("@") != at.lower().lstrip("@"):
+        raise RuntimeError(f"Você entrou no canal {name} ({at}), mas este vídeo é do {handle}. Conecte de novo e escolha o certo.")
+    with _LOCK:
+        data = _load()
+        data["contas"][items[0]["id"]] = {**data["contas"].get(items[0]["id"], {}), "nome": name, "arroba": at, "acesso": token["access_token"],
+                                          "renovar": token.get("refresh_token", ""),
+                                          "vence": time.time() + int(token.get("expires_in", 3600)) - 60}
+        _save(data)
+        set_options(channel, conta=items[0]["id"])
+    return {"nome": name, "arroba": at}
+
+
+def _headers(http: httpx.Client, channel: str) -> dict:
+    with _LOCK:
+        data, key = _load(), options(channel)["conta"]
+        found = data["contas"].get(key)
+        if not found:
+            raise RuntimeError("Este canal não está conectado ao YouTube.")
+        if time.time() >= found["vence"]:
+            answer = http.post(TOKEN_URL, data={"client_id": data["chave"]["id"], "client_secret": data["chave"]["segredo"],
+                                                "refresh_token": found["renovar"], "grant_type": "refresh_token"})
+            if answer.status_code in (400, 401):
+                raise RuntimeError("O acesso ao YouTube venceu. Clique em \"sair\" e conecte de novo. Se isso acontece toda semana, "
+                                   "falta clicar em \"Publicar app\" no Google (docs/YOUTUBE.md, passo 3).")
+            if answer.status_code != 200:
+                raise RuntimeError("O Google não respondeu agora. Tente de novo em alguns minutos.")
+            fresh = answer.json()
+            found.update(acesso=fresh["access_token"], vence=time.time() + int(fresh.get("expires_in", 3600)) - 60)
+            _save(data)
+        return {"Authorization": f"Bearer {found['acesso']}"}
+
+
+# ---------------- Envio ----------------
+
+def clean_text(text: str, limit: int) -> str:
+    """O YouTube não aceita < e > no título e na descrição."""
+    return (text or "").replace("<", "‹").replace(">", "›").strip()[:limit]
+
+
+def video_metadata(title: str, description: str, visibility: str, publish_at: str = "", vertical: bool = False,
+                   tags: list[str] | None = None) -> dict:
+    if vertical and "#shorts" not in (description or "").lower():
+        description = f"{description or ''}\n\n#Shorts"
+    description = clean_text(description, 5000)
+    while len(description.encode()) > 5000:  # o limite é em bytes: acento conta dois
+        description = description[:-50]
+    status = {"privacyStatus": VISIBILITY.get(visibility, VISIBILITY["privado"])[0], "selfDeclaredMadeForKids": False}
+    if publish_at:  # agendado: o YouTube exige que fique privado até a hora, e ele mesmo põe no ar
+        status.update(privacyStatus="private", publishAt=publish_at)
+    snippet = {"title": " ".join(clean_text(title, 100).split()) or "Melhores momentos", "description": description,
+               "categoryId": GAMING}
+    if tags:
+        snippet["tags"] = [t.lstrip("#") for t in tags][:15]
+    return {"snippet": snippet, "status": status}
+
+
+def upload(video: Path, metadata: dict, channel: str, progress=lambda fraction, text: None,
+           client: httpx.Client | None = None) -> str:
+    """Envia em pedaços e devolve o id no YouTube. Se a internet cai, pergunta até onde chegou e continua dali: recomeçar do
+    zero poderia publicar o mesmo vídeo duas vezes."""
+    size = video.stat().st_size
+    with client or httpx.Client(timeout=120) as http:
+        start = http.post(f"{UPLOAD}/videos", params={"uploadType": "resumable", "part": "snippet,status"}, json=metadata,
+                          headers={**_headers(http, channel), "X-Upload-Content-Type": "video/mp4",
+                                   "X-Upload-Content-Length": str(size)})
+        if start.status_code != 200:
+            raise RuntimeError(f"O YouTube recusou o envio: {_error(start)}")
+        place, sent, failures = start.headers["location"], 0, 0
+        with video.open("rb") as data:
+            while True:
+                data.seek(sent)
+                chunk = b"" if failures else data.read(CHUNK)
+                span = f"bytes {sent}-{sent + len(chunk) - 1}/{size}" if chunk else f"bytes */{size}"
+                try:
+                    answer = http.put(place, content=chunk, headers={**_headers(http, channel), "Content-Range": span})
+                    broken = answer.status_code >= 500 or answer.status_code == 429
+                except httpx.TransportError:
+                    answer, broken = None, True
+                if broken:
+                    failures += 1
+                    if failures > RETRIES:
+                        raise RuntimeError("A internet caiu no meio do envio. Antes de enviar de novo, veja no YouTube Studio se o "
+                                           "vídeo não chegou.")
+                    time.sleep(WAIT * 2 ** (failures - 1))
+                    continue
+                failures = 0
+                if answer.status_code in (200, 201):
+                    return answer.json()["id"]
+                if answer.status_code != 308:
+                    raise RuntimeError(f"O envio parou: {_error(answer)}")
+                received = answer.headers.get("range", "")
+                sent = int(received.split("-")[-1]) + 1 if received else 0
+                progress(sent / size, f"Enviando para o YouTube: {sent / size:.0%}")
+
+
+def _small(image: Path) -> bytes:
+    """O YouTube aceita capa de até 2 MB."""
+    raw = image.read_bytes()
+    if len(raw) <= 2_000_000:
+        return raw
+    from PIL import Image
+    for quality in (85, 75, 60, 40):
+        out = io.BytesIO()
+        Image.open(image).convert("RGB").save(out, "JPEG", quality=quality)
+        if out.tell() <= 2_000_000:
+            break
+    return out.getvalue()
+
+
+def set_thumbnail(video_id: str, image: Path, channel: str, client: httpx.Client | None = None) -> str:
+    """Põe a capa. Devolve um aviso se o YouTube não deixar."""
+    try:
+        with client or httpx.Client(timeout=60) as http:
+            answer = http.post(f"{UPLOAD}/thumbnails/set", params={"videoId": video_id, "uploadType": "media"},
+                               content=_small(image), headers={**_headers(http, channel), "Content-Type": "image/jpeg"})
+    except (httpx.HTTPError, OSError, RuntimeError) as error:
+        return f"O vídeo foi enviado, mas a capa não: {error}"
+    if answer.status_code == 200:
+        return ""
+    return (f"O vídeo foi enviado, mas o YouTube não aceitou a capa ({_error(answer)}). Costuma ser canal ainda não "
+            "verificado por telefone: youtube.com/verify.")
+
+
+def processed(video_id: str, channel: str, client: httpx.Client | None = None) -> bool:
+    """O YouTube já terminou de processar? Antes disso ele não aceita capa de Short."""
+    with client or httpx.Client(timeout=30) as http:
+        answer = http.get(f"{API}/videos", params={"part": "status", "id": video_id}, headers=_headers(http, channel))
+    items = answer.json().get("items") or [] if answer.status_code == 200 else []
+    return bool(items) and items[0]["status"].get("uploadStatus") == "processed"
+
+
+def _error(answer: httpx.Response) -> str:
+    try:
+        error = answer.json()["error"]
+        message = str(error["message"])
+        reason = str((error.get("errors") or [{}])[0].get("reason", ""))
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+        message, reason = answer.text[:200], ""
+    if reason == "uploadLimitExceeded":
+        return "o seu canal chegou ao limite de vídeos por dia. Tente amanhã."
+    if "quota" in (reason + message).lower():
+        return "o limite diário da sua chave acabou. Tente amanhã."
+    if reason == "accessNotConfigured":
+        return "falta ativar a \"YouTube Data API v3\" no Google (docs/YOUTUBE.md, passo 2)."
+    return message
+
+
+# ---------------- Um corte do Pajau ----------------
+
+def read_result(folder: Path) -> dict:
+    try:
+        return json.loads((folder / "resultado.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _record(folder: Path, **changes) -> None:
+    with _LOCK:
+        result = read_result(folder)
+        result["youtube"] = {**(result.get("youtube") or {}), **changes}
+        (folder / "resultado.json").write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+
+
+def sent(folder: Path) -> dict | None:
+    found = read_result(folder).get("youtube") or {}
+    return found if found.get("id") else None
+
+
+def read_hours(text: str) -> list[str]:
+    """"12h, 18:30 e 21" vira ["12:00", "18:30", "21:00"]."""
+    found = {(int(h), int(m or 0)) for h, m in re.findall(r"\b(\d{1,2})(?:\s*[:hH]\s*(\d{2})?)?(?!\d)", text or "")}
+    return [f"{h:02d}:{m:02d}" for h, m in sorted(found) if h < 24 and m < 60][:8]
+
+
+def next_free(channel: str, now: datetime | None = None) -> str:
+    """O próximo horário bom do canal que ainda não tem vídeo do Pajau por perto."""
+    now = now or datetime.now().astimezone()
+    chosen = options(channel)
+    busy = [datetime.fromisoformat(t) for t in (_load()["contas"].get(chosen["conta"]) or {}).get("agenda", [])]
+    for day in range(90):
+        date = (now + timedelta(days=day)).date()
+        for hour in chosen["horarios"]:
+            slot = datetime.combine(date, clock.fromisoformat(hour)).astimezone()
+            if slot >= now + timedelta(minutes=20) and all(abs(slot - t) >= APART for t in busy):
+                return slot.isoformat(timespec="seconds")
+    raise RuntimeError("A agenda deste canal está cheia pelos próximos 90 dias.")
+
+
+def _book(channel: str, when: str, keep: bool = True) -> None:
+    """Marca (ou desmarca, se o envio falhou) um horário na agenda da conta."""
+    with _LOCK:
+        data = _load()
+        found = data["contas"].get(options(channel)["conta"])
+        if found:
+            old = (datetime.now().astimezone() - timedelta(days=2)).isoformat()
+            found["agenda"] = [t for t in found.get("agenda", []) if t != when and t[:10] >= old[:10]] + [when] * keep
+            _save(data)
+
+
+def publish(folder: Path, channel: str, title: str, description: str, vertical: bool, tags: list[str], cover: Path | None,
+            visibility: str = "", publish_at: str = "", progress=lambda fraction, text: None) -> dict:
+    """Envia o vídeo pronto desta pasta e anota o que foi enviado."""
+    key = str(folder.resolve())
+    with _LOCK:
+        if key in _SENDING:
+            raise RuntimeError("Este vídeo já está sendo enviado.")
+        _SENDING.add(key)
+    try:
+        visibility = visibility or options(channel)["visibilidade"]
+        if visibility == "fila":
+            visibility, publish_at = "publico", next_free(channel)
+        when = publish_at or datetime.now().astimezone().isoformat(timespec="seconds")
+        if visibility == "publico":
+            _book(channel, when)
+        _record(folder, titulo=title, descricao=description)  # se falhar, o que a pessoa escreveu continua na tela
+        meta = video_metadata(title, description, visibility, publish_at, vertical, tags)
+        owner = account(channel) or {}
+        try:
+            video_id = upload(Path(read_result(folder)["video"]), meta, channel, progress)
+        except Exception:
+            _book(channel, when, keep=False)
+            raise
+        _record(folder, id=video_id, url=f"https://youtu.be/{video_id}", studio=f"https://studio.youtube.com/video/{video_id}/edit",
+                visibilidade=visibility, agendado=publish_at, conta=owner.get("nome", ""), erro="",
+                capa="esperando" if cover else "")
+        if cover and vertical:  # a capa do Short só entra depois que o YouTube processa: espera por fora
+            threading.Thread(target=_cover_later, args=(folder, video_id, cover, channel), daemon=True).start()
+        elif cover:
+            progress(0.99, "Enviando a capa…")
+            _record(folder, capa=set_thumbnail(video_id, cover, channel) or "ok")
+        return sent(folder) or {}
+    finally:
+        with _LOCK:
+            _SENDING.discard(key)
+
+
+def _cover_later(folder: Path, video_id: str, cover: Path, channel: str, tries: int = 60, pause: float = 20) -> None:
+    for _ in range(tries):
+        try:
+            if processed(video_id, channel):
+                break
+        except (httpx.HTTPError, RuntimeError, ValueError):
+            pass
+        time.sleep(pause)
+    if folder.exists():
+        _record(folder, capa=set_thumbnail(video_id, cover, channel) or "ok")
+
+
+def note_failure(folder: Path, error: Exception) -> None:
+    """Falhou sozinho: o vídeo continua pronto no PC e a tela mostra o motivo, com o botão para tentar de novo."""
+    _record(folder, erro=str(error) or error.__class__.__name__)

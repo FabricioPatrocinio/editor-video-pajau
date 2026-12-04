@@ -142,3 +142,4 @@ body { background: var(--pj-bg); color: #e8ebf1; font-family: "Inter", system-ui
   .steps .s span { display: none; } .steps .bar { width: 28px; }
   .clip img { width: 92px; }
 }
+.yt-done { border: 1px solid #2f6b45; background: rgba(47,107,69,.1); border-radius: 10px; padding: .7rem .9rem; }
