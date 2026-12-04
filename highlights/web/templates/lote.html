@@ -7,7 +7,13 @@
   </div>
   {% if pending %}
   <form method="post" action="/lote/{{ quote(live_name) }}/{{ batch }}/gerar">
-    <button class="btn btn-pj">🎬 Gerar {{ "todos os " ~ pending if pending > 1 else "o que falta" }}</button>
+    <button class="btn btn-pj">{{ "🚀 Gerar e publicar" if yt.alone else "🎬 Gerar" }} {{ "todos os " ~ pending if pending > 1 else "o que falta" }}</button>
+  </form>
+  {% elif to_send and yt.account %}
+  <form method="post" action="/lote/{{ quote(live_name) }}/{{ batch }}/publicar" class="d-flex gap-2" onsubmit="this.querySelector('button').disabled = true">
+    {% if yt.options.visibilidade in ("publico", "fila") %}<select class="form-select w-auto" name="lancamento" aria-label="Quando soltar">{% for key, text in yt.release.items() %}<option value="{{ key }}" {% if key == yt.options.lancamento %}selected{% endif %}>{{ text }}</option>{% endfor %}</select>
+    {% else %}<small class="muted align-self-center">{{ yt.visibility[yt.options.visibilidade][1] }}</small>{% endif %}
+    <button class="btn btn-pj text-nowrap">🚀 Publicar {{ "os " ~ to_send if to_send > 1 else "o que falta" }}</button>
   </form>
   {% endif %}
 </div>
@@ -19,6 +25,8 @@
       <div class="label mt-3 mb-1">Short {{ loop.index }} · {{ card.time }}</div>
       <div class="hook">{{ card.hook or card.chapter or "Sem gancho" }}</div>
       {% if card.title %}<small class="muted d-block mt-1">{{ card.title }}</small>{% endif %}
+      {% if card.sent %}<small class="d-block mt-2">{{ "🗓️ " ~ card.when if card.when else "✅ No YouTube" }} · <a class="link" href="{{ card.sent.url }}" target="_blank" rel="noopener">ver ↗</a></small>
+      {% elif card.error %}<small class="d-block mt-2 text-warning">⚠️ {{ card.error }}</small>{% endif %}
       <div class="d-flex gap-2 mt-3">
         {% if card.ready %}
         <a class="btn btn-pj btn-sm flex-grow-1" href="/pronto/{{ quote(card.name) }}">▶ Ver pronto</a>

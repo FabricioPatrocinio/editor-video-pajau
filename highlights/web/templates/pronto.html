@@ -10,14 +10,15 @@
       {% if pub.titles %}
       <div class="label">Títulos sugeridos</div>
       {% for t in pub.titles %}
-      <div class="copy-row"><span>{{ t }}</span><button class="btn btn-link link p-0" data-copy="{{ t }}">copiar</button></div>
+      <div class="copy-row"><span>{{ t }}</span><span class="text-nowrap">{% if yt.account %}<button class="btn btn-link link p-0 me-3" data-title="{{ t }}" onclick="document.querySelector('#yt-form [name=titulo]').value = this.dataset.title">usar</button>{% endif %}<button class="btn btn-link link p-0" data-copy="{{ t }}">copiar</button></span></div>
       {% endfor %}
       {% endif %}
-      {% if pub.description %}
+      {% if pub.description or yt.account %}
       <div class="d-flex justify-content-between mt-3"><div class="label">Descrição</div><button class="btn btn-link link p-0 copy" data-copy-from="#descricao">copiar</button></div>
-      <textarea id="descricao" class="form-control small" rows="7" readonly>{{ pub.description }}</textarea>
+      <textarea id="descricao" class="form-control small" rows="7" name="descricao" form="yt-form" aria-label="Descrição">{{ yt.description }}</textarea>
       {% endif %}
     </div>
+    {% include "_youtube.html" %}
     {% for note in notes %}<p class="small muted mt-2 mb-0">ℹ️ {{ note }}</p>{% endfor %}
   </div>
   <div class="col-lg-6"><div id="capas">{% include "_capas.html" %}</div></div>

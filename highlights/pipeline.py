@@ -131,11 +131,13 @@ def find_segments_with_map(
     progress: Progress = _no_progress,
     reuse_map: bool = True,
     whole: bool = False,
+    each: float = 0.0,
 ) -> tuple[Path, list[Candidate], str]:
     """Etapa 1 (mapa da live) + preparação da etapa 2 (zoom e fala nos trechos escolhidos).
 
     Se a live já foi mapeada (mapa.json), a IA escolhe pelo índice em texto, sem olhar as fotos de novo.
     Se o índice não tiver o que foi pedido, olha a live inteira como da primeira vez.
+    each: duração de cada Short (0 no horizontal). Short precisa de espaço em volta do momento para a cena correr.
     whole (sem cortes no meio): não precisa de mapa, o único trecho é o vídeo todo."""
     from .ai.plan import build_live_map
     from .analysis.audio import extract_mono_audio
@@ -191,24 +193,26 @@ def find_segments_with_map(
         live_map, usage_text = build_live_map(frames, output / f"mapa-{interval:g}-folhas", briefing, avoid, target_duration)
         index_file.write_text(json.dumps(live_map, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    chosen = [(low, high, "O vídeo inteiro, já pronto")] if whole and high - low >= 5 else []
-    for raw in _strongest(live_map.get("segmentos", []), target_duration):
-        start = max(0.0, float(raw["start"]) - interval)
-        end = min(duration, float(raw["end"]) + interval)
+    chosen = [(low, high, "O vídeo inteiro, já pronto", 0)] if whole and high - low >= 5 else []
+    segments = _strongest(live_map.get("segmentos", []), target_duration, each)
+    for raw in segments:
+        margin = max(interval, _margin(raw, segments, each))
+        start = max(0.0, float(raw["start"]) - margin)
+        end = min(duration, float(raw["end"]) + margin)
         if chosen and start < chosen[-1][1]:  # a folga de um trecho não repete o vizinho
             start = chosen[-1][1]
         if any(a <= start and end <= b for a, b in ignore_intervals or []):
             continue  # o pedido mandou pular esse pedaço da live
         if end - start >= 5:
-            chosen.append((start, end, str(raw.get("descricao", ""))))
+            chosen.append((start, end, str(raw.get("descricao", "")), int(raw.get("short") or 0)))
     if not chosen:
         return output, [], live_map.get("resumo", "")
 
-    total = sum(end - start for start, end, _ in chosen)
+    total = sum(end - start for start, end, *_ in chosen)
     # Uma foto a cada 2 s (até ~900 no total): é o que permite ver o golpe, e não só o antes e o depois.
     step = max(2.0, math.ceil(2 * total / 900) / 2)
     candidates = []
-    for index, (start, end, description) in enumerate(chosen, 1):
+    for index, (start, end, description, short) in enumerate(chosen, 1):
         progress(0.35 + 0.3 * index / len(chosen), f"Zoom no trecho {index} de {len(chosen)}: {description[:60]}")
         zoom = sample_frames(path, output / "zoom" / f"{start:.0f}-{end:.0f}-{step:.0f}", step, start, end - start)
         silent = sum(max(0.0, min(end, b) - max(start, a)) for a, b in muted)
@@ -216,7 +220,7 @@ def find_segments_with_map(
             description += " [ATENÇÃO: este trecho está sem áudio na live original]"
         candidates.append(Candidate(
             id=f"segmento-{index:02d}", start=start, end=end, score=1.0,
-            previews=[str(f) for _, f in zoom], frame_times=[t for t, _ in zoom], description=description,
+            previews=[str(f) for _, f in zoom], frame_times=[t for t, _ in zoom], description=description, short=short,
         ))
 
     if transcription_enabled():
@@ -245,13 +249,53 @@ def _good_index(path: Path) -> dict | None:
     return index if any("forca" in s for s in index.get("segmentos", [])) else None
 
 
-def _strongest(segments: list[dict], target: float) -> list[dict]:
+def _margin(segment: dict, segments: list[dict], each: float) -> float:
+    """Momento curto demais para um Short (o mapa às vezes marca só o auge): abre para os lados até dar umas 2 vezes a duração."""
+    group = [s for s in segments if s.get("short", 0) == segment.get("short", 0)]
+    total = sum(float(s["end"]) - float(s["start"]) for s in group)
+    return min(45.0, max(0.0, 2 * each - total) / (2 * len(group)))
+
+
+def share(candidates: list[Candidate], count: int, target: float) -> list[list[Candidate]]:
+    """Vários Shorts de uma vez: o material de cada um. Vale a divisão que o mapa fez; sem ela, ou se ficou alguém sem nada,
+    a gravação é dividida em partes seguidas. Quem ficou com pouco recebe também os trechos mais perto."""
+    ordered = sorted(candidates, key=lambda c: c.start)
+    size = lambda group: sum(c.end - c.start for c in group)
+    groups = [[c for c in ordered if c.short == n] for n in range(1, count + 1)]
+    if not all(groups):
+        while len(ordered) < count:  # uma luta só para vários Shorts: cada um fica com uma parte dela
+            longest = max(ordered, key=lambda c: c.end - c.start)
+            if longest.end - longest.start < 2 * max(10.0, 0.5 * target):
+                break
+            middle, at = (longest.start + longest.end) / 2, ordered.index(longest)
+            halves = []
+            for name, low, high in (("a", longest.start, middle), ("b", middle, longest.end)):
+                photos = [(t, p) for t, p in zip(longest.frame_times, longest.previews) if low <= t < high]
+                halves.append(replace(longest, id=f"{longest.id}{name}", start=low, end=high,
+                                      **({"frame_times": [t for t, _ in photos], "previews": [p for _, p in photos]}
+                                         if photos else {})))
+            ordered[at:at + 1] = halves
+        count = min(count, len(ordered))
+        groups = [ordered[len(ordered) * n // count: len(ordered) * (n + 1) // count] for n in range(count)]
+    result = []
+    for group in groups:
+        group, center = list(group), sum(c.start + c.end for c in group) / (2 * len(group))
+        for other in sorted((c for c in ordered if c not in group), key=lambda c: abs((c.start + c.end) / 2 - center)):
+            if size(group) >= 1.5 * target:
+                break
+            group.append(other)
+        result.append(sorted(group, key=lambda c: c.start))
+    return result
+
+
+def _strongest(segments: list[dict], target: float, each: float = 0.0) -> list[dict]:
     """Os trechos que o mapa mandou usar, em ordem. Se são muitos, só os mais fortes: assim cabem mais fotos de cada um."""
     used = [s for s in segments if s.get("usar")]
     limit, total, kept = max(600.0, 4 * target), 0.0, []
     for segment in sorted(used, key=lambda s: -int(s.get("forca") or 2)):
         total += float(segment["end"]) - float(segment["start"])
-        if not kept or total <= limit or int(segment.get("forca") or 2) == 3:
+        own = sum(float(s["end"]) - float(s["start"]) for s in kept if s.get("short", 0) == segment.get("short", 0))
+        if not kept or total <= limit or int(segment.get("forca") or 2) == 3 or own < 2 * each:
             kept.append(segment)
     return sorted(kept, key=lambda s: float(s["start"]))
 
@@ -270,7 +314,7 @@ def muted_warning(output: Path) -> str:
 
 
 def _direct(output: Path, clean: list[dict], spare: list[dict], avoid: str, briefing: str, plan: ReviewPlan,
-            warnings: list[str], target: float) -> tuple[list[dict], list[dict]]:
+            warnings: list[str], target: float, hits: list[dict]) -> tuple[list[dict], list[dict]]:
     """O diretor (ai/director.py) vê a montagem inteira; as cenas fracas e as partes mortas saem (montage.polish)."""
     from . import montage
     from .ai import director
@@ -284,6 +328,10 @@ def _direct(output: Path, clean: list[dict], spare: list[dict], avoid: str, brie
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     warnings.append(f"Diretor: {usage}")
+    pool = [{**item, "cinematic": verdicts.get(n, {}).get("cinematica", item.get("cinematic", ""))}
+            for n, item in enumerate(clean + spare)]  # ele viu a cena segundo a segundo: sabe melhor se é cutscene
+    clean, spare = pool[:len(clean)], pool[len(clean):]
+    hits += [{"em": v["impacto"], "forca": v["nota"], "folga": 1.0} for v in verdicts.values() if v.get("impacto")]
     clean, spare, removed, notes = montage.polish(clean, spare, verdicts, target, guard.enforce)
     plan.removed += removed
     plan.montage += notes
@@ -292,21 +340,23 @@ def _direct(output: Path, clean: list[dict], spare: list[dict], avoid: str, brie
 
 def _inspect(output: Path, clean: list[dict], spare: list[dict], avoid: str, briefing: str, plan: ReviewPlan,
              warnings: list[str], ranges: list[tuple[float, float, str]], limits: dict[str, float], aspect: str,
-             target: float, rules: bool, keep_order: bool, asked_start: bool, allowed: set[str]) -> tuple[list[dict], list[dict]]:
+             target: float, rules: bool, keep_order: bool, asked_start: bool, allowed: set[str],
+             hits: list[dict]) -> tuple[list[dict], list[dict]]:
     """O fiscal (ai/check.py): corta o que é proibido e arruma a abertura e o final (montage.py).
 
-    Com regras e vídeo curto, olha tudo a 4 fotos por segundo. Senão, só a abertura, o final e outros começos."""
+    Short (ou vídeo curto com regras), olha tudo a 4 fotos por segundo. Senão, só a abertura, o final e outros começos."""
     from . import montage
     from .ai import check
     from .analysis import rules as guard
     from .export.shorts import reaction_peaks
     seconds = lambda items: sum(item["end"] - item["start"] for item in items)
-    full = rules and seconds(clean) <= check.MAX_SECONDS
+    full = (rules or aspect == "9:16") and seconds(clean) <= check.MAX_SECONDS
+    room = check.MAX_SECONDS if rules else 1.5 * target  # sem regra para conferir nas reservas, gasta menos
     if rules and not full:
         warnings.append("Vídeo longo: o que você mandou ignorar foi conferido com uma foto por segundo, não quadro a quadro.")
     checked = []  # reservas que cabem na conferência; as outras ficam de fora, para não oferecer trecho sem conferir
     for item in spare:
-        if not full or seconds(clean) + seconds(checked) + item["end"] - item["start"] <= check.MAX_SECONDS:
+        if not full or seconds(clean) + seconds(checked) + item["end"] - item["start"] <= room:
             checked.append(item)
     video, folder = video_path(output), output / "fiscal"
     peaks = lambda start, end: reaction_peaks(video, start, end)
@@ -320,6 +370,7 @@ def _inspect(output: Path, clean: list[dict], spare: list[dict], avoid: str, bri
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     warnings.append(f"Fiscal: {usage}")
+    hits += [{**hit, "folga": 0.5} for hit in seen.get("impactos") or []]
     found = [(f["de"] - 0.4, f["ate"] + 0.3, f["o_que"] if f["tipo"] == "outro" else f["tipo"]) for f in seen["achados"]
              if f["tipo"] not in allowed]
     banned = ranges + found
@@ -340,23 +391,14 @@ def _inspect(output: Path, clean: list[dict], spare: list[dict], avoid: str, bri
     return clean, guard.enforce(checked, found)[0]
 
 
-def _refill(clean: list[dict], spare: list[dict], planned: float, target: float) -> tuple[list[dict], list[dict]]:
-    """Se os cortes tiraram mais de 30% do vídeo, reservas limpas entram no lugar, em ordem da live e sem
-    mexer no último trecho (é o final que o pedido escolheu)."""
-    from .montage import insert
-    spare = list(spare)
-    total = lambda: sum(item["end"] - item["start"] for item in clean)
-    while spare and clean and total() < 0.7 * planned and total() + spare[0]["end"] - spare[0]["start"] <= target * 1.05:
-        clean = insert(clean, spare.pop(0))
-    return clean, spare
-
-
 def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid: str, target_duration: float,
                  aspect: str = "16:9", progress: Progress = _no_progress, sheet: dict | None = None,
-                 channel: str = "") -> ReviewPlan:
+                 channel: str = "", used: list[tuple[float, float]] = ()) -> ReviewPlan:
     """Plano da IA com as regras do pedido valendo à força (ver analysis/rules.py): o que é proibido é medido
     antes, vai para a IA evitar, e o que ainda sobrar é cortado do plano. `sheet` é a ficha do pedido (ai/intent.py);
-    sem ela (linha de comando), as regras saem das palavras do texto. `channel` é o canal em texto (channel_prompt)."""
+    sem ela (linha de comando), as regras saem das palavras do texto. `channel` é o canal em texto (channel_prompt).
+    `used`: o que já está em outro Short do mesmo pedido."""
+    from . import montage
     from .ai import intent
     from .ai.config import env_flag
     from .analysis import rules as guard
@@ -364,9 +406,12 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
     rules = guard.wanted(avoid, briefing) if sheet is None else set(sheet["proibir"])
     keep_black = guard.asks_for_black(briefing) if sheet is None else sheet["manter_tela_preta"]
     whole = bool(sheet and sheet["inteiro"])
+    strict = set(rules)  # o que a pessoa proibiu. Surra sai sempre, menos se ela quer mostrar derrotas.
+    if not whole and not (sheet and sheet["mostrar_derrotas"]):
+        rules = rules | {"surra"}
     avoid, asked = intent.full_avoid(avoid, sheet or {}), f"{briefing}\n{intent.for_planner(sheet or {})}".strip()
     ranges, warnings = [], []
-    if whole and (rules or avoid.strip()):
+    if whole and (strict or avoid.strip()):
         warnings.append("⚠️ Você pediu sem cortes no meio: o que era para ignorar só saiu se estava no começo ou no fim.")
     try:
         ranges, warnings = ([], warnings) if whole else guard.measure(
@@ -377,6 +422,7 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
             speech=[float(t) for c in candidates for t in re.findall(r"\[t=([\d.]+)\]", c.transcript or "")])
     except Exception as error:
         warnings = [f"⚠️ Não consegui medir os trechos ({error}): confira golpes, mortes e telas pretas."]
+    ranges = sorted(ranges + [(a, b, "já está em outro Short") for a, b in used])
     for candidate in candidates:
         candidate.forbidden = [{"de": round(a, 1), "ate": round(b, 1), "motivo": kind} for a, b, kind in ranges
                                if b > candidate.start and a < candidate.end]
@@ -390,35 +436,55 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
         only = max(plan.items, key=lambda item: item.end - item.start)
         start, end = min(i.start for i in plan.items), max(i.end for i in plan.items)
         plan.items, plan.reserves = [replace(only, start=start, end=min(end, start + target_duration), transition="corte")], []
-    planned = sum(item.end - item.start for item in plan.items)
     clean, plan.removed = guard.enforce([asdict(item) for item in plan.items], ranges)
     spare, _ = guard.enforce([asdict(item) for item in plan.reserves], ranges)
+    scenes, hits = sheet["cinematicas"] if sheet else [], []
+    limits = {c.id: (c.start, c.end) for c in candidates}
+    banned = lambda: sorted(ranges + [(r["de"], r["ate"], r["tipo"]) for r in plan.removed])
+
+    def tidy(items: list[dict], extra: list[dict], grow: bool, lead: bool = False) -> tuple[list[dict], list[dict]]:
+        items, gone = montage.cutscenes(items, scenes, target_duration, aspect)
+        plan.removed += gone
+        extra = [i for i in extra if not i.get("cinematic") or "todas" in scenes]
+        return montage.flow(items, extra, banned(), limits, target_duration, aspect, grow, lead)
+
+    if not whole:
+        clean, spare = tidy(clean, spare, True, aspect == "9:16")
     long_video = aspect != "9:16" or sum(i["end"] - i["start"] for i in clean) > 150
     if clean and not whole and long_video and env_flag("PAJAU_DIRETOR", True):
         progress(0.7, "O diretor está assistindo à montagem, cena por cena…")
-        clean, spare = _direct(output, clean, spare, avoid, asked, plan, warnings, target_duration)
-        planned = sum(item["end"] - item["start"] for item in clean)
+        clean, spare = _direct(output, clean, spare, avoid, asked, plan, warnings, target_duration, hits)
+        clean, spare = tidy(clean, spare, False)
     if clean and not whole and env_flag("PAJAU_FISCAL", True):
         progress(0.8, "O fiscal está conferindo os trechos, a abertura e o final…")
         clean, spare = _inspect(output, clean, spare, avoid, asked, plan, warnings, ranges,
                                 {c.id: c.end for c in candidates}, aspect, target_duration,
-                                bool(rules or avoid.strip()), bool(sheet and sheet["ordem_da_live"]),
+                                bool(strict or avoid.strip()), bool(sheet and sheet["ordem_da_live"]),
                                 bool(sheet and sheet["comeco"]),
                                 # Golpe e morte só saem se o pedido proíbe. Sem a ficha, na dúvida, o campo Ignorar decide.
-                                {"golpe sofrido", "morte"} - rules if sheet or not avoid.strip() else set())
-    clean, spare = _refill(clean, spare, planned, target_duration)
+                                ({"golpe sofrido", "morte"} - rules if sheet or not avoid.strip() else set())
+                                | ({"surra"} - rules), hits)
+        # O que a conferência tirou volta em cenas limpas. No horizontal só por reservas, que o diretor já viu.
+        clean, spare = tidy(clean, spare, aspect == "9:16")
     if plan.items and not clean:
         plan.summary = ("Nenhuma cena escolhida passou na conferência (parada, sem sentido ou com algo que você mandou "
                         "ignorar), e vídeo ruim não vale a pena gerar. Tente outro pedido ou outra live. ") + plan.summary
     from .export.transitions import lively, only_allowed
     if sheet and sheet["transicoes"]:
         clean = only_allowed(clean, sheet["transicoes"])
-    elif aspect == "9:16":
+    elif not whole:
         clean = lively(clean)
+    if clean and not whole and hits:
+        from .export.effects import snap
+        source = video_path(output)
+        hits = [{**hit, "em": snap(source, hit["em"], hit["folga"])} for hit in hits]
+        clean = montage.effects(clean, hits, aspect, sheet["camera_lenta"] if sheet else "",
+                                not (sheet and sheet["zoom_reacoes"] == "nao"))
     total = sum(item["end"] - item["start"] for item in clean)
-    if clean and sheet and not whole and (sheet["duracao_segundos"] or aspect != "9:16") and total < 0.75 * target_duration:
+    if clean and sheet and not whole and total < 0.85 * target_duration:
         warnings.append(f"⚠️ Ficou com {intent.length_text(total)} dos {intent.length_text(target_duration)} pedidos: não havia "
                         "mais trechos bons que obedecessem ao pedido.")
+    plan.removed = [r for r in plan.removed if r["tipo"] != "já está em outro Short"]
     if clean and plan.removed:  # o texto da IA foi escrito antes de a conferência tirar cenas
         plan.summary = f"Depois da conferência ficou com {intent.length_text(total)}. Sobre a escolha: {plan.summary}"
     plan.items, plan.reserves = [PlanItem(**item) for item in clean], [PlanItem(**item) for item in spare]
@@ -474,7 +540,8 @@ def export_plan(output: Path, items: list[PlanItem] | list[dict], aspect: str, s
     focuses = [float(row.get("focus", 0.5)) for row in rows]
     clips_dir = output / f"clips-{stamp}"
     clips = export_cuts(project["video_path"], cuts, clips_dir, aspect, "precise",
-                        focuses=focuses, shorts=shorts, notes=notes, progress=progress, hook=hook, fade_out=fade_out)
+                        focuses=focuses, shorts=shorts, notes=notes, progress=progress, hook=hook, fade_out=fade_out,
+                        looks=rows)
     final = join_with_transitions(clips, [row.get("transition", "corte") for row in rows], output / f"video-final-{stamp}.mp4")
     # Os cortes soltos só servem para montar o vídeo final: apagar economiza o mesmo tanto de disco que o vídeo.
     shutil.rmtree(clips_dir, ignore_errors=True)
@@ -530,6 +597,7 @@ def log_run(output: Path, candidates: list[Candidate], plan: ReviewPlan, briefin
 
 def chapters(items: list[dict]) -> list[tuple[float, str]]:
     """Início de cada trecho no vídeo final, já descontando a sobreposição das transições."""
+    from .export.effects import extra
     from .export.transitions import TRANSITIONS
 
     result, position = [], 0.0
@@ -540,7 +608,7 @@ def chapters(items: list[dict]) -> list[tuple[float, str]]:
         name = item.get("chapter") or item.get("kind", "")
         if not result or result[-1][1] != name:  # pedaços do mesmo momento são um capítulo só
             result.append((max(0.0, position), name))
-        position += float(item["end"]) - float(item["start"])
+        position += float(item["end"]) - float(item["start"]) + extra({"impact": 0, "effect": "", **item})
     return result
 
 

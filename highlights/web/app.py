@@ -10,18 +10,21 @@ import subprocess
 import time
 import uuid
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
-from fastapi import FastAPI, Form, HTTPException, Request
+import httpx
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from .. import youtube
 from ..channel import channel_prompt, channels, get_channel, last_used, refresh, remember, remove_channel, save_channel
 from ..ai.style import load_style, save_style_text
 from ..export.covers import COLORS, FONT_NAMES, FONTS, load_covers, restyle_cover, use_scene
 from ..export.shorts import CORNERS, camera_moment, camera_timeline, load_settings, preview_frame, save_settings, video_size, with_camera
+from ..export.effects import EFFECTS, moment
 from ..export.transitions import TRANSITIONS, make_preview
 from . import jobs, logic
 from .history import past_requests, save_request
@@ -349,21 +352,24 @@ def _start_analysis(draft: dict) -> str:
     def work(job: jobs.Job) -> str:
         from datetime import datetime
 
-        from ..pipeline import analysis_mode, find_candidates, find_segments_with_map, muted_warning
+        from ..pipeline import analysis_mode, find_candidates, find_segments_with_map, muted_warning, share
         # Sem cortes no meio não há momento para escolher: o aviso de Short ("comece direto na ação") só atrapalha.
         brief = briefing(game, request_text, "16:9" if sheet["inteiro"] else aspect, duration)
         wishes = f" {for_planner(sheet)}".rstrip()  # o mapa também precisa achar o começo e o fim pedidos
         if channel["sobre"]:
             wishes += f" (Só contexto, o pedido vence: o vídeo é para um canal assim: {channel['sobre']})"
         if count > 1:
-            brief += (f" Quero {count} Shorts diferentes desta live: marque usar=true em exatamente {count} momentos "
-                      f"fortes e independentes, cada um de até {target:.0f} s e que se entenda sozinho. Se o pedido "
-                      "descreve tipos diferentes de Short, escolha um momento para cada tipo, na descrição diga qual é.")
+            brief += (f" Quero {count} Shorts diferentes desta live, de {target:.0f} s cada. Em cada segmento usar=true, preencha "
+                      f"\"short\" com o número dele, de 1 a {count}. Cada Short precisa de material próprio e com folga: uma luta "
+                      f"ou situação inteira, com pelo menos {3 * target:.0f} s no total, e não só o auge. Se o pedido descreve tipos "
+                      "diferentes de Short, um número para cada tipo. Se é tudo sobre uma luta só, divida a luta entre eles "
+                      "(por fase ou por tempo), e cada parte com um bom final.")
         report = lambda f, t: job.report(f * 0.9, t)
         if analysis_mode() == "mapa" or sheet["inteiro"]:
             output, candidates, summary = find_segments_with_map(source, brief + wishes, avoid, target * count, skip,
                                                                  progress=report, reuse_map=reuse_map,
-                                                                 whole=sheet["inteiro"])
+                                                                 whole=sheet["inteiro"],
+                                                                 each=target if aspect == "9:16" else 0.0)
             if not candidates:
                 raise RuntimeError(f"A IA não achou trechos para o pedido. {summary}")
         else:
@@ -379,18 +385,19 @@ def _start_analysis(draft: dict) -> str:
                                lambda f, t: job.report(0.9 + 0.06 * f, t))
             return f"/conferir/{quote(web_name(folder))}"
 
-        # Vários Shorts: cada momento achado vira um Short com plano, gancho e capa próprios.
+        # Vários Shorts: cada um com o seu material, plano, gancho e capa, sem repetir cena do outro.
         batch = datetime.now().strftime("%Y%m%d-%H%M%S")
-        single = briefing(game, request_text, aspect, duration) + " Este Short usa um momento só."
-        chosen = sorted(candidates[:count], key=lambda c: c.start)
-        made = 0
-        for number, candidate in enumerate(chosen, 1):
+        single = briefing(game, request_text, aspect, duration) 
+        chosen = share(candidates, count, target)
+        made, used = 0, []
+        for number, group in enumerate(chosen, 1):
             job.report(0.9 + 0.09 * (number - 1) / len(chosen), f"A IA está montando o Short {number} de {len(chosen)}…")
-            own = (f" Este Short é só sobre este momento: {candidate.description}. O pedido pode descrever outros Shorts: "
-                   "ignore essas partes.") if candidate.description else ""
+            own = (f" O pedido vale para {len(chosen)} Shorts; monte só o {number}, com estes candidatos. Se ele descreve tipos "
+                   "diferentes de Short, siga a parte que combina com eles e ignore as outras.")
             try:
-                _make_cut(live, [candidate], single + own, avoid, target,
-                          {**info, "pedido": f"{request_text} · Short {number}", "lote": batch}, extra)
+                folder = _make_cut(live, group, single + own, avoid, target,
+                                   {**info, "pedido": f"{request_text} · Short {number}", "lote": batch}, extra, used=used)
+                used += [(i["start"], i["end"]) for i in load_review(folder)["items"] if not i.get("reserva")]
                 made += 1
             except RuntimeError:
                 continue  # a IA não aproveitou esse momento; segue com os outros
@@ -403,7 +410,7 @@ def _start_analysis(draft: dict) -> str:
 
 
 def _make_cut(live: Path, candidates: list, brief: str, avoid: str, target: float, info: dict, extra: dict,
-              progress=lambda fraction, text: None) -> Path:
+              progress=lambda fraction, text: None, used: list[tuple[float, float]] = ()) -> Path:
     """Um vídeo novo da live: pasta própria, plano da IA e o estado da conferência."""
     from dataclasses import asdict
 
@@ -412,7 +419,7 @@ def _make_cut(live: Path, candidates: list, brief: str, avoid: str, target: floa
     (folder / "candidates.json").write_text(json.dumps([asdict(c) for c in candidates], ensure_ascii=False),
                                             encoding="utf-8")
     plan = plan_with_ai(folder, candidates, brief, avoid, target, info["aspect"], progress=progress,
-                        sheet=extra["sheet"], channel=extra["channel"])
+                        sheet=extra["sheet"], channel=extra["channel"], used=list(used))
     if not plan.items:
         shutil.rmtree(folder, ignore_errors=True)
         raise RuntimeError(f"A IA não escolheu nenhum trecho. {plan.summary}")
@@ -432,7 +439,7 @@ def progress_page(request: Request, job_id: str):
     job = jobs.JOBS.get(job_id)
     if not job:
         return RedirectResponse("/", status_code=303)
-    return page(request, "progresso.html", step=2 if job.steps is jobs.EXPORT_STEPS else 1, job=job, job_id=job_id)
+    return page(request, "progresso.html", step=3 if job.steps is jobs.UPLOAD_STEPS else 1 if job.steps in (jobs.REQUEST_STEPS, jobs.ANALYSIS_STEPS) else 2, job=job, job_id=job_id)
 
 
 @app.get("/progresso/{job_id}/estado", response_class=HTMLResponse)
@@ -447,8 +454,8 @@ def progress_state(request: Request, job_id: str):
 
 def _review_context(folder: Path, review: dict, selected: int) -> dict:
     kept = kept_items(review)
-    return {"name": web_name(folder), "review": review, "selected": selected, "asked": asked_text(folder), "kept_count": len(kept),
-            "kept_time": time_text(total_seconds(kept)), "transitions": list(TRANSITIONS),
+    return {"name": web_name(folder), "review": review, "selected": selected, "publishes": _will_publish(folder), "asked": asked_text(folder), "kept_count": len(kept),
+            "kept_time": time_text(total_seconds(kept)), "transitions": list(TRANSITIONS), "effects": EFFECTS,
             "spares": [(i, item) for i, item in enumerate(review["items"]) if item.get("reserva")]}
 
 
@@ -492,15 +499,17 @@ def _player(request: Request, folder: Path, review: dict, index: int) -> HTMLRes
     from ..pipeline import video_path
     item = review["items"][index]
     stem = f"{item['start']:.1f}-{item['end']:.1f}"
+    effect = f"{item['effect']}{item['impact']:.1f}" if moment({"effect": "", **item}) is not None else ""
     if review.get("aspect") == "9:16":  # a prévia do Short é o Short: vertical e com o enquadramento escolhido
         import hashlib
 
         from ..export.shorts import preview_clip
-        look = hashlib.sha1(json.dumps([review.get("shorts"), item.get("focus")], sort_keys=True).encode()).hexdigest()[:8]
+        look = hashlib.sha1(json.dumps([review.get("shorts"), item.get("focus"), effect], sort_keys=True).encode()).hexdigest()[:8]
         preview = preview_clip(video_path(folder), item["start"], item["end"], review.get("shorts") or {},
-                               float(item.get("focus", 0.5)), folder / "previas" / f"short-{stem}-{look}.mp4")
+                               float(item.get("focus", 0.5)), folder / "previas" / f"short-{stem}-{look}.mp4", item)
     else:
-        preview = make_preview(video_path(folder), item["start"], item["end"], folder / "previas" / f"{stem}.mp4")
+        preview = make_preview(video_path(folder), item["start"], item["end"],
+                               folder / "previas" / f"{stem}{effect and '-' + effect}.mp4", item)
     context = {**_review_context(folder, review, index), "item": item, "index": index,
                "preview_url": file_url(folder, preview)}
     return templates.TemplateResponse(request, "_player.html", context)
@@ -550,7 +559,7 @@ def include_clip(name: str, index: int):
 
 @app.post("/conferir/{name}/trecho/{index}/ajustar", response_class=HTMLResponse)
 def adjust_clip(request: Request, name: str, index: int, campo: str = Form(""), delta: float = Form(0),
-                transicao: str = Form("")):
+                transicao: str = Form(""), efeito: str | None = Form(None)):
     folder = folder_of(name)
     review = load_review(folder)
     item = review["items"][index]
@@ -560,6 +569,13 @@ def adjust_clip(request: Request, name: str, index: int, campo: str = Form(""), 
             review["items"][index] = changed
     if transicao in TRANSITIONS:
         review["items"][index]["transition"] = transicao
+    if efeito in EFFECTS:
+        item = review["items"][index] = {**review["items"][index], "effect": efeito}
+        if efeito and moment(item) is None:  # ainda sem golpe marcado: usa o som mais forte do trecho
+            from ..export.shorts import reaction_peaks
+            from ..pipeline import video_path
+            loud = reaction_peaks(video_path(folder), item["start"], item["end"], 1)
+            item["impact"] = round(item["start"] + (loud[0] if loud else (item["end"] - item["start"]) / 2), 2)
     save_review(folder, review)
     return _player(request, folder, review, index)
 
@@ -612,19 +628,26 @@ def export_cut(folder: Path, report) -> None:
     make_publication_covers(folder, review.get("publication") or {}, items, aspect, notes,
                             get_channel(logic.asked_info(folder).get("canal", ""))["sobre"])
     report(0.98, "Finalizando…")
-    (folder / "resultado.json").write_text(json.dumps({"video": str(path), "notes": notes}, ensure_ascii=False),
-                                           encoding="utf-8")
+    before = youtube.sent(folder)  # gerar de novo não esquece que este vídeo já foi para o YouTube
+    (folder / "resultado.json").write_text(json.dumps({"video": str(path), "notes": notes, **({"youtube": before} if before else {})},
+                                                      ensure_ascii=False), encoding="utf-8")
 
 
 @app.post("/gerar/{name}")
 def generate(name: str):
     folder = folder_of(name)
 
+    alone = _will_publish(folder)
+
     def work(job: jobs.Job) -> str:
-        export_cut(folder, job.report)
+        part = jobs.PUBLISH if alone else 1.0
+        export_cut(folder, lambda f, t: job.report(part * f, t))
+        if alone:
+            _publish_alone(folder, lambda f, t: job.report(part + (1 - part) * f, t))
         return f"/pronto/{quote(web_name(folder))}"
 
-    job_id = jobs.start("Gerando o seu vídeo", jobs.EXPORT_STEPS, work)
+    job_id = jobs.start("Gerando e publicando o seu vídeo" if alone else "Gerando o seu vídeo",
+                        jobs.EXPORT_AND_UPLOAD_STEPS if alone else jobs.EXPORT_STEPS, work)
     return RedirectResponse(f"/progresso/{job_id}", status_code=303)
 
 
@@ -646,26 +669,39 @@ def _batch(live_name: str, batch: str) -> list[Path]:
 
 @app.get("/lote/{live_name}/{batch}", response_class=HTMLResponse)
 def batch_page(request: Request, live_name: str, batch: str):
-    cards = []
-    for folder in _batch(live_name, batch):
+    cards, folders = [], _batch(live_name, batch)
+    channel = _cut_channel(folders[0])
+    for folder in folders:
         review = load_review(folder)
         kept = kept_items(review)
         titles = (review.get("publication") or {}).get("titles") or []
         cards.append({"name": web_name(folder), "hook": review.get("hook") or "", "title": titles[0] if titles else "",
                       "time": time_text(total_seconds(kept)), "ready": (folder / "resultado.json").exists(),
+                      "sent": youtube.sent(folder),
+                      "when": _day_hour(youtube.sent(folder)["agendado"]) if (youtube.sent(folder) or {}).get("agendado") else "", "error": (youtube.read_result(folder).get("youtube") or {}).get("erro"),
                       "chapter": (kept[0].get("chapter") if kept else "") or ""})
     pending = sum(not card["ready"] for card in cards)
-    return page(request, "lote.html", step=2, cards=cards, live_name=live_name, batch=batch, pending=pending)
+    return page(request, "lote.html", step=2, cards=cards, live_name=live_name, batch=batch, pending=pending,
+                yt={"account": youtube.account(channel), "options": youtube.options(channel), "release": youtube.RELEASE,
+                    "visibility": youtube.VISIBILITY,
+                    "channel": channel, "alone": youtube.publishes_alone(channel)},
+                to_send=sum(card["ready"] and not card["sent"] for card in cards))
 
 
 @app.post("/lote/{live_name}/{batch}/gerar")
 def batch_generate(live_name: str, batch: str):
-    cuts = [folder for folder in _batch(live_name, batch) if not (folder / "resultado.json").exists()]
+    everyone = _batch(live_name, batch)
+    cuts = [folder for folder in everyone if not (folder / "resultado.json").exists()]
+    alone = youtube.publishes_alone(_cut_channel(everyone[0]))
 
     def work(job: jobs.Job) -> str:
         for number, folder in enumerate(cuts, 1):
             low, high = (number - 1) / len(cuts), number / len(cuts)
-            export_cut(folder, lambda f, t: job.report(low + (high - low) * f, f"Short {number} de {len(cuts)} · {t}"))
+            part = jobs.PUBLISH if alone else 1.0
+            report = lambda f, t: job.report(low + (high - low) * f, f"Short {number} de {len(cuts)} · {t}")
+            export_cut(folder, lambda f, t: report(part * f, t))
+            if alone:
+                _publish_alone(folder, lambda f, t: report(part + (1 - part) * f, t), everyone)
         return f"/lote/{quote(live_name)}/{batch}"
 
     job_id = jobs.start(f"Gerando {len(cuts)} Shorts", jobs.EXPORT_STEPS, work)
@@ -696,9 +732,10 @@ def done_page(request: Request, name: str):
     result = json.loads((folder / "resultado.json").read_text(encoding="utf-8"))
     items = kept_items(review)
     context = {**_covers_context(folder), "asked": asked_text(folder), "aspect": review.get("aspect", "16:9")}
+    pub = publication_parts(review.get("publication") or {}, items, review.get("aspect", "16:9"))
     return page(request, "pronto.html", step=3, video_url=file_url(folder, result["video"]),
-                video_name=Path(result["video"]).name, notes=result.get("notes", []),
-                pub=publication_parts(review.get("publication") or {}, items, review.get("aspect", "16:9")), **context)
+                video_name=Path(result["video"]).name, notes=result.get("notes", []), pub=pub, yt=_youtube_context(folder, pub),
+                **context)
 
 
 @app.post("/pronto/{name}/capa", response_class=HTMLResponse)
@@ -716,6 +753,180 @@ def cover_action(request: Request, name: str, n: int = Form(1), texto: str | Non
     if any(v is not None for v in (texto, fonte, cor, lado)):
         restyle_cover(covers_dir, n, text=texto, font=fonte, color=cor, side=lado)
     return templates.TemplateResponse(request, "_capas.html", _covers_context(folder, n))
+
+
+# ---------------- YouTube ----------------
+
+_NOTICE: dict[str, str] = {}  # corte -> aviso para a próxima vez que a tela dele abrir
+
+
+def same_site(request: Request) -> None:
+    """Publicar é para valer: só aceita o clique feito na própria tela do Pajau, não um formulário escondido em outro site."""
+    origin = request.headers.get("origin")
+    if request.headers.get("sec-fetch-site") in ("cross-site", "same-site") or \
+            (origin and origin != f"{request.url.scheme}://{request.headers.get('host')}"):
+        raise HTTPException(403, "Esse pedido não veio da tela do Pajau.")
+
+
+def _cut_channel(folder: Path) -> str:
+    """O canal do Pajau escolhido no pedido deste corte."""
+    return get_channel(logic.asked_info(folder).get("canal", ""))["id"]
+
+
+def _will_publish(folder: Path) -> bool:
+    return youtube.publishes_alone(_cut_channel(folder)) and not youtube.sent(folder)
+
+
+def _youtube_context(folder: Path, pub: dict) -> dict:
+    key, sent = _cut_channel(folder), youtube.sent(folder)
+    draft = youtube.read_result(folder).get("youtube") or {}
+    error = _NOTICE.pop(web_name(folder), "") or draft.get("erro", "")
+    free = ""
+    if youtube.account(key):
+        try:
+            free = _day_hour(youtube.next_free(key))
+        except RuntimeError as full:
+            error = error or str(full)
+    return {"configured": youtube.configured(), "account": youtube.account(key), "channel": get_channel(key), "sent": sent,
+            "when": _day_hour(sent["agendado"]) if sent and sent.get("agendado") else "", "free": free, "options": youtube.options(key), "visibility": youtube.VISIBILITY, "error": error,
+            "title": draft.get("titulo") or (pub["titles"] or [""])[0], "description": draft.get("descricao") or pub["description"]}
+
+
+def _day_hour(iso: str) -> str:
+    from datetime import datetime
+    when = datetime.fromisoformat(iso)
+    days = (when.date() - datetime.now().date()).days
+    return f"{'hoje' if days == 0 else 'amanhã' if days == 1 else when.strftime('%d/%m')} às {when:%H:%M}"
+
+
+def _publish(folder: Path, report, title: str = "", visibility: str = "", publish_at: str = "",
+             description: str | None = None) -> None:
+    review = load_review(folder)
+    aspect = review.get("aspect", "16:9")
+    pub = publication_parts(review.get("publication") or {}, kept_items(review), aspect)
+    covers = _covers_context(folder)
+    cover = Path(covers["covers"][covers["selected"] - 1]["path"]) if covers["covers"] else None
+    youtube.publish(folder, _cut_channel(folder), title or (pub["titles"] or [""])[0],
+                    pub["description"] if description is None else description, aspect == "9:16",
+                    (review.get("publication") or {}).get("hashtags") or [], cover, visibility, publish_at, report)
+
+
+def _publish_alone(folder: Path, report, batch: list[Path] = ()) -> None:
+    """Depois de gerar. Se falhar, o vídeo continua pronto e a tela diz o motivo."""
+    if youtube.sent(folder):
+        return
+    chosen = youtube.options(_cut_channel(folder))
+    visibility = chosen["visibilidade"]
+    if len(batch) > 1 and visibility in ("publico", "fila"):  # não listado e privado vão todos direto
+        first = not any(youtube.sent(other) for other in batch)
+        visibility = "publico" if chosen["lancamento"] == "agora" or (chosen["lancamento"] == "primeiro" and first) else "fila"
+    try:
+        _publish(folder, report, visibility=visibility)
+    except Exception as error:
+        youtube.note_failure(folder, error)
+
+
+def _done_url(name: str) -> str:
+    return f"/pronto/{quote(web_name(folder_of(name)))}#youtube"
+
+
+@app.post("/youtube/chave", dependencies=[Depends(same_site)])
+async def youtube_key(nome: str = Form(...), arquivo: UploadFile = File(...)):
+    url = _done_url(nome)
+    try:
+        youtube.save_key((await arquivo.read(100_000)).decode("utf-8", "replace"))
+    except RuntimeError as error:
+        _NOTICE[web_name(folder_of(nome))] = str(error)
+    return RedirectResponse(url, status_code=303)
+
+
+@app.get("/youtube/conectar/{name}")
+def youtube_connect(request: Request, name: str):
+    url = _done_url(name)
+    if not youtube.configured():
+        return RedirectResponse(url, status_code=303)
+    back = f"http://127.0.0.1:{request.url.port or 80}/youtube/voltar"
+    return RedirectResponse(youtube.login_url(_cut_channel(folder_of(name)), url, back), status_code=303)
+
+
+@app.get("/youtube/voltar")
+def youtube_back(code: str = "", state: str = "", error: str = ""):
+    back = youtube.login_back(state)
+    if back == "/":
+        return RedirectResponse("/", status_code=303)
+    name = unquote(back.split("/pronto/", 1)[1].split("#")[0])
+    try:
+        if error or not code:
+            raise RuntimeError("Você não deu a permissão no Google, então nada foi conectado.")
+        youtube.finish_login(code, state, get_channel(_cut_channel(folder_of(name)))["arroba"])
+    except (RuntimeError, httpx.HTTPError) as problem:
+        _NOTICE[name] = str(problem)
+    return RedirectResponse(back, status_code=303)
+
+
+@app.post("/youtube/desconectar", dependencies=[Depends(same_site)])
+def youtube_disconnect(nome: str = Form(...)):
+    youtube.disconnect(_cut_channel(folder_of(nome)))
+    return RedirectResponse(_done_url(nome), status_code=303)
+
+
+@app.post("/youtube/sozinho", dependencies=[Depends(same_site)])
+def youtube_alone(canal: str = Form(""), sozinho: str = Form("")):
+    youtube.set_options(canal, sozinho=sozinho == "on")
+    return Response(status_code=204)
+
+
+@app.post("/youtube/horarios", dependencies=[Depends(same_site)])
+def youtube_hours(nome: str = Form(...), horarios: str = Form("")):
+    hours = youtube.read_hours(horarios)
+    if hours:
+        youtube.set_options(_cut_channel(folder_of(nome)), horarios=hours)
+    else:
+        _NOTICE[web_name(folder_of(nome))] = "Não entendi os horários. Escreva assim: 12:00, 18:00, 21:00."
+    return RedirectResponse(_done_url(nome), status_code=303)
+
+
+@app.post("/youtube/publicar/{name}", dependencies=[Depends(same_site)])
+def youtube_publish(name: str, titulo: str = Form(""), descricao: str | None = Form(None), visibilidade: str = Form("publico"), agendar: str = Form("")):
+    from datetime import datetime
+    folder, publish_at = folder_of(name), ""
+    if visibilidade == "agendar":
+        try:
+            moment_ = datetime.fromisoformat(agendar).astimezone()
+        except ValueError:
+            moment_ = None
+        if not moment_ or moment_ <= datetime.now().astimezone():
+            _NOTICE[web_name(folder)] = "Escolha um dia e uma hora que ainda vão chegar."
+            return RedirectResponse(_done_url(name), status_code=303)
+        visibilidade, publish_at = "publico", moment_.isoformat()
+    elif visibilidade in youtube.VISIBILITY:
+        youtube.set_options(_cut_channel(folder), visibilidade=visibilidade)
+    else:
+        raise HTTPException(400, "Opção desconhecida.")
+
+    def work(job: jobs.Job) -> str:
+        try:
+            _publish(folder, job.report, titulo, visibilidade, publish_at, descricao)
+        except Exception as error:
+            _NOTICE[web_name(folder)] = str(error)
+        return _done_url(name)
+
+    return RedirectResponse(f"/progresso/{jobs.start('Publicando no YouTube', jobs.UPLOAD_STEPS, work)}", status_code=303)
+
+
+@app.post("/lote/{live_name}/{batch}/publicar", dependencies=[Depends(same_site)])
+def batch_publish(live_name: str, batch: str, lancamento: str = Form("primeiro")):
+    everyone = _batch(live_name, batch)
+    youtube.set_options(_cut_channel(everyone[0]), lancamento=lancamento)
+    ready = [folder for folder in everyone if (folder / "resultado.json").exists() and not youtube.sent(folder)]
+
+    def work(job: jobs.Job) -> str:
+        for number, folder in enumerate(ready):
+            _publish_alone(folder, lambda f, t: job.report((number + f) / len(ready), f"Short {number + 1} de {len(ready)} · {t}"),
+                           everyone)
+        return f"/lote/{quote(live_name)}/{batch}"
+
+    return RedirectResponse(f"/progresso/{jobs.start('Publicando no YouTube', jobs.UPLOAD_STEPS, work)}", status_code=303)
 
 
 # ---------------- Arquivos da análise ----------------

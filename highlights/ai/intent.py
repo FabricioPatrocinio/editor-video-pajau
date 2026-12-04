@@ -18,6 +18,7 @@ MAX_SECONDS = {"9:16": 180, "16:9": 3600}
 DEFAULT_SECONDS = {"9:16": 45, "16:9": 600}
 RULES = ["golpe sofrido", "morte"]
 YES_NO = ["", "sim", "nao"]
+CUTSCENES = ["encontro", "vitoria", "todas", "nenhuma"]
 
 INTENT_PROMPT = f"""\
 Você lê o pedido que um criador escreveu para um editor de vídeos de jogos e preenche uma ficha. Não edita nada.
@@ -31,6 +32,7 @@ Preencha SÓ o que ele disse. O que ele não disse fica vazio ("", 0, false ou l
   "deixa o resto", "não corta no meio", "vídeo inteiro"). Pedir melhores momentos, ou UMA luta inteira da live, não é isso.
 - "quantidade": quantos vídeos separados ele quer. Número de bosses, mortes ou momentos dentro de um vídeo não conta.
 - "proibir": "golpe sofrido" se não quer o próprio personagem apanhando; "morte" se não quer o próprio personagem morrendo.
+  "Corta onde tomo MUITO dano" ou "quando levo uma surra" não é "golpe sofrido": isso já sai sempre.
   Contar que não morreu ou não apanhou ("ganhei sem morrer") não é proibir. Morte do INIMIGO também não é.
 - "proibir_outros": qualquer outra coisa que ele não quer ver, uma por item, em poucas palavras.
 - "manter_tela_preta": true se ele quer uma cena em que a tela escurece ou fica preta.
@@ -38,6 +40,11 @@ Preencha SÓ o que ele disse. O que ele não disse fica vazio ("", 0, false ou l
 - "ordem_da_live": true se ele pede ordem cronológica.
 - "transicoes": só se ele falou de transição ou corte. Nomes possíveis: {", ".join(TRANSITIONS)}.
   "só corte seco" ou "sem transição" = ["corte"]. Transição que ele não quer = liste todas as outras.
+- "cinematicas": as cenas do jogo (trailer, cutscene, cinemática) que ele quer: "encontro" (ao encontrar o boss), "vitoria" (ao
+  terminar ou vencer a luta), "todas" (pede a história ou as cutscenes em geral), "nenhuma" (não quer).
+  Jogar ou lutar "de forma cinematográfica" não é pedir cutscene.
+- "mostrar_derrotas": true se ele QUER ver o próprio personagem apanhando, morrendo, falhando, passando susto ou raiva.
+- "camera_lenta": "sim" se pede câmera lenta em algum golpe ou cena, "nao" se não quer; senão "".
 - "legenda", "zoom_reacoes", "gancho": "sim" ou "nao" se ele pediu ou dispensou; senão "".
   gancho = o texto grande no topo no começo do Short. "gancho_texto": as palavras exatas, se ele deu.
 
@@ -59,6 +66,9 @@ INTENT_SCHEMA: dict = {
         "comeco": _TEXT, "fim": _TEXT,
         "ordem_da_live": {"type": "boolean"},
         "transicoes": _LIST(list(TRANSITIONS)),
+        "cinematicas": _LIST(CUTSCENES),
+        "mostrar_derrotas": {"type": "boolean"},
+        "camera_lenta": {"type": "string", "enum": YES_NO},
         "legenda": {"type": "string", "enum": YES_NO},
         "zoom_reacoes": {"type": "string", "enum": YES_NO},
         "gancho": {"type": "string", "enum": YES_NO},
@@ -70,13 +80,14 @@ INTENT_SCHEMA["required"] = list(INTENT_SCHEMA["properties"])
 
 EMPTY: dict = {"formato": "", "duracao_segundos": 0, "inteiro": False, "quantidade": 0, "proibir": [], "proibir_outros": [],
                "manter_tela_preta": False, "comeco": "", "fim": "", "ordem_da_live": False, "transicoes": [],
+               "cinematicas": [], "mostrar_derrotas": False, "camera_lenta": "",
                "legenda": "", "zoom_reacoes": "", "gancho": "", "gancho_texto": ""}
 INTENT_JSON = "Responda só com JSON, com todos estes campos: " + json.dumps(EMPTY, ensure_ascii=False)
 
 
 def clean(raw: dict) -> dict:
     """Só campos conhecidos, com valores possíveis. O que vier errado vira "não disse"."""
-    sheet = {**EMPTY, "proibir": [], "proibir_outros": [], "transicoes": []}
+    sheet = {**EMPTY, "proibir": [], "proibir_outros": [], "transicoes": [], "cinematicas": []}
     for name, empty in EMPTY.items():
         value = raw.get(name)
         if isinstance(empty, bool):
@@ -85,13 +96,13 @@ def clean(raw: dict) -> dict:
             sheet[name] = max(0, int(value)) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
         elif isinstance(empty, list):
             items = [str(v).strip() for v in value if str(v).strip()] if isinstance(value, list) else []
-            options = {"proibir": RULES, "transicoes": list(TRANSITIONS)}.get(name)
+            options = {"proibir": RULES, "transicoes": list(TRANSITIONS), "cinematicas": CUTSCENES}.get(name)
             sheet[name] = [v for v in dict.fromkeys(items) if options is None or v in options][:8]
         else:
             sheet[name] = str(value or "").strip()[:200]
     if sheet["formato"] not in ("", "9:16", "16:9"):
         sheet["formato"] = ""
-    for name in ("legenda", "zoom_reacoes", "gancho"):
+    for name in ("legenda", "zoom_reacoes", "gancho", "camera_lenta"):
         if sheet[name] not in YES_NO:
             sheet[name] = ""
     return sheet
@@ -183,9 +194,15 @@ def chips(sheet: dict, aspect: str, seconds: float, count: int = 1) -> list[str]
         result.append("na ordem da live")
     if sheet["manter_tela_preta"]:
         result.append("mantém a tela preta")
+    names = {"encontro": "ao encontrar o boss", "vitoria": "na vitória", "todas": "à vontade", "nenhuma": "nenhuma"}
+    if sheet["cinematicas"]:
+        result.append("🎬 cenas do jogo: " + ", ".join(names[c] for c in sheet["cinematicas"]))
+    if sheet["mostrar_derrotas"]:
+        result.append("mostra derrotas")
     if sheet["transicoes"]:
         result.append("✂️ " + ", ".join(TRANSITION_NAMES[t].lower() for t in sheet["transicoes"]))
-    for field, text in (("legenda", "legenda"), ("zoom_reacoes", "zoom nas reações"), ("gancho", "gancho")):
+    for field, text in (("legenda", "legenda"), ("zoom_reacoes", "zoom nas reações"), ("gancho", "gancho"),
+                        ("camera_lenta", "câmera lenta")):
         if sheet[field]:
             result.append(("com " if sheet[field] == "sim" else "sem ") + text)
     return result
@@ -205,6 +222,12 @@ def for_planner(sheet: dict) -> str:
         lines.append(f"O vídeo TERMINA com: {sheet['fim']}.")
     if sheet.get("ordem_da_live"):
         lines.append("Ordem cronológica da live, obrigatória.")
+    if sheet.get("cinematicas"):
+        wants = {"encontro": "a do encontro com o boss (até 30 s)", "vitoria": "a da vitória (até 20 s)",
+                 "todas": "as que contam a história, à vontade", "nenhuma": "nenhuma"}
+        lines.append(f"Cenas do jogo (cutscenes) que ele quer: {', '.join(wants[c] for c in sheet['cinematicas'])}.")
+    if sheet.get("mostrar_derrotas"):
+        lines.append("Ele QUER mostrar as próprias derrotas, sustos ou falhas: aqui elas são boas cenas.")
     if sheet.get("transicoes"):
         lines.append(f"Transições permitidas: {', '.join(sheet['transicoes'])}. Nenhuma outra.")
     return " ".join(lines)

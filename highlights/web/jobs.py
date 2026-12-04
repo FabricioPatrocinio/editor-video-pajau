@@ -15,6 +15,9 @@ ANALYSIS_STEPS = [("Tirando fotos da live no seu PC", 0.0), ("A IA está olhando
                   ("Medindo golpes e telas pretas", 0.9), ("A IA está montando o vídeo", 0.96)]
 EXPORT_STEPS = [("Cortando os trechos", 0.0), ("Juntando com as transições", 0.85),
                 ("A IA está escolhendo as capas", 0.9), ("Finalizando", 0.98)]
+UPLOAD_STEPS = [("Enviando para o YouTube", 0.0), ("Pondo a capa", 0.985)]
+PUBLISH = 0.75  # gerar e publicar: a partir daqui é o envio
+EXPORT_AND_UPLOAD_STEPS = [(name, start * PUBLISH) for name, start in EXPORT_STEPS] + [("Publicando no YouTube", PUBLISH)]
 
 
 @dataclass

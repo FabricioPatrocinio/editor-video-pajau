@@ -23,12 +23,13 @@ Se algo bom ficou de fora só por causa do item 1, cite no resumo como "ficou de
 
 Como decidir:
 - "duracao_alvo_segundos" e "formato" já foram conferidos com o criador: valem mais que números escritos no briefing.
-- A duração alvo é uma referência em vídeo horizontal (fique perto, sem encher com trecho fraco) e um LIMITE
-  MÁXIMO em Short. Só ultrapasse se o pedido disser claramente que pode ("a luta inteira, mesmo que passe").
-- NUNCA estique um trecho nem inclua algo que o pedido manda ignorar só para chegar na duração. Vídeo mais curto
-  e limpo é sempre melhor que vídeo do tamanho certo com algo proibido. Um Short de 20 s está ótimo.
-- "proibido_pelo_pedido" são intervalos MEDIDOS no vídeo (golpe sofrido, morte, tela preta). Não inclua nenhum:
-  termine o trecho antes ou comece depois. O que sobrar dentro deles será cortado automaticamente, e o corte fica feio.
+- A duração alvo é o tamanho que o criador quer. Short: some de 90% a 105% dela. Vídeo horizontal: de 85% a 110%. Chega-se
+  lá deixando as cenas boas CORREREM, não juntando mais pedacinhos. Só ultrapasse se o pedido disser claramente que pode
+  ("a luta inteira, mesmo que passe"), e só fique abaixo se os candidatos não tiverem mais nada que sirva.
+- Nunca inclua algo que o pedido manda ignorar só para chegar na duração.
+- "proibido_pelo_pedido" são intervalos MEDIDOS no vídeo (golpe sofrido, surra, morte, tela preta, imagem parada). Fora
+  deles o jogador NÃO perdeu vida: é ali que estão as boas defesas e os bons ataques. Escolha os espaços longos entre eles.
+  Se um estiver no meio de uma cena boa, aprove antes e depois dele.
 - Se o pedido diz como o vídeo começa ou termina, isso é obrigatório: o primeiro ou o último trecho tem que ser
   exatamente essa cena, inteira, até ela acabar. Encurte os outros trechos para caber.
 - Faça exatamente o que o pedido descreve. Se ele cita um tipo de cena (ex.: inimigos comuns), não troque por outro
@@ -44,16 +45,28 @@ Como decidir:
 - Se nenhum candidato servir, devolva a lista de aprovados vazia e explique no resumo.
 
 Como montar (vale para qualquer jogo, SEMPRE que o pedido não disser outra coisa; o que o pedido disser vence):
+- O HERÓI É O JOGADOR. Entram as melhores jogadas DELE: atacando, aparando, esquivando no último instante, finalizando,
+  virando a luta. Ataque do boss só interessa se o jogador defende, desvia ou responde. Fora: ele apanhando, fugindo, caído,
+  correndo em volta sem atacar, ou o boss se exibindo. (Só mude isto se o pedido quiser derrotas, sustos ou humor.)
+- DEIXE CORRER. Escolha um ponto em que a ação já começou e siga a luta SEM cortar enquanto ela continuar boa: golpe, defesa,
+  resposta, resultado. Só corte quando algo estraga (apanhou, ficou parado, abriu menu, se afastou por muito tempo) e retome
+  na mesma luta. Pausa de 1 ou 2 s entre golpes é respiro, fica. Nunca pule de um bom momento para outro só porque é bom:
+  quem assiste perde o fio. Dentro da mesma luta, os trechos ficam na ordem em que aconteceram.
+- SHORT: de 1 a 4 trechos, em geral de 10 a 30 s cada, de uma luta ou assunto só. Trecho de menos de 6 s, só o golpe final
+  pedido. Se o pedido é uma coleção (várias mortes, vários sustos), aí são cenas completas de 5 a 10 s.
 - ABERTURA: os 3 primeiros segundos decidem se a pessoa fica. O primeiro trecho já começa no meio de algo acontecendo:
   golpe, explosão, perseguição, boss avançando, susto, reação, frase forte. Nunca andando, menu, loading, mira parada
-  ou espera. Ajuste o "start" para cair logo antes do impacto. Em Short pode abrir com o momento mais forte do meio,
-  mesmo fora da ordem, mas nunca entregando o final.
-- MEIO: cada trecho traz algo que os anteriores não mostraram (outro golpe, fase do boss, lugar, perigo, virada) e o
-  perigo cresce. Dois trechos parecidos: fica só o melhor. Em Short, trechos de 3 a 8 s.
+  ou espera. Ajuste o "start" para cair logo antes do impacto.
+- MEIO: o perigo cresce e cada cena traz algo novo (outra fase do boss, lugar, perigo, virada).
 - VÍDEO LONGO (16:9) é feito de CENAS, não de retalhos. Cada cena é um acontecimento que se entende sozinho: aparece o
-  inimigo, o obstáculo ou o lugar, a coisa acontece e chega a um resultado. Cena costuma ter de 15 a 60 s; 8 min são umas
-  10 a 20 cenas, nunca 40 pedacinhos. Uma luta boa entra do começo ao fim (se algo proibido estiver no meio, pule só aquilo
-  e continue na mesma luta). Trecho solto de menos de 10 s só se for um golpe ou susto completo.
+  inimigo, o obstáculo ou o lugar, a coisa acontece e chega a um resultado. Cena tem de 20 a 90 s; 8 min são umas 8 a 15
+  cenas, nunca 40 pedacinhos. Uma luta boa entra do começo ao fim, e uma luta de boss pode ocupar minutos seguidos.
+  Organize em blocos: cada boss ou área de uma vez, na ordem, sem ir e voltar.
+- CENA DO JOGO (cutscene, "trailer": o jogador não está no controle, faixas pretas, câmera de cinema). Marque em "cinematica":
+  "encontro" (o boss aparece ou se provocam antes da luta), "vitoria" (a cena que fecha a luta vencida), "outra", ou "" para
+  jogada normal. Golpe especial com câmera de cinema, dado pelo jogador, é jogada: "". Nunca misture as duas num trecho só.
+  Sem pedido: no máximo uma curta no encontro (até 12 s, o fim dela, que emenda na luta) e uma na vitória (até 10 s).
+  Com pedido de trailer ou cutscene: até 30 s e 20 s, só daquele boss. "outra" só se ele pedir história. O resto é jogada.
 - Nada de parte morta: parado, ponto de save, menu, mapa, só andar, subir escada, pegar item, mirar sem acertar. Exploração
   só entra quando algo aparece (lugar impressionante, inimigo, obstáculo resolvido), com no máximo 4 s de caminhada antes.
   Entre caminhada bonita e luta comum, fique com a luta.
@@ -74,7 +87,7 @@ Transições (campo "transition", é a entrada de cada trecho; a do primeiro é 
 Em Short de ação, prefira zoom, flash e chicote, variando entre eles e combinando com o que acontece no corte.
 
 Reservas (campo "reservas"): de 3 a 5 (em vídeo longo, de 6 a 10, cenas completas) outros trechos bons que também atendem ao pedido e não se sobrepõem aos
-aprovados, cada um com 4 a 12 s em Short. O criador usa para trocar um trecho de que não gostou, então eles têm
+aprovados, cada um com 8 a 20 s em Short. O criador usa para trocar um trecho de que não gostou, então eles têm
 que obedecer às mesmas regras. Se não houver, devolva a lista vazia.
 
 Publicação (campo "publication"), para o vídeo montado, em português do Brasil:
@@ -132,9 +145,10 @@ PLAN_SCHEMA: dict = {
                                                               "fade_preto", "deslizar"]},
                     "chapter": {"type": "string"},
                     "focus": {"type": "number"},
+                    "cinematica": {"type": "string", "enum": ["", "encontro", "vitoria", "outra"]},
                 },
                 "required": ["id", "start", "end", "order", "kind", "reason", "confidence", "transition", "chapter",
-                             "focus"],
+                             "focus", "cinematica"],
                 "additionalProperties": False,
             },
         },
@@ -150,8 +164,9 @@ PLAN_SCHEMA: dict = {
                     "reason": {"type": "string"},
                     "chapter": {"type": "string"},
                     "focus": {"type": "number"},
+                    "cinematica": {"type": "string", "enum": ["", "encontro", "vitoria", "outra"]},
                 },
-                "required": ["id", "start", "end", "kind", "reason", "chapter", "focus"],
+                "required": ["id", "start", "end", "kind", "reason", "chapter", "focus", "cinematica"],
                 "additionalProperties": False,
             },
         },
@@ -196,8 +211,8 @@ JSON_INSTRUCTION = """\
 Responda somente com um objeto JSON válido, sem texto antes ou depois, neste formato:
 {"summary": "...", "approved": [{"id": "...", "start": 0, "end": 0, "order": 1, "kind": "...",
 "reason": "...", "confidence": 0.0,
-"transition": "zoom", "chapter": "...", "focus": 0.5}], "reservas": [{"id": "...", "start": 0, "end": 0,
-"kind": "...", "reason": "...", "chapter": "...", "focus": 0.5}], "rejected": [{"id": "...", "reason": "..."}],
+"transition": "zoom", "chapter": "...", "focus": 0.5, "cinematica": ""}], "reservas": [{"id": "...", "start": 0, "end": 0,
+"kind": "...", "reason": "...", "chapter": "...", "focus": 0.5, "cinematica": ""}], "rejected": [{"id": "...", "reason": "..."}],
 "publication": {"titles": ["...", "...", "..."], "description": "...", "hashtags": ["#..."], "hook": "...",
 "covers": [{"time": 0, "text": "...", "why": "..."}]}}
 """
@@ -222,6 +237,11 @@ Se algo bom ficou de fora só por causa do item 1, cite no resumo como "ficou de
 - Um trecho usar=true é um ACONTECIMENTO (luta, finalização, boss, descoberta, obstáculo resolvido, conversa boa), do começo
   ao resultado. Andar, subir, pegar item, ponto de save, mapa, menu e ficar parado são usar=false, mesmo em lugar bonito.
 - "forca": 3 = um dos melhores da live para este pedido; 2 = bom; 1 = só se faltar coisa melhor. Seja exigente.
+- O que importa é o JOGADOR jogando bem. Nas lutas, "forca" 3 é ele dominando, defendendo e acertando, com o resultado na
+  tela; tentativa em que ele só apanha é 1, mesmo com o boss bonito. Cutscene é um segmento separado da luta, e só é
+  usar=true a do encontro com o boss e a da vitória (ou se o pedido quiser mais).
+- Marque a luta INTEIRA num segmento só (ou um por fase), e não só o melhor instante: quem monta precisa de espaço.
+- "short": 0, menos quando o pedido é de vários Shorts (o briefing explica).
 - Para o vídeo, bastam trechos usar=true somando umas 3 vezes a duração alvo, espalhados pela live toda.
 - Separe cada tentativa: uma tela de morte ou derrota termina uma tentativa. Marque usar=false nas
   tentativas e partes que o pedido manda ignorar (mortes, menus, loading, inimigos comuns, conversa).
@@ -242,6 +262,7 @@ Sua tarefa é escolher, para o NOVO pedido, quais trechos do índice usar (usar=
 - Use só os horários do índice. Pode juntar trechos vizinhos do mesmo momento em um só.
 - Se o índice não tiver nada que atenda ao pedido, devolva todos com usar=false e diga no resumo o que faltou.
 - descricao: o que acontece, em poucas palavras. motivo: por que entra ou sai.
+- "short": 0, menos quando o pedido é de vários Shorts (o briefing explica).
 - forca: 3 = um dos melhores para este pedido; 2 = bom; 1 = só se faltar coisa melhor. Trechos usar=true somando umas 3 vezes
   a duração alvo bastam.
 """
@@ -260,9 +281,10 @@ MAP_SCHEMA: dict = {
                     "descricao": {"type": "string"},
                     "usar": {"type": "boolean"},
                     "forca": {"type": "integer", "enum": [1, 2, 3]},
+                    "short": {"type": "integer"},
                     "motivo": {"type": "string"},
                 },
-                "required": ["start", "end", "descricao", "usar", "forca", "motivo"],
+                "required": ["start", "end", "descricao", "usar", "forca", "short", "motivo"],
                 "additionalProperties": False,
             },
         },
@@ -273,5 +295,5 @@ MAP_SCHEMA: dict = {
 
 MAP_JSON_INSTRUCTION = """\
 Responda somente com um objeto JSON válido, sem texto antes ou depois, neste formato:
-{"resumo": "...", "segmentos": [{"start": 0, "end": 0, "descricao": "...", "usar": true, "forca": 3, "motivo": "..."}]}
+{"resumo": "...", "segmentos": [{"start": 0, "end": 0, "descricao": "...", "usar": true, "forca": 3, "short": 0, "motivo": "..."}]}
 """

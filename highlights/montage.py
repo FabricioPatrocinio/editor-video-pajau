@@ -6,6 +6,9 @@ from __future__ import annotations
 
 MIN_PIECE = 3.0
 TEASER = 6.0   # vídeo longo: amostra do melhor momento antes de a história começar
+SHORT_TEASER = 3.0  # no Short: só até o impacto, para a pessoa ficar e ver o resto
+SKIP = 8.0     # dois pedaços da mesma luta separados por menos que isto, sem nada proibido no meio, viram um só
+REACH = {"9:16": 25.0, "16:9": 12.0}  # quanto cada lado de um trecho pode crescer para a cena correr
 TAIL = 5.0     # quanto a mais, depois do corte, o fiscal vê do final (para a cena poder acabar)
 
 
@@ -42,16 +45,14 @@ def open_strong(clean: list[dict], spare: list[dict], verdict: dict, ranges: lis
         return clean, spare, f"Abertura: começa direto em {_time(at)}{why}."
     if keep_order or index == len(clean) - 1:  # o último trecho é o final: não se entrega na abertura
         return clean, spare, ""
-    if aspect != "9:16":
-        teaser = {**item, "start": at, "end": round(min(item["end"], at + TEASER), 2), "chapter": clean[0].get("chapter", ""),
-                  "transition": "corte", "reason": f"Amostra do melhor momento para prender logo no início{why}."}
-        first = {**clean[0], "transition": "fade_preto"}
+    short = aspect == "9:16"
+    if not short or index < len(clean):  # a luta não sai da ordem: só uma amostra dela vem antes
+        teaser = {**item, "start": at, "end": round(min(item["end"], at + (SHORT_TEASER if short else TEASER)), 2),
+                  "chapter": clean[0].get("chapter", ""), "transition": "corte", "kind": "amostra", "reason": f"Amostra do melhor momento para prender logo no início{why}."}
+        first = {**clean[0], "transition": "flash" if short else "fade_preto"}
         return [teaser, first] + clean[1:], [s for s in spare if s is not item], \
             f"Abertura: uma amostra de {_time(at)} antes de a história começar{why}."
     opening = {**item, "start": at, "transition": "corte"}
-    if index < len(clean):  # um trecho do meio vai para a frente
-        rest = [other for other in clean if other is not item]
-        return [opening] + rest, spare, f"Abertura: o momento de {_time(at)} foi para o começo{why}."
     spare.remove(item)  # uma reserva abre; a abertura fraca vira reserva se não couber (ou se for só ela, continua)
     rest = clean
     if len(clean) > 1 and _length(clean) + opening["end"] - opening["start"] > target:
@@ -129,7 +130,10 @@ def polish(clean: list[dict], spare: list[dict], verdicts: dict[int, dict], targ
                 removed.append({"tipo": f"cena fraca: {verdict['o_que']}", "de": item["start"], "ate": item["end"]})
                 broken.add(_scene(item))
             continue
-        pieces, gone = cut([item], [(a, b, "parte morta") for a, b in verdict["mortas"]])
+        # No meio da cena, pausa de 2 s é respiro e não parte morta: cortar ali só fatia a luta.
+        dead = [(a, b, "parte morta") for a, b in verdict["mortas"]
+                if b - a >= 3 or a <= item["start"] + 0.5 or b >= item["end"] - 0.5]
+        pieces, gone = cut([item], dead)
         if index < len(clean):
             removed += gone
             kept.append((verdict["nota"], pieces))
@@ -152,6 +156,162 @@ def polish(clean: list[dict], spare: list[dict], verdicts: dict[int, dict], targ
     weak = sum(r["tipo"].startswith("cena fraca") for r in removed)
     notes = [f"O diretor assistiu à montagem e tirou {weak} cena{'s' * (weak > 1)} sem graça."] if weak else []
     return result, left[:5], removed, notes
+
+
+def _fixed(item: dict) -> bool:
+    """Amostra da abertura e cena do jogo: não crescem nem se juntam com a jogada vizinha."""
+    return item.get("kind") == "amostra" or bool(item.get("cinematic"))
+
+
+def _join(items: list[dict], ranges: list[tuple], room: float) -> list[dict]:
+    """Junta pedaços vizinhos da mesma cena quando não há nada proibido entre eles."""
+    result: list[dict] = []
+    for item in items:
+        last = result[-1] if result else None
+        gap = item["start"] - last["end"] if last else -1
+        others = [o for o in items if o is not item and o.get("kind") != "amostra" and
+                  not (last and last["start"] <= o["start"] < last["end"])]
+        if last and last["id"] == item["id"] and not _fixed(last) and not _fixed(item) and -0.05 <= gap <= SKIP and \
+                gap <= max(room, 0.05) and (gap <= 0.05 or _free(last["end"], item["start"], ranges, others)):
+            room -= max(0.0, gap)
+            result[-1] = {**last, "end": item["end"],
+                          "confidence": max(last.get("confidence") or 0, item.get("confidence") or 0)}
+        else:
+            result.append(item)
+    return result
+
+
+def _grow(items: list[dict], ranges: list[tuple], limits: dict[str, tuple[float, float]], target: float,
+          reach: float, lead: bool = False) -> list[dict]:
+    """Deixa os trechos correrem, para os lados que estão limpos, até a duração pedida. O começo do primeiro e o fim do
+    último são a abertura e o final escolhidos: não mudam. lead: em último caso o primeiro pode começar antes (só antes de
+    o fiscal conferir a abertura)."""
+    items = [dict(item) for item in items]
+    used: dict[tuple[int, str], float] = {}
+    while target - _length(items) >= 1:
+        options = []
+        for index, item in enumerate(items):
+            if _fixed(item) or item["id"] not in limits:
+                continue
+            low, high = limits[item["id"]]
+            others = [o for o in items if o is not item and o.get("kind") != "amostra"]
+            walls = ranges + [(o["start"], o["end"]) for o in others]
+            for side in ("end", "start"):
+                if (side == "end" and index == len(items) - 1) or (side == "start" and index == 0 and not lead):
+                    continue
+                if side == "end":
+                    wall = min([a for a, b, *_ in walls if b > item["end"]] + [high])
+                    room = wall - item["end"]
+                else:
+                    wall = max([b for a, b, *_ in walls if a < item["start"]] + [low])
+                    room = item["start"] - wall
+                room = min(room, reach - used.get((id(item), side), 0.0))
+                meets = any(abs(o["start" if side == "end" else "end"] - wall) < 0.01 for o in others)
+                if room >= 1:
+                    options.append((index == 0 and side == "start", not meets, room if meets else -room, index, side, room))
+        if not options:
+            break
+        *_, index, side, room = min(options)  # primeiro o que emenda dois pedaços; depois, onde há mais cena limpa
+        step = min(room, target - _length(items))
+        item = items[index]
+        item[side] = round(item[side] + (step if side == "end" else -step), 2)
+        used[(id(item), side)] = used.get((id(item), side), 0.0) + room
+    return items
+
+
+def flow(clean: list[dict], spare: list[dict], ranges: list[tuple], limits: dict[str, tuple[float, float]], target: float,
+         aspect: str, grow: bool = True, lead: bool = False) -> tuple[list[dict], list[dict]]:
+    """Menos fatias e cenas que correm: junta os vizinhos, troca migalhas por mais tempo das cenas boas e, se ainda faltar
+    vídeo, deixa os trechos crescerem onde está limpo e chama reservas. Nunca passa da duração pedida."""
+    if not clean:
+        return clean, spare
+    full = 0.97 * target
+    spread = (lambda items: _join(_grow(items, ranges, limits, full, REACH[aspect], lead), ranges, 1.1 * target - _length(items))) \
+        if grow else (lambda items: items)
+    clean, spare = _join(clean, ranges, 1.1 * target - _length(clean)), list(spare)
+    small = 5.0 if aspect == "9:16" else 6.0
+    while len(clean) > 2:  # migalha no meio: só sai se o resto der conta da duração
+        crumbs = [i for i in clean[1:-1] if i["end"] - i["start"] < small and not _fixed(i)]
+        if not crumbs:
+            break
+        worst = min(crumbs, key=lambda i: i["end"] - i["start"])
+        rest = [i for i in clean if i is not worst]
+        if _length(spread(rest)) < min(0.9 * target, _length(spread(clean)) - 0.5):
+            break
+        clean, spare = _join(rest, ranges, 1.1 * target - _length(rest)), spare + [worst]
+    clean = spread(clean)
+    for item in sorted(spare, key=lambda i: i["start"] - i["end"]):
+        size = item["end"] - item["start"]
+        if _length(clean) < 0.9 * target and _length(clean) + size <= 1.05 * target and size >= MIN_PIECE and \
+                _free(item["start"], item["end"], [], [o for o in clean if o.get("kind") != "amostra"]):
+            clean = insert(clean, {**item, "reserva": False} if "reserva" in item else item)
+            spare.remove(item)
+    clean = _join(clean, ranges, 1.1 * target - _length(clean))
+    inside = lambda i: any(i["start"] < o["end"] and o["start"] < i["end"] for o in clean)
+    return clean, [i for i in spare if not inside(i)]
+
+
+def cutscenes(clean: list[dict], asked: list[str], target: float, aspect: str) -> tuple[list[dict], list[dict]]:
+    """Cena do jogo (sem o jogador no controle) é tempero: uma curta no encontro e na vitória. `asked` é o que o pedido
+    quer: "encontro", "vitoria", "todas" ou "nenhuma". Do encontro fica o fim, que emenda na luta; da vitória, o começo."""
+    if "todas" in asked or not any(not i.get("cinematic") for i in clean):
+        return clean, []
+    short = aspect == "9:16"
+    most = {"encontro": 30.0 if "encontro" in asked else 12.0, "vitoria": 20.0 if "vitoria" in asked else 10.0, "outra": 0.0}
+    if "nenhuma" in asked:
+        most = dict.fromkeys(most, 0.0)
+    if short:
+        most = {kind: value / 3 for kind, value in most.items()}
+    scenes = {(i["id"], i["cinematic"]) for i in clean if i.get("cinematic")}
+    total = sum(min(most.get(kind, 0.0), sum(i["end"] - i["start"] for i in clean if (i["id"], i.get("cinematic")) == (name, kind)))
+                for name, kind in scenes)
+    scale = min(1.0, 0.2 * target / total) if total else 1.0
+    left = {scene: most.get(scene[1], 0.0) * scale for scene in scenes}
+    kept, removed = {}, []
+    for index in sorted(range(len(clean)), key=lambda n: -n if clean[n].get("cinematic") == "encontro" else n):
+        item = clean[index]
+        if not item.get("cinematic"):
+            kept[index] = item
+            continue
+        scene, size = (item["id"], item["cinematic"]), item["end"] - item["start"]
+        allowed = min(size, left[scene])
+        allowed = size if size - allowed < 1 else allowed
+        left[scene] -= allowed
+        if allowed < MIN_PIECE:
+            removed.append({"tipo": "cena do jogo fora do pedido", "de": item["start"], "ate": item["end"]})
+            continue
+        new = {**item, "start": round(item["end"] - allowed, 2)} if scene[1] == "encontro" else \
+            {**item, "end": round(item["start"] + allowed, 2)}
+        if allowed < size:
+            low, high = (item["start"], new["start"]) if scene[1] == "encontro" else (new["end"], item["end"])
+            removed.append({"tipo": "cena do jogo longa", "de": low, "ate": high})
+        kept[index] = new
+    return [kept[i] for i in sorted(kept)], removed
+
+
+def effects(clean: list[dict], hits: list[dict], aspect: str, slow: str = "", zoom: bool = True) -> list[dict]:
+    """Câmera lenta nos golpes mais fortes e zoom nos bons. `hits`: [{"em", "forca" 1 a 3}]. Poucos: efeito demais cansa.
+    slow = "sim" ou "nao" se o pedido falou de câmera lenta."""
+    clean = [{**item, "impact": 0.0, "effect": ""} for item in clean]
+    total, short = _length(clean), aspect == "9:16"
+    slows = 0 if slow == "nao" else max(1, round(total / (45 if short else 90)))
+    zooms = 0 if not zoom else max(1, round(total / (15 if short else 30)))
+    home = lambda t: next((n for n, i in enumerate(clean) if i.get("kind") != "amostra" and not i.get("cinematic") and
+                           i["start"] + 0.5 <= t <= i["end"] - 0.3), None)
+    ranked = sorted((h for h in hits if home(h["em"]) is not None),
+                    key=lambda h: (-h["forca"], home(h["em"]) != len(clean) - 1, h["em"]))
+    for hit in ranked:
+        item = clean[home(hit["em"])]
+        if item["effect"]:  # um por trecho: o mais forte
+            continue
+        if slows and (hit["forca"] == 3 or slow == "sim"):
+            item["effect"], slows = "lenta", slows - 1
+        elif zooms and hit["forca"] >= 2:
+            item["effect"], zooms = "zoom", zooms - 1
+        else:
+            continue
+        item["impact"] = round(hit["em"], 2)
+    return clean
 
 
 def windows(clean: list[dict], spare: list[dict], limits: dict[str, float], full: bool,

@@ -1,0 +1,227 @@
+"""Publicar no YouTube, com um YouTube de mentira: nenhum teste usa a internet."""
+import json
+import time
+from datetime import datetime
+from urllib.parse import parse_qs, urlparse
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from highlights import youtube
+from highlights.web import app as web
+from highlights.web import jobs, logic
+
+KEY = json.dumps({"installed": {"client_id": "id", "client_secret": "segredo"}})
+BACK = "http://127.0.0.1:7860/youtube/voltar"
+
+
+def fake(handler):
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def connect(channel="", vence=999):
+    youtube.save_key(KEY)
+    data = youtube._load()
+    data["contas"]["UC1"] = {"nome": "Canal", "arroba": "@canal", "acesso": "a", "renovar": "r", "vence": time.time() + vence}
+    youtube._save(data)
+    youtube.set_options(channel, conta="UC1")
+
+
+def test_chave_errada_explica_o_que_fazer():
+    with pytest.raises(RuntimeError, match="App para computador"):
+        youtube.save_key(json.dumps({"web": {"client_id": "x"}}))
+    for text in ("oi", "[]", "{}"):
+        with pytest.raises(RuntimeError, match="não é o arquivo"):
+            youtube.save_key(text)
+    assert not youtube.configured()
+    youtube.save_key(KEY)
+    assert youtube.configured() and youtube.FILE.stat().st_mode & 0o077 == 0
+
+
+def test_cada_canal_com_a_sua_conta_e_o_arroba_confere():
+    youtube.save_key(KEY)
+
+    def google(request):
+        if request.url.path == "/token":
+            assert b"code_verifier=" in request.content
+            return httpx.Response(200, json={"access_token": "a", "refresh_token": "r", "expires_in": 3600})
+        return httpx.Response(200, json={"items": [{"id": "UC9", "snippet": {"title": "Vergil", "customUrl": "@vergil"}}]})
+
+    def login(channel, handle):
+        state = parse_qs(urlparse(youtube.login_url(channel, "/pronto/x", BACK)).query)["state"][0]
+        return youtube.finish_login("codigo", state, handle, fake(google))
+
+    with pytest.raises(RuntimeError, match="mas este vídeo é do @onimusha"):
+        login("b", "@onimusha")
+    assert youtube.account("b") is None
+    login("a", "@Vergil")
+    assert youtube.account("a")["nome"] == "Vergil" and youtube.account("b") is None and not youtube.publishes_alone("a")
+    youtube.set_options("a", sozinho=True)
+    assert youtube.publishes_alone("a") and youtube.options("a")["visibilidade"] == "publico"
+    youtube.disconnect("a")
+    assert youtube.account("a") is None and not youtube._load()["contas"]
+
+
+def test_internet_cai_no_meio_e_o_envio_continua_de_onde_parou(tmp_path, monkeypatch):
+    connect(vence=-1)
+    monkeypatch.setattr(youtube, "CHUNK", 4)
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"0123456789")
+    received, starts, drops = bytearray(), [], [1, 1]
+
+    def api(request):
+        if request.url.path == "/token":
+            return httpx.Response(200, json={"access_token": "novo", "expires_in": 3600})
+        assert request.headers["authorization"] == "Bearer novo"
+        if request.method == "POST":
+            starts.append(json.loads(request.content)["status"]["privacyStatus"])
+            return httpx.Response(200, headers={"location": "https://upload.example/sessao"})
+        if request.content:
+            assert request.headers["content-range"].startswith(f"bytes {len(received)}-")
+            received.extend(request.content)
+            if len(received) == 8 and drops:  # chegou lá, mas a resposta se perdeu
+                drops.pop()
+                raise httpx.ReadTimeout("caiu")
+        elif drops:
+            drops.pop()
+            return httpx.Response(503)
+        if len(received) < 10:
+            return httpx.Response(308, headers={"range": f"bytes=0-{len(received) - 1}"})
+        return httpx.Response(200, json={"id": "abc"})
+
+    meta = youtube.video_metadata("Título <legal>", "Desc", "publico", vertical=True)
+    assert meta["snippet"]["title"] == "Título ‹legal›" and meta["snippet"]["description"].endswith("#Shorts")
+    assert youtube.upload(video, meta, "", client=fake(api)) == "abc"
+    assert bytes(received) == b"0123456789" and starts == ["public"]  # um vídeo só, sem repetir nem pular nada
+
+
+def test_erros_do_youtube_em_palavras_simples(tmp_path):
+    connect()
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"x")
+    refuse = lambda reason: fake(lambda r: httpx.Response(403, json={"error": {"message": "m", "errors": [{"reason": reason}]}}))
+    for reason, text in (("quotaExceeded", "chave acabou"), ("uploadLimitExceeded", "seu canal"), ("accessNotConfigured", "passo 2")):
+        with pytest.raises(RuntimeError, match=text):
+            youtube.upload(video, {}, "", client=refuse(reason))
+    assert "verify" in youtube.set_thumbnail("abc", video, "", refuse("forbidden"))
+    connect(vence=-1)
+    with pytest.raises(RuntimeError, match="Publicar app"):
+        youtube.upload(video, {}, "", client=fake(lambda r: httpx.Response(400, json={"error": "invalid_grant"})))
+
+
+def test_agendado_e_espacado(tmp_path):
+    meta = youtube.video_metadata("T", "á" * 5000, "publico", publish_at="2027-01-01T18:00:00-03:00")
+    assert meta["status"]["privacyStatus"] == "private" and meta["status"]["publishAt"].startswith("2027")
+    assert len(meta["snippet"]["description"].encode()) <= 5000
+    connect()
+    now = datetime(2027, 1, 5, 17, 0).astimezone()
+    hour = lambda: youtube.next_free("", now)[:16]
+    assert hour() == "2027-01-05T18:00"
+    youtube._book("", now.isoformat())  # um foi ao ar agora: 18:00 ficou perto demais
+    assert hour() == "2027-01-05T21:00"
+    youtube._book("", youtube.next_free("", now))
+    assert hour() == "2027-01-06T12:00"
+    youtube._book("", datetime(2027, 1, 5, 21).astimezone().isoformat(timespec="seconds"), keep=False)  # o envio falhou
+    assert hour() == "2027-01-05T21:00"
+    assert youtube.read_hours("12h, 18:30 e 9, 99") == ["09:00", "12:00", "18:30"] and youtube.read_hours("de noite") == []
+
+
+@pytest.fixture()
+def ready(tmp_path, monkeypatch):
+    monkeypatch.setattr(logic, "OUTPUT_DIR", tmp_path / "output")
+    folder = tmp_path / "output" / "live"
+    folder.mkdir(parents=True)
+    (folder / "video.mp4").write_bytes(b"x")
+    (folder / "project.json").write_text(json.dumps({"video_path": str(folder / "video.mp4")}))
+    (folder / "ia-plan.json").write_text(json.dumps({"approved": [dict(
+        id="a", start=0, end=9, accepted=True, reason="r", confidence=1, kind="luta")], "publication": {
+        "titles": ["Título A", "Título B"], "description": "Desc.", "hashtags": ["#x"]}}))
+    (folder / "resultado.json").write_text(json.dumps({"video": str(folder / "video.mp4"), "notes": []}))
+    calls = []
+    monkeypatch.setattr(youtube, "upload", lambda video, meta, channel, *a: calls.append(meta) or f"id{len(calls)}")
+    return folder, calls
+
+
+def finish(client, answer):
+    job = jobs.JOBS[answer.headers["location"].rsplit("/", 1)[1]]
+    for _ in range(200):
+        if job.done or job.error:
+            break
+        time.sleep(0.02)
+    assert job.done, job.error
+    return client.get(job.result_url.split("#")[0]).text
+
+
+def test_da_chave_ate_o_video_no_ar(ready):
+    folder, calls = ready
+    client = TestClient(web.app, follow_redirects=False)
+    assert "Já tenho o arquivo da chave" in client.get("/pronto/live").text
+    client.post("/youtube/chave", data={"nome": "live"}, files={"arquivo": ("c.json", "oi")})
+    assert "não é o arquivo" in client.get("/pronto/live").text
+    client.post("/youtube/chave", data={"nome": "live"}, files={"arquivo": ("c.json", KEY)})
+    assert "Conectar ao YouTube" in client.get("/pronto/live").text
+    assert client.get("/youtube/conectar/live").headers["location"].startswith(youtube.AUTH_URL)
+    connect()
+    assert "Publicar no YouTube" in client.get("/pronto/live").text
+    page = finish(client, client.post("/youtube/publicar/live", data={"titulo": "Meu título", "descricao": "Minha descrição",
+                                                                             "visibilidade": "publico"}))
+    assert "No ar" in page and "https://youtu.be/id1" in page
+    assert calls[0]["snippet"]["title"] == "Meu título" and calls[0]["status"]["privacyStatus"] == "public"
+    assert calls[0]["snippet"]["description"] == "Minha descrição" and "Minha descrição" in page
+    client.post("/youtube/horarios", data={"nome": "live", "horarios": "10h e 20h"})
+    page = finish(client, client.post("/youtube/publicar/live", data={"titulo": "T", "visibilidade": "fila"}))
+    assert "Agendado" in page and "10:00, 20:00" in page and calls.pop()["status"]["privacyStatus"] == "private"
+    client.post("/youtube/publicar/live", data={"titulo": "T", "visibilidade": "agendar", "agendar": "2020-01-01T10:00"})
+    assert "ainda vão chegar" in client.get("/pronto/live").text and len(calls) == 1
+
+
+def test_outro_site_nao_publica(ready):
+    connect()
+    client = TestClient(web.app, follow_redirects=False)
+    for headers in ({"origin": "https://mau.example"}, {"sec-fetch-site": "cross-site"}):
+        assert client.post("/youtube/publicar/live", data={"titulo": "T"}, headers=headers).status_code == 403
+    assert not ready[1]
+
+
+def test_publica_sozinho_uma_vez_so_e_falha_nao_perde_o_video(ready, monkeypatch):
+    folder, calls = ready
+    connect()
+    client = TestClient(web.app, follow_redirects=False)
+    monkeypatch.setattr("highlights.pipeline.export_plan", lambda *a, **k: folder / "video.mp4")
+    monkeypatch.setattr("highlights.pipeline.make_publication_covers", lambda *a, **k: [])
+    finish(client, client.post("/gerar/live"))
+    assert not calls and "Gerar vídeo" in client.get("/conferir/live").text  # desligado: gerar não publica
+    client.post("/youtube/sozinho", data={"canal": "", "sozinho": "on"})
+    assert "Gerar e publicar" in client.get("/conferir/live").text
+    good = youtube.upload
+
+    def broken(*a):
+        raise RuntimeError("sem internet")
+
+    monkeypatch.setattr(youtube, "upload", broken)
+    page = finish(client, client.post("/gerar/live"))
+    assert "sem internet" in page and "Baixar vídeo" in page and "Publicar no YouTube" in page
+    monkeypatch.setattr(youtube, "upload", good)
+    assert "No ar" in finish(client, client.post("/gerar/live")) and calls[0]["snippet"]["title"] == "Título A"
+    assert "No ar" in finish(client, client.post("/gerar/live")) and len(calls) == 1  # gerar de novo não duplica
+
+
+def test_tres_shorts_um_agora_e_os_outros_na_agenda(ready, monkeypatch):
+    folder, calls = ready
+    connect()
+    cuts = []
+    for number in ("01", "02", "03"):
+        cut = folder / "cortes" / number
+        cut.mkdir(parents=True)
+        for name in ("project.json", "ia-plan.json", "resultado.json"):
+            (cut / name).write_text((folder / name).read_text())
+        (cut / "pedido.json").write_text(json.dumps({"lote": "L"}))
+        cuts.append(cut)
+    client = TestClient(web.app, follow_redirects=False)
+    assert "1º agora, os outros nos próximos horários" in client.get("/lote/live/L").text
+    finish(client, client.post("/lote/live/L/publicar", data={"lancamento": "primeiro"}))
+    sent = [youtube.sent(cut) for cut in cuts]
+    assert [c["status"]["privacyStatus"] for c in calls] == ["public", "private", "private"]
+    assert not sent[0]["agendado"] and sent[1]["agendado"] < sent[2]["agendado"]
+    assert "Publicar" not in client.get("/lote/live/L").text  # já foram todos

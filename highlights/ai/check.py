@@ -16,8 +16,8 @@ COLUMNS, ROWS = 4, 6
 MAX_SECONDS = 150  # acima disso (vídeo longo) as fotos custariam caro demais: olha só a abertura e o final
 
 CHECK_PROMPT = """\
-Você é o fiscal de um vídeo de jogo. Os trechos já foram escolhidos. Você tem duas tarefas: achar, dentro deles, o que o
-criador mandou IGNORAR, e dizer se a abertura prende e se o final fecha. Você recebe fotos em sequência, 4 por segundo, da esquerda para a direita e de cima para baixo,
+Você é o fiscal de um vídeo de jogo. Os trechos já foram escolhidos. Você tem três tarefas: achar, dentro deles, o que o
+criador mandou IGNORAR, dizer se a abertura prende e se o final fecha, e marcar os golpes que merecem efeito. Você recebe fotos em sequência, 4 por segundo, da esquerda para a direita e de cima para baixo,
 cada uma com o segundo exato escrito no alto (ex.: 1205.25). Compare cada foto com a anterior para entender o movimento.
 
 Golpe sofrido = o personagem do JOGADOR é atingido: é arremessado, cai, rola no chão sem controle, cambaleia, é agarrado
@@ -25,10 +25,14 @@ ou tem o corpo jogado para trás, mesmo que a barra de vida não mude e mesmo tr
 NÃO é golpe sofrido: defender ou aparar (espadas se chocando, faíscas, ele continua de pé e firme), esquivar ou rolar de
 propósito, atacar, pular, carregar poder, travar espadas. Quem apanha ser o INIMIGO também não conta.
 
+"surra" = ele leva vários golpes seguidos, ou fica caído ou fugindo por 3 s ou mais sem reagir. Marque sempre, mesmo que golpe
+sofrido não esteja proibido, menos se o pedido quer mostrar derrotas, sustos ou humor. Um golpe solto não é surra.
+Cuidado para não cortar à toa: cada corte parte a luta ao meio. Na dúvida entre apanhar e defender, é defesa.
+
 Marque também, sempre, como "outro": menu, inventário, mapa, pausa ou roda de armas/itens aberta sobre o jogo.
 
 TAREFA 1, "achados". Se o criador não mandou ignorar golpes sofridos ou mortes, eles podem aparecer: não os liste. Responda só o que dá para ver com clareza. Para cada ocorrência: "de" e "ate" em segundos (do instante do impacto até o
-personagem se recompor), "tipo" ("golpe sofrido", "morte" ou "outro") e "o_que" em poucas palavras. Ignore regras sobre
+personagem se recompor), "tipo" ("golpe sofrido", "morte", "surra" ou "outro") e "o_que" em poucas palavras. Ignore regras sobre
 fala ou som: elas não aparecem em fotos. Se não houver nada, devolva a lista vazia.
 
 TAREFA 2, "abertura" e "final". Pense em quem está rolando o feed e não conhece o canal.
@@ -42,6 +46,11 @@ TAREFA 2, "abertura" e "final". Pense em quem está rolando o feed e não conhec
   se já está bom, repita o segundo do corte. "trecho" é outro número só se aquele encerraria claramente melhor.
 - Se o criador disse como o vídeo começa ou termina, forte = cumpre o que ele pediu, e isso vence todo o resto.
 - "motivo": o que se vê, em até 8 palavras.
+
+TAREFA 3, "impactos": os golpes do JOGADOR que merecem efeito (câmera lenta ou zoom), no máximo 5, fora das reservas. "em": o
+segundo exato da foto em que o golpe acerta. "forca": 3 = decisivo ou espetacular (finalização, golpe especial, aparada
+perfeita que vira a luta); 2 = bonito; 1 = comum. Golpe que o criador pediu em câmera lenta ou para fechar o vídeo é 3.
+Sem golpes (conversa, corrida, exploração), vale o instante mais forte; se não houver, lista vazia.
 """
 
 CHECK_SCHEMA: dict = {
@@ -49,11 +58,14 @@ CHECK_SCHEMA: dict = {
     "properties": {"achados": {"type": "array", "items": {
         "type": "object",
         "properties": {"de": {"type": "number"}, "ate": {"type": "number"},
-                       "tipo": {"type": "string", "enum": ["golpe sofrido", "morte", "outro"]},
+                       "tipo": {"type": "string", "enum": ["golpe sofrido", "morte", "surra", "outro"]},
                        "o_que": {"type": "string"}},
         "required": ["de", "ate", "tipo", "o_que"], "additionalProperties": False}}},
-    "required": ["achados", "abertura", "final"], "additionalProperties": False,
+    "required": ["achados", "abertura", "final", "impactos"], "additionalProperties": False,
 }
+CHECK_SCHEMA["properties"]["impactos"] = {"type": "array", "items": {
+    "type": "object", "properties": {"em": {"type": "number"}, "forca": {"type": "integer", "enum": [1, 2, 3]}},
+    "required": ["em", "forca"], "additionalProperties": False}}
 for _name, _moment in (("abertura", "inicio"), ("final", "fim")):
     CHECK_SCHEMA["properties"][_name] = {
         "type": "object",
@@ -62,7 +74,7 @@ for _name, _moment in (("abertura", "inicio"), ("final", "fim")):
         "required": ["forte", "trecho", _moment, "motivo"], "additionalProperties": False}
 CHECK_JSON = ('Responda só com JSON: {"achados": [{"de": 10.0, "ate": 11.5, "tipo": "golpe sofrido", "o_que": "..."}], '
               '"abertura": {"forte": true, "trecho": 1, "inicio": 10.0, "motivo": "..."}, '
-              '"final": {"forte": true, "trecho": 3, "fim": 99.5, "motivo": "..."}}')
+              '"final": {"forte": true, "trecho": 3, "fim": 99.5, "motivo": "..."}, "impactos": [{"em": 98.25, "forca": 3}]}')
 
 
 def dense_sheets(video: str | Path, start: float, end: float, folder: Path) -> list[tuple[str, Path]]:
@@ -137,6 +149,12 @@ def inspect(video: str | Path, windows: list[dict], avoid: str, request: str, fo
             continue
         if high >= low and any(low < w["ate"] and high > w["de"] for w in windows):
             found.append({"tipo": raw.get("tipo", "outro"), "de": low, "ate": high, "o_que": str(raw.get("o_que", ""))[:120]})
+    hits = []
+    for raw in result.get("impactos") or []:
+        try:
+            hits.append({"em": float(raw["em"]), "forca": int(raw["forca"])})
+        except (KeyError, TypeError, ValueError):
+            continue
     numbers = {w["indice"] + 1: w["indice"] for w in windows}
-    return {"achados": found, "abertura": _verdict(result.get("abertura"), "inicio", numbers),
+    return {"achados": found, "impactos": hits, "abertura": _verdict(result.get("abertura"), "inicio", numbers),
             "final": _verdict(result.get("final"), "fim", numbers)}, usage.text

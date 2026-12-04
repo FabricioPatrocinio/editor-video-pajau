@@ -1,6 +1,7 @@
 """As regras do pedido que valem à força, medidas no próprio vídeo e não só "vistas" pela IA.
 
 - Golpes sofridos e mortes: pela barra de vida do jogador (analysis/health.py), se o pedido proibir.
+- Surra (vários golpes seguidos ou muita vida perdida de uma vez): sempre, menos se a pessoa quer mostrar derrotas.
 - Telas pretas (loading, transição): sempre.
 - Imagem parada (ponto de save, menu, personagem esperando): sempre, menos quando alguém está falando.
 O que é proibido vai para a IA escolher melhor e, depois dela, é cortado do plano de qualquer jeito.
@@ -25,10 +26,15 @@ MARGIN = {"golpe sofrido": (0.8, 1.2), "morte": (5.0, 12.0), "tela preta": (0.15
 # Quanto a imagem muda em 0,25 s, em relação ao brilho dela. Medido: save 0,01 a 0,03; andar ou lutar, de 0,08 para cima.
 STILL, STILL_SECONDS, STILL_FPS = 0.04, 2.5, 4
 
+# Surra: 3 golpes, ou 45% da vida, em 8 s.
+BEATING_SECONDS, BEATING_HITS, BEATING_LOSS = 8.0, 3, 0.45
+
 MIN_PIECE = 3.0
+BAR_VERSION = 2
 
 _DAMAGE = r"(\bdano|golpes? sofrid|sofr\w* (golpe|dano)|apanh|(tom|lev|receb)\w* (\w+ )?(golpe|dano|porrada|hit)|" \
           r"perd\w* (\w+ )?vida|vida baixa)"
+_HEAVY = r"((tom|lev|receb|perd|sofr)\w* (muit|bastante|tanto|demais)|apanh\w* (muito|demais|feio))"
 _DEATH = r"(\bmort|\bmorr|game over)"
 _NEGATION = r"(\bsem\b|\bnao\b|\bnunca\b|\bnada de\b|\bevit|\bignor|\bexceto\b|\btir[ae]|\bfora\b|\bmenos\b)"
 
@@ -42,11 +48,13 @@ def wanted(avoid: str, request: str = "") -> set[str]:
     avoid, rules = _plain(avoid), set()
     clauses = [c for c in re.split(r"[.;\n!?]", _plain(request)) if re.search(_NEGATION, c)]
     for name, pattern in (("golpe sofrido", _DAMAGE), ("morte", _DEATH)):
-        if re.search(pattern, avoid):
+        if re.search(pattern, avoid) and not (name == "golpe sofrido" and re.search(_HEAVY, avoid)):
             rules.add(name)
         # Na frase com negação, a proibição precisa vir depois dela ("sem tomar dano", não "morri, mas sem querer").
         for clause in clauses:
             negation = re.search(_NEGATION, clause)
+            if name == "golpe sofrido" and re.search(_HEAVY, clause):
+                continue  # "corta onde tomo MUITO dano": um golpe solto pode ficar; a surra já sai sempre
             if negation and re.search(pattern, clause[negation.start():]):
                 rules.add(name)
     return rules
@@ -66,23 +74,32 @@ def live_folder(output: Path) -> Path:
     return output.parent.parent if output.parent.name == "cortes" else output
 
 
-def find_bar(video: str | Path, live: Path, times: list[float], notes: list[str]) -> dict | None:
-    """Onde fica a barra de vida. A IA olha até 2 fotos (só na primeira vez); o PC ajusta e guarda."""
+def find_bar(video: str | Path, live: Path, windows: list[tuple[float, float]], notes: list[str]) -> dict | None:
+    """Onde fica a barra de vida. A IA olha até 2 fotos (só na primeira vez); o PC acha a barra certa em volta e guarda."""
     cache = live / "barra.json"
-    if cache.exists():
-        return health.cached_bar(live)
+    try:
+        known = json.loads(cache.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        known = None
+    if known is not None and (known.get("v") == BAR_VERSION or not known.get("w")):
+        return known if known.get("w") else None
     from ..ai.hud import locate_bar
+    longest = sorted(windows, key=lambda w: w[0] - w[1])
+    times = [a + (b - a) * part for a, b in longest[:3] for part in (0.5, 0.25, 0.75)]
+    spans = [((a + b) / 2 - min(60, (b - a) / 2), (a + b) / 2 + min(60, (b - a) / 2)) for a, b in longest[:2]]
     box = None
-    for moment in times[:2]:
+    if known:  # guardada por uma versão que podia confundir vida com vigor: corrige aqui mesmo, sem IA
+        box = health.life_bar(video, times, known, spans) or known
+    for moment in times[:2] if not known else []:
         frame = live / "barra.jpg"
         subprocess.run([shutil.which("ffmpeg") or "ffmpeg", "-y", "-v", "error", "-ss", f"{moment:.2f}", "-i",
                         str(video), "-frames:v", "1", "-vf", "scale=1280:-2", "-q:v", "3", str(frame)], check=True)
         rough, usage = locate_bar(frame)
         notes.append(f"Barra de vida: {usage}")
         if rough:
-            box = health.refine_box(video, times[:4], rough) or rough
+            box = health.life_bar(video, times, rough, spans) or rough
             break
-    cache.write_text(json.dumps(box or {}), encoding="utf-8")
+    cache.write_text(json.dumps({**box, "v": BAR_VERSION} if box else {}), encoding="utf-8")
     return box
 
 
@@ -132,7 +149,8 @@ def scan(video: str | Path, start: float, end: float, box: dict | None) -> list[
         measured = health.events(series)
         # Quanto do trecho a barra ficou visível: sem isso, "nenhum golpe" pode ser só "não deu para ver".
         found.append({"tipo": "visivel", "em": start, "fracao": float(np.mean([f > 0.02 for _, f in series] or [0]))})
-        found += [{"tipo": "golpe sofrido", "em": t} for t in measured["golpes"]]
+        found += [{"tipo": "golpe sofrido", "em": t, "perda": loss}
+                  for t, loss in zip(measured["golpes"], measured["perdas"])]
         found += [{"tipo": "morte", "em": t} for t in measured["mortes"]]
     for line in run.stderr.decode("utf-8", "replace").splitlines():
         match = re.search(r"black_start:([\d.]+).*?black_end:([\d.]+)", line)
@@ -150,7 +168,7 @@ def measure(output: Path, video: str | Path, windows: list[tuple[float, float]],
     live, notes = live_folder(output), []
     box, asked = None, bool(rules & {"golpe sofrido", "morte"})
     try:  # sempre procura (uma vez por live): é o que permite dizer "sem tomar dano" quando for verdade
-        box = find_bar(video, live, [(a + b) / 2 for a, b in windows], notes)
+        box = find_bar(video, live, windows, notes)
     except Exception as error:
         if asked:
             notes.append(f"⚠️ Não consegui procurar a barra de vida ({error}).")
@@ -165,7 +183,7 @@ def measure(output: Path, video: str | Path, windows: list[tuple[float, float]],
     events: list[dict] = []
     for number, (start, end) in enumerate(windows):
         progress(number, len(windows))
-        key = f"v4-{start:.1f}-{end:.1f}-{'vida' if box else 'sem'}"  # v4: guarda também a imagem parada
+        key = f"v5-{start:.1f}-{end:.1f}-{'vida' if box else 'sem'}"  # v5: a barra certa, e quanto cada golpe tirou
         if key not in known:
             known[key] = scan(video, start, end, box)
         events += known[key]
@@ -189,7 +207,7 @@ def feats(output: Path, windows: list[tuple[float, float]]) -> dict[str, bool | 
         known = {}
     events: list[dict] = []
     for start, end in windows:
-        found = known.get(f"v4-{start:.1f}-{end:.1f}-vida")
+        found = known.get(f"v5-{start:.1f}-{end:.1f}-vida")
         if found is None:
             return {"sem tomar dano": None, "sem morrer": None}
         events += found
@@ -197,6 +215,17 @@ def feats(output: Path, windows: list[tuple[float, float]]) -> dict[str, bool | 
     seen = bool(windows) and all(e["fracao"] >= 0.7 for e in events if e["tipo"] == "visivel")
     return {"sem tomar dano": False if kinds & {"golpe sofrido", "morte"} else True if seen else None,
             "sem morrer": False if "morte" in kinds else True if seen else None}
+
+
+def beatings(events: list[dict]) -> list[tuple[float, float, str]]:
+    """Onde o jogador apanha feio. Um golpe solto faz parte da luta e fica."""
+    hits = sorted({(e["em"], float(e.get("perda", 0.0))) for e in events if e["tipo"] == "golpe sofrido"})
+    found = []
+    for first, (start, _) in enumerate(hits):
+        close = [(t, loss) for t, loss in hits[first:] if t - start <= BEATING_SECONDS]
+        if len(close) >= BEATING_HITS or sum(loss for _, loss in close) >= BEATING_LOSS:
+            found.append((start - MARGIN["golpe sofrido"][0], close[-1][0] + MARGIN["golpe sofrido"][1], "surra"))
+    return found
 
 
 def forbidden(events: list[dict], rules: set[str]) -> list[tuple[float, float, str]]:
@@ -207,6 +236,8 @@ def forbidden(events: list[dict], rules: set[str]) -> list[tuple[float, float, s
             continue
         before, after = MARGIN[event["tipo"]]
         ranges.append((event["em"] - before, event.get("ate", event["em"]) + after, event["tipo"]))
+    if "surra" in rules:
+        ranges += beatings(events)
     merged: list[tuple[float, float, str]] = []
     for low, high, kind in sorted(ranges):
         if merged and low <= merged[-1][1]:

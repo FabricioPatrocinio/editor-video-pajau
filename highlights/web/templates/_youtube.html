@@ -1,0 +1,68 @@
+<div class="pj-card mt-4 yt" id="youtube">
+  <div class="d-flex justify-content-between align-items-center mb-2">
+    <div class="label mb-0">🚀 YouTube</div>
+    {% if yt.account %}
+    <form method="post" action="/youtube/desconectar" class="m-0" onsubmit="return confirm('Desligar {{ yt.account.nome|e }} do Pajau? Nada muda no YouTube.')">
+      <input type="hidden" name="nome" value="{{ name }}">
+      <small class="muted">{{ yt.account.nome }} {{ yt.account.arroba }} · <button class="btn btn-link link p-0 small align-baseline">sair</button></small>
+    </form>
+    {% endif %}
+  </div>
+
+  {% if yt.error %}<div class="alert alert-warning py-2" role="alert">⚠️ {{ yt.error }}</div>{% endif %}
+
+  {% if yt.sent %}
+  <div class="yt-done mb-2">
+    {% if yt.sent.agendado %}🗓️ <b>Agendado</b> para {{ yt.when }}. O YouTube põe no ar sozinho.{% elif yt.sent.visibilidade == "publico" %}✅ <b>No ar</b>{{ " em " ~ yt.sent.conta if yt.sent.conta }}!{% else %}✅ Enviado como <b>{{ "não listado" if yt.sent.visibilidade == "nao_listado" else "privado" }}</b>.{% endif %}
+    <div class="d-flex flex-wrap gap-3 mt-2">
+      <a class="link" href="{{ yt.sent.url }}" target="_blank" rel="noopener">Ver o vídeo ↗</a>
+      <a class="link" href="{{ yt.sent.studio }}" target="_blank" rel="noopener">Mudar no YouTube Studio ↗</a>
+    </div>
+    {% if yt.sent.capa == "esperando" %}<small class="muted d-block mt-2">A capa entra sozinha quando o YouTube terminar de processar. Deixe o Pajau aberto mais uns minutos.</small>
+    {% elif yt.sent.capa and yt.sent.capa != "ok" %}<small class="muted d-block mt-2">ℹ️ {{ yt.sent.capa }}</small>{% endif %}
+  </div>
+  {% endif %}
+
+  {% if not yt.configured %}
+  <p class="muted small mb-2">Publique direto daqui, com título, descrição e capa. Precisa de uma chave do Google, que você cria <b>uma vez só</b> (uns 10 minutos, de graça).</p>
+  <a class="link d-inline-block mb-3" href="https://github.com/FabricioPatrocinio/editor-video-pajau/blob/main/docs/YOUTUBE.md" target="_blank" rel="noopener">Ver o passo a passo ↗</a>
+  <form method="post" action="/youtube/chave" enctype="multipart/form-data">
+    <input type="hidden" name="nome" value="{{ name }}">
+    <label class="btn btn-ghost w-100">📎 Já tenho o arquivo da chave
+      <input type="file" name="arquivo" accept=".json,application/json" class="d-none" onchange="this.form.submit()"></label>
+  </form>
+  {% elif not yt.account %}
+  <p class="muted small">Conecte {{ "o canal " ~ yt.channel.nome if yt.channel.nome else "o seu canal" }} uma vez. O acesso fica só no seu PC.</p>
+  <a class="btn btn-pj w-100" href="/youtube/conectar/{{ quote(name) }}">Conectar ao YouTube</a>
+  {% else %}
+  {% if yt.sent %}<details class="pj-details"><summary>Enviar de novo (cria outro vídeo)</summary><div class="mt-3">{% endif %}
+  <form method="post" action="/youtube/publicar/{{ quote(name) }}" id="yt-form" onsubmit="const b = this.querySelector('.send'); b.disabled = true; b.textContent = 'Começando…'">
+    <div class="label">Título</div>
+    <input class="form-control mb-3" name="titulo" list="yt-titulos" value="{{ yt.title }}" maxlength="100" required>
+    <datalist id="yt-titulos">{% for t in pub.titles %}<option value="{{ t }}">{% endfor %}</datalist>
+    <div class="row g-2 mb-3">
+      <div class="col-12"><select class="form-select" name="visibilidade" aria-label="Quem pode ver"
+           onchange="const w = document.getElementById('yt-when'); w.classList.toggle('d-none', this.value !== 'agendar'); w.required = this.value === 'agendar'">
+        {% for key, (_, text) in yt.visibility.items() %}<option value="{{ key }}" {% if key == yt.options.visibilidade %}selected{% endif %}>{{ text }}{{ " (" ~ yt.free ~ ")" if key == "fila" and yt.free }}</option>{% endfor %}
+        <option value="agendar">🕒 Público na hora que eu escolher</option></select></div>
+      <div class="col-12"><input class="form-control d-none" type="datetime-local" name="agendar" id="yt-when" aria-label="Dia e hora"></div>
+    </div>
+    <button class="btn btn-pj w-100 send">🚀 Publicar no YouTube</button>
+    <small class="muted d-block mt-2">Vai com a <b>descrição</b> e a <b>capa</b> que estão nesta tela. Mude antes, se quiser.</small>
+  </form>
+  {% if yt.sent %}</div></details>{% endif %}
+  <details class="pj-details mt-3"><summary>🗓️ Horários deste canal: {{ yt.options.horarios|join(", ") }}</summary>
+    <form method="post" action="/youtube/horarios" class="input-group mt-2">
+      <input type="hidden" name="nome" value="{{ name }}">
+      <input class="form-control" name="horarios" value="{{ yt.options.horarios|join(', ') }}" aria-label="Horários deste canal">
+      <button class="btn btn-ghost">Salvar</button>
+    </form>
+    <small class="muted d-block mt-2">Os seus melhores horários estão no YouTube Studio: Estatísticas → Público → "Quando seus espectadores estão no YouTube".</small>
+  </details>
+  <form class="form-check form-switch mt-3 mb-0" hx-post="/youtube/sozinho" hx-trigger="change" hx-swap="none">
+    <input type="hidden" name="canal" value="{{ yt.channel.id }}">
+    <input class="form-check-input" type="checkbox" name="sozinho" id="yt-sozinho" {% if yt.options.sozinho %}checked{% endif %}>
+    <label class="form-check-label" for="yt-sozinho">Publicar sozinho os próximos{{ " do " ~ yt.channel.nome if yt.channel.nome }}<small class="muted d-block">Clicou em Gerar, ele sobe quando ficar pronto, com a 1ª capa e o 1º título ({{ yt.visibility[yt.options.visibilidade][1] }}).</small></label>
+  </form>
+  {% endif %}
+</div>

@@ -21,7 +21,7 @@ def opening(verdict, ranges=(), aspect="9:16", target=45, keep=False, spare=()):
 def test_abertura_fraca_comeca_mais_tarde_ou_troca():
     assert spans(opening({})[0])[0] == (4, 10)
     assert spans(opening({"forte": True})[0]) == spans(CLEAN)
-    assert spans(opening({"trecho": 1, "inicio": 21})[0]) == [(21, 28), (0, 10), (40, 50)]
+    assert spans(opening({"trecho": 1, "inicio": 21})[0]) == [(21, 24)] + spans(CLEAN)  # amostra: a luta não sai da ordem
     assert spans(opening({"trecho": 2, "inicio": 44})[0]) == spans(CLEAN)          # não entrega o final
     assert spans(opening({"trecho": 1, "inicio": 21}, keep=True)[0]) == spans(CLEAN)  # pediu ordem da live
     assert spans(opening({}, ranges=[(5, 6, "morte")])[0]) == spans(CLEAN)         # não abre em algo proibido
