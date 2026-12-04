@@ -12,6 +12,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .quality import SHORT_SIZE
+
 SETTINGS_FILE = Path("data") / "shorts.json"
 FONTS_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
 LAYOUTS = {
@@ -24,7 +26,8 @@ CORNERS = [AUTO, "inferior direito", "inferior esquerdo", "superior direito", "s
 DEFAULTS = {"layout": "jogo", "zoom": 35, "follow": True, "corner": AUTO, "camera_size": 25, "camera_height": 42,
             "subtitles": True, "punch": True, "aspect": "16:9"}  # aspect: o último formato escolhido na tela
 
-W, H = 1080, 1920
+W, H = SHORT_SIZE
+TEXT_W, TEXT_H = 1080, 1920  # legenda e gancho são medidos neste tamanho e crescem junto com o vídeo
 GAP_ZOOM = 30  # zoom da cena inteira, nos pedaços sem a câmera
 # camera_height: quanto da altura do Short é da câmera (%). camera_size: largura dela na gravação, só se não for achada.
 # A parte de baixo e a lateral direita ficam cobertas pelos botões do Shorts/TikTok/Reels.
@@ -237,13 +240,13 @@ def _split_graph(width: int, height: int, settings: dict, box: dict, focus: floa
         new_h = _even(cam_w / target)
         y, cam_h = y + (cam_h - new_h) // 2, new_h
     game = _game_crop(width, height, W / (H - strip), focus, track, box)
-    return (f"[0:v]split=2[c][g];[c]crop={cam_w}:{cam_h}:{x}:{y},scale={W}:{strip},setsar=1[top];"
-            f"[g]{game},scale={W}:{H - strip},setsar=1[bot];[top][bot]vstack[v]")
+    return (f"[0:v]split=2[c][g];[c]crop={cam_w}:{cam_h}:{x}:{y},scale={W}:{strip}:flags=lanczos,setsar=1[top];"
+            f"[g]{game},scale={W}:{H - strip}:flags=lanczos,setsar=1[bot];[top][bot]vstack[v]")
 
 
 def vertical_graph(width: int, height: int, settings: dict, focus: float = 0.5, track=None,
                    timeline: list[tuple[float, float, dict | None]] = ()) -> str:
-    """Filtro do FFmpeg que sai em [v], 1080x1920, a partir de [0:v]. No layout câmera, `timeline` diz qual câmera está na
+    """Filtro do FFmpeg que sai em [v], no tamanho do Short (W x H), a partir de [0:v]. No layout câmera, `timeline` diz qual câmera está na
     tela em cada pedaço; onde não tem nenhuma, sai a cena inteira, sem a faixa de cima."""
     settings = _clean(settings)
     if settings["layout"] == "camera":
@@ -271,7 +274,7 @@ def vertical_graph(width: int, height: int, settings: dict, focus: float = 0.5, 
         return ";".join(parts)
 
     aspect, box_h = game_box(width, height, float(settings["zoom"]))
-    game = f"{_game_crop(width, height, aspect, focus, track)},scale={W}:{box_h},setsar=1"
+    game = f"{_game_crop(width, height, aspect, focus, track)},scale={W}:{box_h}:flags=lanczos,setsar=1"
     if box_h >= H:
         return f"[0:v]{game}[v]"
     # Fundo: o próprio vídeo, desfocado e mais escuro (desfocar pequeno e ampliar é bem mais rápido).
@@ -311,7 +314,7 @@ def caption_top(width: int, height: int, settings: dict) -> int | None:
     if settings["layout"] != "jogo":
         return None
     _, box_h = game_box(width, height, float(settings["zoom"]))
-    top = (H + box_h) // 2 + 30
+    top = (H + box_h) * TEXT_H // (2 * H) + 30
     # A partir de ~1520 px os botões e o título do app cobrem a tela; uma linha de legenda tem ~110 px.
     return top if top <= 1400 else None
 
@@ -335,8 +338,8 @@ def subtitles_ass(words: list[tuple[float, float, str]], path: Path, top: int | 
     falada fica amarela e maior. Com `hook`, mostra também o gancho no topo nos 3 primeiros segundos."""
     header = f"""[Script Info]
 ScriptType: v4.00+
-PlayResX: {W}
-PlayResY: {H}
+PlayResX: {TEXT_W}
+PlayResY: {TEXT_H}
 WrapStyle: 0
 ScaledBorderAndShadow: yes
 

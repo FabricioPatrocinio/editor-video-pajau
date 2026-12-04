@@ -44,7 +44,7 @@ Cada um conecta o **próprio canal no próprio PC**. Um não vê nem mexe no can
 
 ## Bom saber
 
-- **Público é o padrão.** Em cada envio dá para escolher não listado, privado ou um horário.
+- **Público é o padrão, já em HD.** O YouTube libera todo vídeo novo primeiro em 360p e leva um tempo para preparar o HD. Por isso o vídeo sobe na hora e vai ao ar uns 20 minutos depois (Short) ou de 30 minutos a 3 horas depois (vídeo longo, conforme o tamanho). Com pressa, escolha **Público já**.
 - **Publicar sozinho** vem desligado e vale para cada canal. Ligado, o vídeo sobe assim que fica pronto depois de você clicar em **Gerar**. Gerar o mesmo vídeo de novo não publica outra vez.
 - **Vários de uma vez:** o padrão é o primeiro agora e os outros nos próximos horários livres do canal. Para vídeos longos, escolha **Público no próximo horário livre** em cada um. Quem põe no ar é o YouTube: depois do envio o PC pode ficar desligado.
 - **Horários:** começam em 12:00, 18:00 e 21:00. Troque pelos do seu canal, que estão no YouTube Studio em **Estatísticas → Público**. O próprio YouTube [diz](https://support.google.com/youtube/answer/141805?hl=en) que o horário não muda o desempenho a longo prazo: ajuda mais a manter constância do que a viralizar.

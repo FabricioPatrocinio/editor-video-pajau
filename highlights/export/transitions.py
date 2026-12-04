@@ -6,6 +6,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from .quality import FINAL
+
 # nome usado no plano -> (filtro xfade do FFmpeg, duração em segundos)
 TRANSITIONS: dict[str, tuple[str, float] | None] = {
     "corte": None,
@@ -87,6 +89,11 @@ def only_allowed(items: list[dict], allowed: list[str]) -> list[dict]:
     return result
 
 
+def recompresses(transitions: list[str]) -> bool:
+    """Alguma transição obriga a comprimir de novo ao juntar? Só com cortes secos, os trechos são colados como estão."""
+    return any(TRANSITIONS.get(name) for name in transitions[1:])
+
+
 def join_with_transitions(clips: list[Path], transitions: list[str], output: Path) -> Path:
     """transitions[i] é a entrada do clipe i (a do primeiro é ignorada)."""
     ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
@@ -110,7 +117,7 @@ def join_with_transitions(clips: list[Path], transitions: list[str], output: Pat
         # O xfade exige o mesmo fps em todos os clipes: usa o da gravação (já limitado a 60 no corte).
         zoom = _zoom_filter(size, probes[index][0], index > 0 and transitions[index] == "zoom",
                             index + 1 < len(clips) and transitions[index + 1] == "zoom")
-        filters.append(f"[{index}:v]fps={rate},format=yuv420p,setpts=PTS-STARTPTS{zoom},settb=AVTB[v{index}]")
+        filters.append(f"[{index}:v]fps={rate},setpts=PTS-STARTPTS{zoom},format=yuv420p,settb=AVTB[v{index}]")
         filters.append(f"[{index}:a]aformat=sample_rates=48000:channel_layouts=stereo,asetpts=PTS-STARTPTS[a{index}]")
 
     video, audio, length = "[v0]", "[a0]", probes[0][0]
@@ -130,7 +137,7 @@ def join_with_transitions(clips: list[Path], transitions: list[str], output: Pat
         video, audio = out_v, out_a
 
     command += ["-filter_complex", ";".join(filters), "-map", video, "-map", audio,
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "160k",
+                *FINAL,
                 "-movflags", "+faststart", str(output)]
     subprocess.run(command, check=True)
     return output

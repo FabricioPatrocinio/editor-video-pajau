@@ -525,7 +525,7 @@ def video_path(output: Path) -> str:
 def export_plan(output: Path, items: list[PlanItem] | list[dict], aspect: str, shorts: dict | None = None,
                 notes: list[str] | None = None, progress=None, hook: str = "", fade_out: float = 0.0) -> Path:
     from .export.ffmpeg import export_cuts
-    from .export.transitions import join_with_transitions
+    from .export.transitions import join_with_transitions, recompresses
 
     project = json.loads((output / "project.json").read_text(encoding="utf-8"))
     rows = [item if isinstance(item, dict) else asdict(item) for item in items]
@@ -539,10 +539,11 @@ def export_plan(output: Path, items: list[PlanItem] | list[dict], aspect: str, s
         shorts = load_settings()
     focuses = [float(row.get("focus", 0.5)) for row in rows]
     clips_dir = output / f"clips-{stamp}"
+    transitions = [row.get("transition", "corte") for row in rows]
     clips = export_cuts(project["video_path"], cuts, clips_dir, aspect, "precise",
                         focuses=focuses, shorts=shorts, notes=notes, progress=progress, hook=hook, fade_out=fade_out,
-                        looks=rows)
-    final = join_with_transitions(clips, [row.get("transition", "corte") for row in rows], output / f"video-final-{stamp}.mp4")
+                        looks=rows, draft=recompresses(transitions))
+    final = join_with_transitions(clips, transitions, output / f"video-final-{stamp}.mp4")
     # Os cortes soltos só servem para montar o vídeo final: apagar economiza o mesmo tanto de disco que o vídeo.
     shutil.rmtree(clips_dir, ignore_errors=True)
     return final

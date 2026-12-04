@@ -109,7 +109,7 @@ def test_camera_lenta_no_golpe_mais_forte():
     assert effects.sections({**item(0, 20), "effect": "lenta", "impact": 25.0}) == []  # o golpe ficou fora do trecho
 
 
-@pytest.mark.parametrize("aspect, size", [("16:9", "640,360"), ("9:16", "1080,1920")])
+@pytest.mark.parametrize("aspect, size", [("16:9", "2560,1440"), ("9:16", "1440,2560")])
 def test_exporta_com_camera_lenta(tmp_path, aspect, size):
     from highlights.export.ffmpeg import export_cuts
     from highlights.export.transitions import _probe, make_preview
@@ -120,10 +120,25 @@ def test_exporta_com_camera_lenta(tmp_path, aspect, size):
     look = {"start": 1.0, "end": 7.0, "impact": 4.0, "effect": "lenta"}
     clip, = export_cuts(video, [Cut(start=1.0, end=7.0, score=1.0)], tmp_path / "c", aspect, looks=[look],
                         shorts={"layout": "jogo", "follow": False, "subtitles": False, "punch": False})
-    streams = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,duration,width,height",
+    streams = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,duration,width,height,pix_fmt",
                                          "-of", "json", str(clip)], capture_output=True, text=True).stdout)["streams"]
     expected = 6 + effects.extra(look)
     assert expected > 7.5 and all(abs(float(s["duration"]) - expected) < 0.15 for s in streams) and len(streams) == 2
-    assert f"{streams[0]['width']},{streams[0]['height']}" == size
+    assert f"{streams[0]['width']},{streams[0]['height']}" == size and streams[0]["pix_fmt"] == "yuv420p"
     if aspect == "16:9":
         assert abs(_probe(make_preview(video, 1.0, 7.0, tmp_path / "p.mp4", look))[0] - expected) < 0.2
+
+
+@pytest.mark.parametrize("transition", ["zoom", "flash", "chicote", "fade", "fade_preto", "deslizar", "corte"])
+def test_juntar_nunca_muda_o_formato_de_cor(tmp_path, transition):
+    """As transições deixavam o vídeo final em 4:4:4, que muito aparelho não toca."""
+    from highlights.export.transitions import join_with_transitions, recompresses
+    clips = []
+    for number in range(2):
+        clips.append(tmp_path / f"{number}.mp4")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=60", "-f", "lavfi", "-i", "sine",
+                        "-t", "2", "-pix_fmt", "yuv420p", str(clips[-1])], check=True)
+    final = join_with_transitions(clips, ["corte", transition], tmp_path / "final.mp4")
+    look = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=pix_fmt,width,r_frame_rate",
+                           "-of", "csv=p=0", str(final)], capture_output=True, text=True).stdout.strip()
+    assert look == "320,yuv420p,60/1" and recompresses(["corte", transition]) == (transition != "corte")

@@ -165,7 +165,7 @@ def test_da_chave_ate_o_video_no_ar(ready):
     connect()
     assert "Publicar no YouTube" in client.get("/pronto/live").text
     page = finish(client, client.post("/youtube/publicar/live", data={"titulo": "Meu título", "descricao": "Minha descrição",
-                                                                             "visibilidade": "publico"}))
+                                                                             "visibilidade": "ja"}))
     assert "No ar" in page and "https://youtu.be/id1" in page
     assert calls[0]["snippet"]["title"] == "Meu título" and calls[0]["status"]["privacyStatus"] == "public"
     assert calls[0]["snippet"]["description"] == "Minha descrição" and "Minha descrição" in page
@@ -203,8 +203,9 @@ def test_publica_sozinho_uma_vez_so_e_falha_nao_perde_o_video(ready, monkeypatch
     page = finish(client, client.post("/gerar/live"))
     assert "sem internet" in page and "Baixar vídeo" in page and "Publicar no YouTube" in page
     monkeypatch.setattr(youtube, "upload", good)
-    assert "No ar" in finish(client, client.post("/gerar/live")) and calls[0]["snippet"]["title"] == "Título A"
-    assert "No ar" in finish(client, client.post("/gerar/live")) and len(calls) == 1  # gerar de novo não duplica
+    assert "já tiver o HD pronto" in finish(client, client.post("/gerar/live")) and calls[0]["snippet"]["title"] == "Título A"
+    assert calls[0]["status"]["privacyStatus"] == "private" and calls[0]["status"]["publishAt"]  # estreia nítido
+    assert "já tiver o HD pronto" in finish(client, client.post("/gerar/live")) and len(calls) == 1  # gerar de novo não duplica
 
 
 def test_tres_shorts_um_agora_e_os_outros_na_agenda(ready, monkeypatch):
@@ -222,6 +223,6 @@ def test_tres_shorts_um_agora_e_os_outros_na_agenda(ready, monkeypatch):
     assert "1º agora, os outros nos próximos horários" in client.get("/lote/live/L").text
     finish(client, client.post("/lote/live/L/publicar", data={"lancamento": "primeiro"}))
     sent = [youtube.sent(cut) for cut in cuts]
-    assert [c["status"]["privacyStatus"] for c in calls] == ["public", "private", "private"]
-    assert not sent[0]["agendado"] and sent[1]["agendado"] < sent[2]["agendado"]
+    assert [c["status"]["privacyStatus"] for c in calls] == ["private"] * 3
+    assert sent[0]["hd"] and sent[0]["agendado"] < sent[1]["agendado"] < sent[2]["agendado"] and not sent[1]["hd"]
     assert "Publicar" not in client.get("/lote/live/L").text  # já foram todos

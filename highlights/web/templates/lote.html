@@ -11,7 +11,7 @@
   </form>
   {% elif to_send and yt.account %}
   <form method="post" action="/lote/{{ quote(live_name) }}/{{ batch }}/publicar" class="d-flex gap-2" onsubmit="this.querySelector('button').disabled = true">
-    {% if yt.options.visibilidade in ("publico", "fila") %}<select class="form-select w-auto" name="lancamento" aria-label="Quando soltar">{% for key, text in yt.release.items() %}<option value="{{ key }}" {% if key == yt.options.lancamento %}selected{% endif %}>{{ text }}</option>{% endfor %}</select>
+    {% if yt.options.visibilidade in ("publico", "ja", "fila") %}<select class="form-select w-auto" name="lancamento" aria-label="Quando soltar">{% for key, text in yt.release.items() %}<option value="{{ key }}" {% if key == yt.options.lancamento %}selected{% endif %}>{{ text }}</option>{% endfor %}</select>
     {% else %}<small class="muted align-self-center">{{ yt.visibility[yt.options.visibilidade][1] }}</small>{% endif %}
     <button class="btn btn-pj text-nowrap">🚀 Publicar {{ "os " ~ to_send if to_send > 1 else "o que falta" }}</button>
   </form>
