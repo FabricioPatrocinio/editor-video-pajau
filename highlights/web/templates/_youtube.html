@@ -13,7 +13,7 @@
 
   {% if yt.sent %}
   <div class="yt-done mb-2">
-    {% if yt.sent.agendado %}🗓️ <b>Agendado</b> para {{ yt.when }}. O YouTube põe no ar sozinho.{% elif yt.sent.visibilidade == "publico" %}✅ <b>No ar</b>{{ " em " ~ yt.sent.conta if yt.sent.conta }}!{% else %}✅ Enviado como <b>{{ "não listado" if yt.sent.visibilidade == "nao_listado" else "privado" }}</b>.{% endif %}
+    {% if yt.sent.hd %}✅ <b>Enviado!</b> Vai ao ar {{ yt.when }}, quando o YouTube já tiver o HD pronto.{% elif yt.sent.agendado %}🗓️ <b>Agendado</b> para {{ yt.when }}. O YouTube põe no ar sozinho.{% elif yt.sent.visibilidade in ("publico", "ja") %}✅ <b>No ar</b>{{ " em " ~ yt.sent.conta if yt.sent.conta }}!{% else %}✅ Enviado como <b>{{ "não listado" if yt.sent.visibilidade == "nao_listado" else "privado" }}</b>.{% endif %}
     <div class="d-flex flex-wrap gap-3 mt-2">
       <a class="link" href="{{ yt.sent.url }}" target="_blank" rel="noopener">Ver o vídeo ↗</a>
       <a class="link" href="{{ yt.sent.studio }}" target="_blank" rel="noopener">Mudar no YouTube Studio ↗</a>

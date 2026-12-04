@@ -16,12 +16,13 @@ def _ffmpeg() -> str:
 
 def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspect: str = "16:9", mode: str = "precise",
                 focuses: list[float] | None = None, shorts: dict | None = None, notes: list[str] | None = None,
-                progress=None, hook: str = "", fade_out: float = 0.0, looks: list[dict] | None = None) -> list[Path]:
-    """Corta cada trecho, com o efeito no golpe que estiver em `looks` ("impact" e "effect", effects.py). No 9:16 aplica o layout do Short e, se ligada, a legenda. Áudio sempre normalizado."""
+                progress=None, hook: str = "", fade_out: float = 0.0, looks: list[dict] | None = None, draft: bool = False) -> list[Path]:
+    """Corta cada trecho, com o efeito no golpe que estiver em `looks` ("impact" e "effect", effects.py). draft: os trechos ainda vão ser juntados
+    com transições. No 9:16 aplica o layout do Short e, se ligada, a legenda. Áudio sempre normalizado."""
     from .shorts import (_clean, camera_timeline, caption_top, copy_fonts, punch_filter, reaction_peaks, subtitles_ass, track_action,
                          vertical_graph, video_size)
 
-    from . import effects
+    from . import effects, quality
 
     output_dir = Path(output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -65,11 +66,10 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
                 if punch:
                     graph = graph[:-3] + f"[pre];[pre]{punch}[v]"
         else:
-            # Mantém a resolução da live (até 1080p): nunca piora um vídeo que já é bom.
-            size = (width // 2 * 2, height // 2 * 2) if height <= 1080 else (round(width * 1080 / height / 2) * 2, 1080)
-            graph = f"[0:v]scale={size[0]}:{size[1]},setsar=1[v]"
+            size = quality.wide_size(width, height)
+            graph = f"[0:v]scale={size[0]}:{size[1]}:flags=lanczos,setsar=1[v]"
         if impact is not None:
-            zoom = effects.zoom_filter(look, *((1080, 1920) if vertical else size), focus=0.5 if vertical else focus)
+            zoom = effects.zoom_filter(look, *(quality.SHORT_SIZE if vertical else size), focus=0.5 if vertical else focus)
             graph = graph[:-3] + f"[near];[near]{zoom}[v]"
         if slow:
             graph = graph[:-3] + f"[real];[real]{effects.slow_video(slow, rate)}[v]"
@@ -98,7 +98,7 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
         else:
             command += ["-filter_complex", graph, "-map", "[v]", "-map", "0:a?", "-af", sound]
         command += ["-ar", "48000",
-                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-c:a", "aac", "-b:a", "160k",
+                    *(quality.DRAFT if draft else quality.FINAL),
                     # Mantém o fps da gravação (60 do OBS continua 60); acima de 60, limita em 60.
                     "-fpsmax", "60", "-movflags", "+faststart", str(path)]
         # Roda dentro da pasta dos cortes: o filtro da legenda recebe só o nome do arquivo, sem caminho.

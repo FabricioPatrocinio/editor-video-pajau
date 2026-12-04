@@ -27,7 +27,8 @@ FILE = Path("data") / "youtube.json"
 CHUNK = 8 * 1024 * 1024  # múltiplo de 256 KB, como a API pede
 RETRIES, WAIT = 6, 2.0   # queda de internet no meio: espera 2, 4, 8… s e continua de onde parou
 GAMING = "20"
-VISIBILITY = {"publico": ("public", "🌎 Público agora"), "fila": ("public", "🗓️ Público no próximo horário livre"),
+VISIBILITY = {"publico": ("public", "🌎 Público assim que o HD ficar pronto"), "fila": ("public", "🗓️ Público no próximo horário livre"),
+              "ja": ("public", "⚡ Público já (os primeiros veem embaçado)"),
               "nao_listado": ("unlisted", "🔗 Não listado"),
               "privado": ("private", "🔒 Privado")}
 RELEASE = {"primeiro": "1º agora, os outros nos próximos horários", "fila": "todos nos próximos horários", "agora": "todos agora"}
@@ -332,7 +333,17 @@ def read_hours(text: str) -> list[str]:
     return [f"{h:02d}:{m:02d}" for h, m in sorted(found) if h < 24 and m < 60][:8]
 
 
-def next_free(channel: str, now: datetime | None = None) -> str:
+def hd_wait(video: Path, vertical: bool) -> timedelta:
+    """O YouTube libera primeiro em 360p e só depois em HD. Este é o tempo, com folga, para o vídeo já estrear nítido."""
+    from .download.youtube import probe_video
+    try:
+        minutes = float(probe_video(video)["duration"]) / 60
+    except Exception:
+        minutes = 1 if vertical else 10
+    return timedelta(minutes=20 if vertical else min(180, round(30 + 4 * minutes)))
+
+
+def next_free(channel: str, now: datetime | None = None, wait: timedelta = timedelta(minutes=20)) -> str:
     """O próximo horário bom do canal que ainda não tem vídeo do Pajau por perto."""
     now = now or datetime.now().astimezone()
     chosen = options(channel)
@@ -341,7 +352,7 @@ def next_free(channel: str, now: datetime | None = None) -> str:
         date = (now + timedelta(days=day)).date()
         for hour in chosen["horarios"]:
             slot = datetime.combine(date, clock.fromisoformat(hour)).astimezone()
-            if slot >= now + timedelta(minutes=20) and all(abs(slot - t) >= APART for t in busy):
+            if slot >= now + wait and all(abs(slot - t) >= APART for t in busy):
                 return slot.isoformat(timespec="seconds")
     raise RuntimeError("A agenda deste canal está cheia pelos próximos 90 dias.")
 
@@ -367,10 +378,13 @@ def publish(folder: Path, channel: str, title: str, description: str, vertical: 
         _SENDING.add(key)
     try:
         visibility = visibility or options(channel)["visibilidade"]
+        wait, hd = hd_wait(Path(read_result(folder)["video"]), vertical), visibility == "publico" and not publish_at
         if visibility == "fila":
-            visibility, publish_at = "publico", next_free(channel)
+            visibility, publish_at = "publico", next_free(channel, wait=wait)
+        elif hd:
+            publish_at = (datetime.now().astimezone() + wait).isoformat(timespec="seconds")
         when = publish_at or datetime.now().astimezone().isoformat(timespec="seconds")
-        if visibility == "publico":
+        if visibility in ("publico", "ja"):
             _book(channel, when)
         _record(folder, titulo=title, descricao=description)  # se falhar, o que a pessoa escreveu continua na tela
         meta = video_metadata(title, description, visibility, publish_at, vertical, tags)
@@ -381,7 +395,7 @@ def publish(folder: Path, channel: str, title: str, description: str, vertical: 
             _book(channel, when, keep=False)
             raise
         _record(folder, id=video_id, url=f"https://youtu.be/{video_id}", studio=f"https://studio.youtube.com/video/{video_id}/edit",
-                visibilidade=visibility, agendado=publish_at, conta=owner.get("nome", ""), erro="",
+                visibilidade=visibility, agendado=publish_at, hd=hd, conta=owner.get("nome", ""), erro="",
                 capa="esperando" if cover else "")
         if cover and vertical:  # a capa do Short só entra depois que o YouTube processa: espera por fora
             threading.Thread(target=_cover_later, args=(folder, video_id, cover, channel), daemon=True).start()

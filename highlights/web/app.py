@@ -817,9 +817,10 @@ def _publish_alone(folder: Path, report, batch: list[Path] = ()) -> None:
         return
     chosen = youtube.options(_cut_channel(folder))
     visibility = chosen["visibilidade"]
-    if len(batch) > 1 and visibility in ("publico", "fila"):  # não listado e privado vão todos direto
+    if len(batch) > 1 and visibility in ("publico", "ja", "fila"):  # não listado e privado vão todos direto
         first = not any(youtube.sent(other) for other in batch)
-        visibility = "publico" if chosen["lancamento"] == "agora" or (chosen["lancamento"] == "primeiro" and first) else "fila"
+        now = "ja" if visibility == "ja" else "publico"
+        visibility = now if chosen["lancamento"] == "agora" or (chosen["lancamento"] == "primeiro" and first) else "fila"
     try:
         _publish(folder, report, visibility=visibility)
     except Exception as error:
