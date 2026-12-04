@@ -58,12 +58,20 @@ def _zoom_filter(size: tuple[int, int], length: float, enters: bool, leaves: boo
 
 
 def lively(items: list[dict]) -> list[dict]:
-    """No Short, salto para outro momento da live não fica em corte seco: reveza zoom, flash e chicote."""
-    styles, used, result = ["zoom", "flash", "chicote"], 0, []
+    """Salto para outro momento não fica em corte seco. Dentro da mesma luta, zoom e flash, que disfarçam o pulo; de uma
+    cena para outra, chicote; entrando ou saindo de uma cena do jogo, dissolve."""
+    used, result = 0, []
     for index, item in enumerate(items):
-        if index and item.get("transition", "corte") == "corte" and not 0 <= item["start"] - items[index - 1]["end"] < 0.3:
-            item = {**item, "transition": styles[used % 3]}
-            used += 1
+        last = items[index - 1] if index else None
+        if last and item.get("transition", "corte") == "corte" and not 0 <= item["start"] - last["end"] < 0.3:
+            if bool(item.get("cinematic")) != bool(last.get("cinematic")):
+                style = "fade"
+            elif item.get("id") != last.get("id"):
+                style = "chicote"
+            else:
+                style = ("zoom", "flash")[used % 2]
+                used += 1
+            item = {**item, "transition": style}
         result.append(item)
     return result
 
@@ -128,15 +136,34 @@ def join_with_transitions(clips: list[Path], transitions: list[str], output: Pat
     return output
 
 
-def make_preview(video: str | Path, start: float, end: float, output: Path) -> Path:
-    """Prévia leve (360p) de um trecho, só para revisão na interface."""
+def preview_graph(video: str | Path, graph: str, look: dict, size: tuple[int, int], focus: float = 0.5) -> list[str]:
+    """Filtros e saídas de uma prévia, já com o efeito no golpe."""
+    from . import effects
+    zoom, slow = effects.zoom_filter(look, *size, focus=focus), effects.sections(look)
+    if zoom:
+        graph = graph[:-3] + f"[near];[near]{zoom}[v]"
+    rate, has_audio = effects.source_info(video) if slow else ("", False)
+    if slow:
+        graph = graph[:-3] + f"[real];[real]{effects.slow_video(slow, rate)}[v]"
+    if slow and has_audio:
+        return ["-filter_complex", f"{graph};{effects.slow_audio(slow, look['end'] - look['start'])}", "-map", "[v]",
+                "-map", "[slow]"]
+    return ["-filter_complex", graph, "-map", "[v]", "-map", "0:a?"]
+
+
+def make_preview(video: str | Path, start: float, end: float, output: Path, look: dict | None = None) -> Path:
+    """Prévia leve (360p) de um trecho, só para revisão na interface. `look`: o efeito no golpe (effects.py)."""
     if output.exists():
         return output
     output.parent.mkdir(parents=True, exist_ok=True)
     ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+    width, height = _size(Path(video))
+    wide = round(width * 360 / height / 2) * 2
     subprocess.run([
-        ffmpeg, "-y", "-v", "error", "-ss", f"{start:.2f}", "-i", str(video), "-t", f"{max(1.0, end - start):.2f}",
-        "-vf", "scale=-2:360", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
+        ffmpeg, "-y", "-v", "error", "-ss", f"{start:.2f}", "-t", f"{max(1.0, end - start):.2f}", "-i", str(video),
+        *preview_graph(video, f"[0:v]scale={wide}:360,setsar=1[v]", {**(look or {}), "start": start, "end": end}, (wide, 360),
+                       float((look or {}).get("focus", 0.5))),
+        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
         "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(output),
     ], check=True)
     return output

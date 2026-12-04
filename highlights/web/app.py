@@ -22,6 +22,7 @@ from ..channel import channel_prompt, channels, get_channel, last_used, refresh,
 from ..ai.style import load_style, save_style_text
 from ..export.covers import COLORS, FONT_NAMES, FONTS, load_covers, restyle_cover, use_scene
 from ..export.shorts import CORNERS, camera_moment, camera_timeline, load_settings, preview_frame, save_settings, video_size, with_camera
+from ..export.effects import EFFECTS, moment
 from ..export.transitions import TRANSITIONS, make_preview
 from . import jobs, logic
 from .history import past_requests, save_request
@@ -349,21 +350,24 @@ def _start_analysis(draft: dict) -> str:
     def work(job: jobs.Job) -> str:
         from datetime import datetime
 
-        from ..pipeline import analysis_mode, find_candidates, find_segments_with_map, muted_warning
+        from ..pipeline import analysis_mode, find_candidates, find_segments_with_map, muted_warning, share
         # Sem cortes no meio não há momento para escolher: o aviso de Short ("comece direto na ação") só atrapalha.
         brief = briefing(game, request_text, "16:9" if sheet["inteiro"] else aspect, duration)
         wishes = f" {for_planner(sheet)}".rstrip()  # o mapa também precisa achar o começo e o fim pedidos
         if channel["sobre"]:
             wishes += f" (Só contexto, o pedido vence: o vídeo é para um canal assim: {channel['sobre']})"
         if count > 1:
-            brief += (f" Quero {count} Shorts diferentes desta live: marque usar=true em exatamente {count} momentos "
-                      f"fortes e independentes, cada um de até {target:.0f} s e que se entenda sozinho. Se o pedido "
-                      "descreve tipos diferentes de Short, escolha um momento para cada tipo, na descrição diga qual é.")
+            brief += (f" Quero {count} Shorts diferentes desta live, de {target:.0f} s cada. Em cada segmento usar=true, preencha "
+                      f"\"short\" com o número dele, de 1 a {count}. Cada Short precisa de material próprio e com folga: uma luta "
+                      f"ou situação inteira, com pelo menos {3 * target:.0f} s no total, e não só o auge. Se o pedido descreve tipos "
+                      "diferentes de Short, um número para cada tipo. Se é tudo sobre uma luta só, divida a luta entre eles "
+                      "(por fase ou por tempo), e cada parte com um bom final.")
         report = lambda f, t: job.report(f * 0.9, t)
         if analysis_mode() == "mapa" or sheet["inteiro"]:
             output, candidates, summary = find_segments_with_map(source, brief + wishes, avoid, target * count, skip,
                                                                  progress=report, reuse_map=reuse_map,
-                                                                 whole=sheet["inteiro"])
+                                                                 whole=sheet["inteiro"],
+                                                                 each=target if aspect == "9:16" else 0.0)
             if not candidates:
                 raise RuntimeError(f"A IA não achou trechos para o pedido. {summary}")
         else:
@@ -379,18 +383,19 @@ def _start_analysis(draft: dict) -> str:
                                lambda f, t: job.report(0.9 + 0.06 * f, t))
             return f"/conferir/{quote(web_name(folder))}"
 
-        # Vários Shorts: cada momento achado vira um Short com plano, gancho e capa próprios.
+        # Vários Shorts: cada um com o seu material, plano, gancho e capa, sem repetir cena do outro.
         batch = datetime.now().strftime("%Y%m%d-%H%M%S")
-        single = briefing(game, request_text, aspect, duration) + " Este Short usa um momento só."
-        chosen = sorted(candidates[:count], key=lambda c: c.start)
-        made = 0
-        for number, candidate in enumerate(chosen, 1):
+        single = briefing(game, request_text, aspect, duration) 
+        chosen = share(candidates, count, target)
+        made, used = 0, []
+        for number, group in enumerate(chosen, 1):
             job.report(0.9 + 0.09 * (number - 1) / len(chosen), f"A IA está montando o Short {number} de {len(chosen)}…")
-            own = (f" Este Short é só sobre este momento: {candidate.description}. O pedido pode descrever outros Shorts: "
-                   "ignore essas partes.") if candidate.description else ""
+            own = (f" O pedido vale para {len(chosen)} Shorts; monte só o {number}, com estes candidatos. Se ele descreve tipos "
+                   "diferentes de Short, siga a parte que combina com eles e ignore as outras.")
             try:
-                _make_cut(live, [candidate], single + own, avoid, target,
-                          {**info, "pedido": f"{request_text} · Short {number}", "lote": batch}, extra)
+                folder = _make_cut(live, group, single + own, avoid, target,
+                                   {**info, "pedido": f"{request_text} · Short {number}", "lote": batch}, extra, used=used)
+                used += [(i["start"], i["end"]) for i in load_review(folder)["items"] if not i.get("reserva")]
                 made += 1
             except RuntimeError:
                 continue  # a IA não aproveitou esse momento; segue com os outros
@@ -403,7 +408,7 @@ def _start_analysis(draft: dict) -> str:
 
 
 def _make_cut(live: Path, candidates: list, brief: str, avoid: str, target: float, info: dict, extra: dict,
-              progress=lambda fraction, text: None) -> Path:
+              progress=lambda fraction, text: None, used: list[tuple[float, float]] = ()) -> Path:
     """Um vídeo novo da live: pasta própria, plano da IA e o estado da conferência."""
     from dataclasses import asdict
 
@@ -412,7 +417,7 @@ def _make_cut(live: Path, candidates: list, brief: str, avoid: str, target: floa
     (folder / "candidates.json").write_text(json.dumps([asdict(c) for c in candidates], ensure_ascii=False),
                                             encoding="utf-8")
     plan = plan_with_ai(folder, candidates, brief, avoid, target, info["aspect"], progress=progress,
-                        sheet=extra["sheet"], channel=extra["channel"])
+                        sheet=extra["sheet"], channel=extra["channel"], used=list(used))
     if not plan.items:
         shutil.rmtree(folder, ignore_errors=True)
         raise RuntimeError(f"A IA não escolheu nenhum trecho. {plan.summary}")
@@ -448,7 +453,7 @@ def progress_state(request: Request, job_id: str):
 def _review_context(folder: Path, review: dict, selected: int) -> dict:
     kept = kept_items(review)
     return {"name": web_name(folder), "review": review, "selected": selected, "asked": asked_text(folder), "kept_count": len(kept),
-            "kept_time": time_text(total_seconds(kept)), "transitions": list(TRANSITIONS),
+            "kept_time": time_text(total_seconds(kept)), "transitions": list(TRANSITIONS), "effects": EFFECTS,
             "spares": [(i, item) for i, item in enumerate(review["items"]) if item.get("reserva")]}
 
 
@@ -492,15 +497,17 @@ def _player(request: Request, folder: Path, review: dict, index: int) -> HTMLRes
     from ..pipeline import video_path
     item = review["items"][index]
     stem = f"{item['start']:.1f}-{item['end']:.1f}"
+    effect = f"{item['effect']}{item['impact']:.1f}" if moment({"effect": "", **item}) is not None else ""
     if review.get("aspect") == "9:16":  # a prévia do Short é o Short: vertical e com o enquadramento escolhido
         import hashlib
 
         from ..export.shorts import preview_clip
-        look = hashlib.sha1(json.dumps([review.get("shorts"), item.get("focus")], sort_keys=True).encode()).hexdigest()[:8]
+        look = hashlib.sha1(json.dumps([review.get("shorts"), item.get("focus"), effect], sort_keys=True).encode()).hexdigest()[:8]
         preview = preview_clip(video_path(folder), item["start"], item["end"], review.get("shorts") or {},
-                               float(item.get("focus", 0.5)), folder / "previas" / f"short-{stem}-{look}.mp4")
+                               float(item.get("focus", 0.5)), folder / "previas" / f"short-{stem}-{look}.mp4", item)
     else:
-        preview = make_preview(video_path(folder), item["start"], item["end"], folder / "previas" / f"{stem}.mp4")
+        preview = make_preview(video_path(folder), item["start"], item["end"],
+                               folder / "previas" / f"{stem}{effect and '-' + effect}.mp4", item)
     context = {**_review_context(folder, review, index), "item": item, "index": index,
                "preview_url": file_url(folder, preview)}
     return templates.TemplateResponse(request, "_player.html", context)
@@ -550,7 +557,7 @@ def include_clip(name: str, index: int):
 
 @app.post("/conferir/{name}/trecho/{index}/ajustar", response_class=HTMLResponse)
 def adjust_clip(request: Request, name: str, index: int, campo: str = Form(""), delta: float = Form(0),
-                transicao: str = Form("")):
+                transicao: str = Form(""), efeito: str | None = Form(None)):
     folder = folder_of(name)
     review = load_review(folder)
     item = review["items"][index]
@@ -560,6 +567,13 @@ def adjust_clip(request: Request, name: str, index: int, campo: str = Form(""), 
             review["items"][index] = changed
     if transicao in TRANSITIONS:
         review["items"][index]["transition"] = transicao
+    if efeito in EFFECTS:
+        item = review["items"][index] = {**review["items"][index], "effect": efeito}
+        if efeito and moment(item) is None:  # ainda sem golpe marcado: usa o som mais forte do trecho
+            from ..export.shorts import reaction_peaks
+            from ..pipeline import video_path
+            loud = reaction_peaks(video_path(folder), item["start"], item["end"], 1)
+            item["impact"] = round(item["start"] + (loud[0] if loud else (item["end"] - item["start"]) / 2), 2)
     save_review(folder, review)
     return _player(request, folder, review, index)
 

@@ -3,7 +3,7 @@
        hx-get="/conferir/{{ quote(name) }}/trecho/{{ index }}" hx-target="#player" data-select>
   <div class="flex-grow-1 info" hx-get="/conferir/{{ quote(name) }}/trecho/{{ index }}" hx-target="#player" data-select>
     <div class="t">{{ item.chapter or item.kind }}</div>
-    <small>{{ time_text(item.start) }} · {{ (item.end - item.start)|round|int }} s</small>
+    <small>{{ time_text(item.start) }} · {{ (item.end - item.start)|round|int }} s{% if item.effect == "lenta" %} · 🐢 câmera lenta{% elif item.effect %} · 🔍 zoom{% endif %}</small>
   </div>
   <div class="form-check form-switch m-0" title="Entra no vídeo?">
     <input class="form-check-input" type="checkbox" {% if index in review.kept %}checked{% endif %}

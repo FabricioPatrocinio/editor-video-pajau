@@ -67,19 +67,25 @@ def events(series: list[tuple[float, float]], drop: float = 0.025) -> dict:
     """Golpes sofridos (a vida cai e fica mais baixa) e mortes (a vida, já baixa, some e volta cheia ou não volta).
 
     Compara a vida típica do segundo antes com a do segundo depois: tremida, clarão e barra sumindo
-    (tela preta, golpe especial, menu) não contam."""
+    (tela preta, golpe especial, menu) não contam. "perdas": quanto da barra cada golpe tirou."""
     visible = [(t, f) for t, f in series if f > 0.02]
     times, values = np.array([t for t, _ in visible]), np.array([f for _, f in visible])
-    hits: list[float] = []
+    hits: list[tuple[float, float]] = []
     drops = []
     for i, t in enumerate(times):
         before, after = values[(times >= t - 1) & (times < t)], values[(times > t) & (times <= t + 1)]
-        drops.append(float(np.median(before) - np.median(after)) if len(before) >= 3 and len(after) >= 3 else 0.0)
+        fell = len(before) >= 3 and len(after) >= 3
+        # Queda de verdade separa os dois lados. Leitura que treme entre dois valores se mistura e não é golpe.
+        apart = fell and np.percentile(before, 25) - np.percentile(after, 75) >= drop * 0.8
+        if apart:
+            later = values[(times > t + 0.5) & (times <= t + 3)]  # e continua baixa
+            apart = len(later) < 3 or np.median(before) - np.percentile(later, 75) >= 0.6 * (np.median(before) - np.median(after))
+        drops.append(float(np.median(before) - np.median(after)) if apart else 0.0)
     drops = np.array(drops)
     while len(drops) and drops.max() >= drop:
         center = int(np.argmax(drops))
         same_drop = np.where((np.abs(times - times[center]) <= 1) & (drops >= drops[center] - 1e-6))[0]
-        hits.append(round(float(times[same_drop].mean()), 2))
+        hits.append((round(float(times[same_drop].mean()), 2), round(float(drops[center]), 3)))
         drops[np.abs(times - times[center]) <= 1.2] = 0
     deaths: list[float] = []
     gone_at, before = None, None
@@ -95,7 +101,18 @@ def events(series: list[tuple[float, float]], drop: float = 0.025) -> dict:
             if reborn or (before < 0.25 and (back is None or back > before + 0.2)):
                 deaths.append(round(gone_at, 2))
         gone_at = None
-    return {"golpes": sorted(hits), "mortes": deaths}
+    hits.sort()
+    return {"golpes": [t for t, _ in hits], "perdas": [loss for _, loss in hits], "mortes": deaths}
+
+
+def refills(series: list[tuple[float, float]], within: float = 8.0) -> tuple[int, float]:
+    """(quantas quedas, fração delas que encheu sozinha em poucos segundos). Vida não faz isso; vigor e energia fazem."""
+    found = events(series)
+    back = 0
+    for at, loss in zip(found["golpes"], found["perdas"]):
+        before = np.median([f for t, f in series if at - 1.2 <= t < at and f > 0.02] or [0])
+        back += any(f >= before - 0.3 * loss for t, f in series if at + 1 <= t <= at + within)
+    return len(found["golpes"]), back / max(1, len(found["golpes"]))
 
 
 def black_ranges(video: str | Path, start: float, end: float) -> list[list[float]]:
@@ -120,13 +137,14 @@ def cached_bar(folder: Path) -> dict | None:
     return data if data.get("w") else None
 
 
-def refine_box(video: str | Path, times: list[float], box: dict) -> dict | None:
-    """A caixa da IA costuma vir um pouco torta: procura, em volta dela, a faixa colorida que é a barra."""
+def stripes(video: str | Path, times: list[float], box: dict) -> list[dict]:
+    """As barras coloridas em volta da caixa que a IA apontou, da mais perto para a mais longe dela.
+    Muitos jogos empilham vida e vigor a poucos pixels uma da outra, e a caixa da IA pode cair na errada."""
     ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
-    pad_x, pad_y = box["w"] * 0.25, max(box["h"] * 1.5, 0.01)
-    area = {"x": max(0.0, box["x"] - pad_x), "y": max(0.0, box["y"] - pad_y),
-            "w": min(1.0, box["w"] + 2 * pad_x), "h": min(1.0, box["h"] + 2 * pad_y)}
-    width, height = 480, max(24, int(480 * area["h"] / area["w"] * 16 / 9))
+    pad_x, pad_y = box["w"] * 0.25, max(box["h"] * 2.5, 0.022)
+    area = {"x": max(0.0, box["x"] - pad_x), "y": max(0.0, box["y"] - pad_y)}
+    area["w"], area["h"] = min(1 - area["x"], box["w"] + 2 * pad_x), min(1 - area["y"], box["h"] + 2 * pad_y)
+    width, height = 480, 72
     frames = []
     for moment in times:
         raw = subprocess.run([ffmpeg, "-v", "error", "-ss", f"{moment:.2f}", "-i", str(video), "-frames:v", "1",
@@ -136,34 +154,70 @@ def refine_box(video: str | Path, times: list[float], box: dict) -> dict | None:
         if len(raw) == width * height * 3:
             frames.append(np.frombuffer(raw, np.uint8).reshape(height, width, 3).astype(np.float32))
     if not frames:
-        return None
+        return []
     rgb = np.array(frames)
-    lit = ((rgb.max(axis=3) > 110) & (rgb.max(axis=3) - rgb.min(axis=3) > 45)).mean(axis=0)  # (linhas, colunas)
-    rows = lit.mean(axis=1)
-    if rows.max() < 0.15:
-        return None
-    strong = np.where(rows >= rows.max() * 0.6)[0]
-    # A barra é a faixa contínua de linhas mais coloridas.
-    top = bottom = int(np.argmax(rows))
-    while top - 1 in strong:
-        top -= 1
-    while bottom + 1 in strong:
-        bottom += 1
-    colored = lit[top:bottom + 1].mean(axis=0) > 0.3
-    # A barra é o maior trecho contínuo (tolerando falhinhas de até 3 colunas); ícones vizinhos ficam de fora.
-    best, run_start, gap = (0, 0), None, 0
-    for column, on in enumerate(list(colored) + [False] * 4):
-        if on:
-            run_start = column if run_start is None else run_start
-            gap, end = 0, column
-            if end - run_start > best[1] - best[0]:
-                best = (run_start, end)
-        elif run_start is not None:
-            gap += 1
-            if gap > 3:
-                run_start, gap = None, 0
-    left, right = best
-    if right - left < width * 0.1:
-        return None
-    return {"x": area["x"] + area["w"] * left / width, "y": area["y"] + area["h"] * top / height,
-            "w": area["w"] * (right - left + 1) / width, "h": area["h"] * (bottom - top + 1) / height}
+    lit = (rgb.max(axis=3) > 110) & (rgb.max(axis=3) - rgb.min(axis=3) > 45)  # (fotos, linhas, colunas)
+    rows = lit.mean(axis=(0, 2))
+    if rows.max() < 0.1:
+        return []
+    weight = np.maximum(lit.sum(axis=(0, 2)), 1)[:, None]
+    color = (rgb * lit[..., None]).sum(axis=(0, 2)) / weight
+    tone = color / np.maximum(color.sum(axis=1, keepdims=True), 1)
+    # Uma barra é um bloco de linhas cheias da mesma cor: linha apagada ou cor nova começa outra.
+    groups: list[list[int]] = []
+    for row in range(height):
+        if rows[row] < max(0.08, 0.3 * rows.max()):
+            continue
+        if groups and groups[-1][-1] == row - 1 and np.abs(tone[row] - tone[groups[-1]].mean(axis=0)).sum() < 0.16:
+            groups[-1].append(row)
+        else:
+            groups.append([row])
+    found = []
+    for group in groups:
+        if len(group) < 4:
+            continue
+        colored = lit[:, group].mean(axis=(0, 1)) > 0.3
+        # A barra é o maior trecho contínuo (tolerando falhinhas de até 3 colunas); ícones vizinhos ficam de fora.
+        best, run_start, gap = (0, 0), None, 0
+        for column, on in enumerate(list(colored) + [False] * 4):
+            if on:
+                run_start = column if run_start is None else run_start
+                gap, end = 0, column
+                if end - run_start > best[1] - best[0]:
+                    best = (run_start, end)
+            elif run_start is not None:
+                gap += 1
+                if gap > 3:
+                    run_start, gap = None, 0
+        left, right = best
+        if width * 0.1 <= right - left < width * 0.95:  # de ponta a ponta do recorte é cenário, não barra
+            found.append({"x": area["x"] + area["w"] * left / width, "y": area["y"] + area["h"] * group[0] / height,
+                          "w": area["w"] * (right - left + 1) / width, "h": area["h"] * len(group) / height})
+    for bar in found:  # barras alinhadas têm o mesmo tamanho: a que está quase vazia na foto ganha o da vizinha
+        bar["w"] = max([o["w"] for o in found if abs(o["x"] - bar["x"]) < 0.004])
+    middle = lambda b: b["y"] + b["h"] / 2
+    return sorted(found, key=lambda b: abs(middle(b) - middle(box)))
+
+
+def life_bar(video: str | Path, times: list[float], box: dict, spans: list[tuple[float, float]]) -> dict | None:
+    """Das barras em volta da caixa da IA, a que se comporta como vida: cai e continua baixa.
+    Só troca a mais perto da caixa se ela vive enchendo sozinha (vigor, energia, postura) e outra não."""
+    bars = stripes(video, times, box)
+    if len(bars) < 2:
+        return bars[0] if bars else None
+    habits = []
+    for bar in bars[:3]:
+        falls = back = seen = 0
+        for start, end in spans:
+            series = measure_fill(video, start, end, bar)
+            count, ratio = refills(series)
+            falls, back = falls + count, back + count * ratio
+            seen += sum(f > 0.02 for _, f in series) / max(1, len(series)) / len(spans)
+        habits.append((falls, back / max(1, falls), seen))
+    first = habits[0]
+    if first[0] >= 4 and first[1] >= 0.5:
+        calm = [i for i, (falls, ratio, seen) in enumerate(habits) if i and seen >= 0.5 * first[2] and
+                (ratio <= first[1] - 0.25 or falls <= 0.4 * first[0])]
+        if calm:
+            return bars[min(calm, key=lambda i: habits[i][0] * habits[i][1])]
+    return bars[0]

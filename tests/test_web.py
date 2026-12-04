@@ -109,7 +109,7 @@ def test_fluxo_completo_pedido_conferir_gerar_pronto(tmp_path, monkeypatch):
 
     sent = []
 
-    def fake_plan(output, candidates, brief, avoid, target, aspect, progress=None, sheet=None, channel=""):
+    def fake_plan(output, candidates, brief, avoid, target, aspect, progress=None, sheet=None, channel="", used=()):
         sent.append(channel)
         items = [dict(id="x", start=1.0, end=5.0, accepted=True, reason="ok", confidence=1, kind="luta",
                       transition="corte", chapter="Luta", focus=0.5)]
@@ -184,7 +184,7 @@ def test_varios_shorts_de_uma_vez(tmp_path, monkeypatch):
         (folder / "project.json").write_text(json.dumps({"video_path": str(video)}))
         return folder, [Candidate(f"c{i}", start, start + 4, 1.0 - i / 10, []) for i, start in enumerate((2, 10, 20))]
 
-    def fake_plan(output, candidates, brief, avoid, target, aspect, progress=None, sheet=None, channel=""):
+    def fake_plan(output, candidates, brief, avoid, target, aspect, progress=None, sheet=None, channel="", used=()):
         c = candidates[0]
         items = [dict(id=c.id, start=c.start, end=c.end, accepted=True, reason="ok", confidence=1, kind="luta",
                       transition="corte", chapter=f"Momento {c.id}", focus=0.5)]

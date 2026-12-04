@@ -28,6 +28,7 @@ class Candidate:
     description: str = ""
     # Intervalos medidos no vídeo que o pedido proíbe (golpe sofrido, morte, tela preta).
     forbidden: list[dict] = field(default_factory=list)
+    short: int = 0  # vários Shorts de uma vez: para qual deles o mapa separou este trecho (0 = qualquer um)
 
 
 def _focus(value) -> float:
@@ -48,6 +49,9 @@ class PlanItem:
     kind: str
     transition: str = "corte"
     chapter: str = ""
+    cinematic: str = ""  # cena do jogo, sem o jogador no controle: "encontro", "vitoria" ou "outra"
+    impact: float = 0.0  # segundo da gravação em que o golpe acerta, e o efeito nele (export/effects.py)
+    effect: str = ""
     focus: float = 0.5  # onde está a ação na largura da tela (0 = esquerda, 1 = direita), para o Short
 
 
@@ -178,6 +182,7 @@ def _items(raw_items: list[dict], candidates: list[Candidate], target_duration: 
             transition=raw.get("transition") if raw.get("transition") in TRANSITIONS else "corte",
             chapter=str(raw.get("chapter", ""))[:80],
             focus=_focus(raw.get("focus")),
+            cinematic=raw.get("cinematica") if raw.get("cinematica") in ("encontro", "vitoria", "outra") else "",
         ))
         total += end - start
     return plan

@@ -16,10 +16,12 @@ def _ffmpeg() -> str:
 
 def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspect: str = "16:9", mode: str = "precise",
                 focuses: list[float] | None = None, shorts: dict | None = None, notes: list[str] | None = None,
-                progress=None, hook: str = "", fade_out: float = 0.0) -> list[Path]:
-    """Corta cada trecho. No 9:16 aplica o layout do Short e, se ligada, a legenda. Áudio sempre normalizado."""
+                progress=None, hook: str = "", fade_out: float = 0.0, looks: list[dict] | None = None) -> list[Path]:
+    """Corta cada trecho, com o efeito no golpe que estiver em `looks` ("impact" e "effect", effects.py). No 9:16 aplica o layout do Short e, se ligada, a legenda. Áudio sempre normalizado."""
     from .shorts import (_clean, camera_timeline, caption_top, copy_fonts, punch_filter, reaction_peaks, subtitles_ass, track_action,
                          vertical_graph, video_size)
+
+    from . import effects
 
     output_dir = Path(output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -30,7 +32,8 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
     if vertical and mode != "fast":
         from .shorts import with_camera
         shorts = with_camera(video, shorts, notes)
-    width, height = video_size(video) if vertical and mode != "fast" else (0, 0)
+    width, height = video_size(video) if mode != "fast" else (0, 0)
+    rate, has_audio = effects.source_info(video) if mode != "fast" else ("30", True)
     want_subtitles = vertical and mode != "fast" and bool(shorts.get("subtitles"))
     paths: list[Path] = []
 
@@ -39,15 +42,17 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
         m = int((cut.start % 3600) // 60)
         s = int(cut.start % 60)
         path = output_dir / f"clip_{index:02d}_{h:02d}h{m:02d}m{s:02d}s.mp4"
-        command = [ffmpeg, "-y", "-v", "error", "-ss", str(cut.start), "-i", str(video), "-t", str(cut.duration)]
+        command = [ffmpeg, "-y", "-v", "error", "-ss", str(cut.start), "-t", str(cut.duration), "-i", str(video)]
         if mode == "fast":
             command += ["-map", "0:v:0", "-map", "0:a?", "-c", "copy", str(path)]
             subprocess.run(command, check=True)
             paths.append(path)
             continue
 
+        focus = focuses[index - 1] if focuses and index - 1 < len(focuses) else 0.5
+        look = {**(looks[index - 1] if looks else {}), "start": cut.start, "end": cut.end}
+        impact, slow = effects.moment(look), effects.sections(look)
         if vertical:
-            focus = focuses[index - 1] if focuses and index - 1 < len(focuses) else 0.5
             track = None
             if shorts["follow"]:
                 if progress:
@@ -55,18 +60,25 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
                 track = track_action(video, cut.start, cut.end, focus)
             graph = vertical_graph(width, height, shorts, focus, track, camera_timeline(video, cut.start, cut.end, shorts))
             if shorts.get("punch"):
-                punch = punch_filter(reaction_peaks(video, cut.start, cut.end))
+                punch = punch_filter([p for p in reaction_peaks(video, cut.start, cut.end)
+                                      if impact is None or abs(p - impact) > 2])  # o golpe já tem o zoom dele
                 if punch:
                     graph = graph[:-3] + f"[pre];[pre]{punch}[v]"
         else:
             # Mantém a resolução da live (até 1080p): nunca piora um vídeo que já é bom.
-            graph = "[0:v]scale=-2:'min(ih,1080)',setsar=1[v]"
+            size = (width // 2 * 2, height // 2 * 2) if height <= 1080 else (round(width * 1080 / height / 2) * 2, 1080)
+            graph = f"[0:v]scale={size[0]}:{size[1]},setsar=1[v]"
+        if impact is not None:
+            zoom = effects.zoom_filter(look, *((1080, 1920) if vertical else size), focus=0.5 if vertical else focus)
+            graph = graph[:-3] + f"[near];[near]{zoom}[v]"
+        if slow:
+            graph = graph[:-3] + f"[real];[real]{effects.slow_video(slow, rate)}[v]"
 
         words = []
         if want_subtitles:
             if progress:
                 progress(index, len(cuts), "Escrevendo a legenda")
-            words = _words(video, cut, notes)
+            words = [(effects.moved(a, slow), effects.moved(b, slow), text) for a, b, text in _words(video, cut, notes)]
         elif progress:
             progress(index, len(cuts), "Cortando")
         # O gancho vai no topo dos 3 primeiros segundos do Short (só no primeiro trecho).
@@ -79,9 +91,13 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
 
         sound = "loudnorm=I=-14:TP=-1.5:LRA=11"
         if fade_out and index == len(cuts):  # música cortada seco no fim fica estranha: some devagar
-            sound += f",afade=t=out:st={max(0.0, cut.duration - fade_out):.2f}:d={fade_out:.2f}"
-        command += ["-filter_complex", graph, "-map", "[v]", "-map", "0:a?",
-                    "-af", sound, "-ar", "48000",
+            sound += f",afade=t=out:st={max(0.0, cut.duration + effects.extra(look) - fade_out):.2f}:d={fade_out:.2f}"
+        if slow and has_audio:
+            graph += f";{effects.slow_audio(slow, cut.duration)};[slow]{sound}[a]"
+            command += ["-filter_complex", graph, "-map", "[v]", "-map", "[a]"]
+        else:
+            command += ["-filter_complex", graph, "-map", "[v]", "-map", "0:a?", "-af", sound]
+        command += ["-ar", "48000",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-c:a", "aac", "-b:a", "160k",
                     # Mantém o fps da gravação (60 do OBS continua 60); acima de 60, limita em 60.
                     "-fpsmax", "60", "-movflags", "+faststart", str(path)]

@@ -24,7 +24,7 @@
 <small class="muted d-block mb-2">Vale para o Short todo. <span id="cam-wait" class="htmx-indicator">Um instante…</span></small>
 {% endif %}
 <details class="pj-details">
-  <summary>✂️ Ajustar início, fim e transição</summary>
+  <summary>✂️ Ajustar início, fim, transição e efeito</summary>
   {% for campo, texto in [("start", "Começar"), ("end", "Terminar")] %}
   <div class="d-flex flex-wrap gap-2 mt-3 align-items-center"><span class="muted" style="width: 5rem">{{ texto }}</span>
     {% for delta in (-5, -1, 1, 5) %}
@@ -36,5 +36,9 @@
   <div class="label mt-3">Como este trecho entra</div>
   <select class="form-select" name="transicao" hx-post="/conferir/{{ quote(name) }}/trecho/{{ index }}/ajustar" hx-target="#player">
     {% for key in transitions %}<option value="{{ key }}" {% if item.transition == key %}selected{% endif %}>{{ TRANSITION_NAMES.get(key, key) }}</option>{% endfor %}
+  </select>
+  <div class="label mt-3">Efeito no golpe</div>
+  <select class="form-select" name="efeito" hx-post="/conferir/{{ quote(name) }}/trecho/{{ index }}/ajustar" hx-target="#player">
+    {% for key, text in effects.items() %}<option value="{{ key }}" {% if (item.effect or "") == key %}selected{% endif %}>{{ text }}</option>{% endfor %}
   </select>
 </details>

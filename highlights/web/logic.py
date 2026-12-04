@@ -53,8 +53,8 @@ def briefing(game: str, request: str, aspect: str, duration) -> str:
     """Pedido para a IA. No Short ela já sabe, desde o mapa da live, que é um vídeo vertical curto."""
     text = compose_briefing(game or "", "", [], "", request or "")
     if aspect == "9:16":
-        text += (f" Formato: Short vertical de até {target_seconds(duration, aspect):.0f} s. Prefira um momento forte"
-                 " que se entenda sozinho e comece direto na ação.")
+        text += (f" Formato: Short vertical de {target_seconds(duration, aspect):.0f} s. Um assunto só, que se entenda sozinho,"
+                 " comece direto na ação e corra sem picotar.")
     return text
 
 

@@ -10,6 +10,8 @@ from .providers import ImagePart, TextPart, get_provider
 HUD_PROMPT = """\
 Você recebe uma foto de gameplay. Encontre a barra de vida (HP) do PERSONAGEM DO JOGADOR: a barra fixa da
 interface, normalmente num canto (não as barras que aparecem sobre os inimigos nem a do boss no topo).
+Se houver duas barras juntas, uma é a vida e a outra é vigor, energia ou especial: a vida costuma ser a de cima e a mais grossa.
+Quero só a da vida, sem pegar a vizinha.
 Responda a caixa só da parte que enche e esvazia (sem ícones nem números), em frações da foto de 0 a 1:
 x e y do canto superior esquerdo, w e h de largura e altura. Se não houver barra de vida do jogador, existe=false.
 """

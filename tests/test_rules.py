@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 import subprocess
 
 import pytest
@@ -22,7 +23,7 @@ def test_entende_o_que_o_pedido_proibe(avoid, request_text, expected):
 
 def test_barra_que_some_nao_e_morte():
     series = lambda *values: [(i * 0.25, v) for i, v in enumerate(values)]
-    assert health.events(series(.9, .9, 0, 0, 0, 0, 0, 0, 0, 0, .9, .9)) == {"golpes": [], "mortes": []}
+    assert health.events(series(.9, .9, 0, 0, 0, 0, 0, 0, 0, 0, .9, .9)) == {"golpes": [], "perdas": [], "mortes": []}
     hits = health.events(series(1, 1, 1, 1, .9, .8, .7, .7, .7, .7))["golpes"]
     assert len(hits) == 1 and 0.75 <= hits[0] <= 1.5
     assert health.events(series(*[.2] * 10, *[0] * 12, *[1] * 6))["mortes"] == [2.5]      # vida baixa, some e renasce cheia
@@ -104,7 +105,7 @@ def test_fiscal_corta_o_que_a_barra_nao_mostra_e_reserva_repoe(live, monkeypatch
     assert plan.items[1].transition == "zoom" and plan.removed[0]["tipo"] == "golpe sofrido"
     # Sem proibir nada, apanhar faz parte da história: o mesmo achado não corta.
     plan = pipeline.plan_with_ai(live, [Candidate("a", 0.0, 20.0, 1.0, [])], "luta", "", 20, "9:16")
-    assert [(i.start, i.end) for i in plan.items] == [(0, 7), (16, 20)] and not plan.removed
+    assert [(i.start, i.end) for i in plan.items] == [(0, 13.85), (16, 20)] and not plan.removed  # a cena corre até a tela preta
 
 
 def test_relogio_das_fotos(tmp_path):
@@ -150,16 +151,16 @@ def test_diretor_tira_cena_fraca_corta_parte_morta_e_chama_reserva(saving, monke
     from highlights.ai import director
     item = lambda a, b: PlanItem("a", a, b, True, f"cena {a}", 1.0, "luta")
     monkeypatch.setattr(pipeline, "build_review_plan", lambda *a, **k: ReviewPlan(
-        [item(0, 3), item(3, 8), item(16, 20)], [], "", "t", "", reserves=[item(14.0, 17.5)]))
+        [replace(item(0, 3), id="b"), item(3, 8), item(16, 20)], [], "", "t", "", reserves=[item(14.0, 17.5)]))
     monkeypatch.setattr(pipeline, "log_run", lambda *a, **k: None)
     monkeypatch.setenv("PAJAU_FISCAL", "false")
     grade = lambda n, *dead: {"nota": n, "mortas": list(dead), "o_que": "andando"}
     monkeypatch.setattr(director, "watch", lambda *a: ({0: grade(0), 1: grade(3, (3.0, 4.6)), 2: grade(2)}, "uso"))
-    plan = pipeline.plan_with_ai(saving, [Candidate("a", 0.0, 20.0, 1.0, [])], "luta", "", 10, "16:9")
-    assert [(i.start, i.end) for i in plan.items] == [(4.6, 8), (16, 20)]  # reserva sem nota não entra sozinha
+    plan = pipeline.plan_with_ai(saving, [Candidate("a", 0.0, 20.0, 1.0, [])], "luta", "", 14, "16:9")
+    assert [(i.start, i.end) for i in plan.items] == [(4.6, 8), (14.42, 20)]  # reserva sem nota não entra sozinha
     assert "1 cena" in plan.montage[0] and any("andando" in r["tipo"] for r in plan.removed)
     monkeypatch.setattr(director, "watch", lambda *a: ({i: grade(0) for i in range(4)}, "uso"))
-    plan = pipeline.plan_with_ai(saving, [Candidate("a", 0.0, 20.0, 1.0, [])], "luta", "", 10, "16:9")
+    plan = pipeline.plan_with_ai(saving, [Candidate("a", 0.0, 20.0, 1.0, [])], "luta", "", 14, "16:9")
     assert not plan.items and "não vale a pena gerar" in plan.summary
 
 

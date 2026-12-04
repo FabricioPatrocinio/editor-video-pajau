@@ -12,7 +12,7 @@ def test_motivo_mostra_horario_da_live_no_lugar_de_t():
 
 
 def test_pedido_do_short_avisa_a_ia_desde_o_mapa():
-    assert "Short vertical de até 45 s" in briefing("Onimusha", "só bosses", "9:16", 45)
+    assert "Short vertical de 45 s" in briefing("Onimusha", "só bosses", "9:16", 45)
     assert "Short" not in briefing("Onimusha", "só bosses", "16:9", 10)
 
 

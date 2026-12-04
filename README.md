@@ -86,7 +86,7 @@ No **Short**, o Pajau também põe um **gancho** grande no topo dos primeiros se
 
 **O que você escreve vale mais do que o que está marcado.** Escreveu "14 minutos, sem mortes, só corte seco" e o campo dizia 10? Antes de gastar com a análise, o Pajau mostra o que entendeu e você corrige se precisar.
 
-**A montagem já vem pensada para prender.** Abre na ação, não repete cena no meio e termina num momento marcante. A IA confere a abertura e o final e ajusta se estiverem fracos. Se você disser como quer, vale o seu jeito.
+**A montagem já vem pensada para prender.** Abre na ação, deixa a luta correr sem picotar, tira as partes em que você leva uma surra e termina num momento marcante. O golpe mais forte ganha **câmera lenta** e os outros bons, **zoom** (dá para trocar no Conferir). Cena do jogo só entra curta, ao encontrar o boss e na vitória, ou como você pedir. A IA confere a abertura e o final e ajusta se estiverem fracos. Se você disser como quer, vale o seu jeito.
 
 **Vídeo já editado ou com música de fundo?** Ligue **Sem cortes no meio** (ou escreva "só corta o final"): o Pajau apara só as pontas e não picota a música.
 
@@ -114,8 +114,8 @@ A IA nunca assiste ao vídeo: recebe só fotos pequenas e o texto falado. Cortes
 | Capas (a IA escolhe cena, texto e cor) | ≈ US$ 0,05 |
 | Ler o seu pedido | ≈ US$ 0,04 |
 | Fiscal: abertura e final (desliga com `PAJAU_FISCAL=false`) | ≈ US$ 0,20 |
-| Fiscal de um Short com algo proibido, quadro a quadro (já inclui abertura e final) | ≈ US$ 0,25 a 0,45 |
-| Achar a barra de vida (só se você proibir dano ou morte, uma vez por live) | ≈ US$ 0,08 |
+| Fiscal de um Short, quadro a quadro (já inclui abertura e final) | ≈ US$ 0,25 a 0,45 |
+| Achar a barra de vida (uma vez por live) | ≈ US$ 0,08 |
 | Novo vídeo da mesma live | o mapa vira uma consulta curta em texto; o resto igual |
 
 - **Assinatura do Claude:** sem custo extra, só usa o limite do plano.
