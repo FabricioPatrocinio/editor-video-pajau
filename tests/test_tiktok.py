@@ -54,6 +54,8 @@ def test_pedacos_seguem_a_regra_do_tiktok():
     assert tiktok.chunks(25 * MB) == (10 * MB, 2)  # o último leva o resto: 15 MB
     assert tiktok.chunks(10 * MB) == (10 * MB, 1)
     assert tiktok.caption("Dois monstros", ["#onimusha", "shorts", "#Shorts"]) == "Dois monstros #onimusha"
+    long = tiktok.caption("🔥" * 1000 + " fim", ["#" + "a" * 300])
+    assert len(long.encode("utf-16-le")) // 2 <= 2200 and long == "🔥" * 1000 + " fim"
 
 
 def test_envia_em_pedacos_e_explica_o_limite(tmp_path):

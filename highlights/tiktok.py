@@ -169,7 +169,12 @@ def _problem(answer: httpx.Response) -> str:
 def caption(title: str, hashtags: list[str]) -> str:
     """O texto para colar no TikTok: o título e as hashtags (sem a #shorts, que é do YouTube)."""
     tags = [t if t.startswith("#") else f"#{t}" for t in hashtags if t.strip("#").lower() != "shorts"]
-    return " ".join([title.strip(), *tags]).strip()[:CAPTION]
+    text, size = "", lambda t: len(t.encode("utf-16-le")) // 2  # o TikTok conta como UTF-16: emoji vale 2
+    for word in " ".join([title.strip(), *tags]).split():
+        if size(f"{text} {word}".strip()) > CAPTION:
+            break  # corta entre palavras, nunca no meio de uma
+        text = f"{text} {word}".strip()
+    return text
 
 
 def send_draft(video: Path, progress=lambda fraction, text: None, client: httpx.Client | None = None) -> str:
