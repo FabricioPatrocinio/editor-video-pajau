@@ -173,6 +173,8 @@ def measure(output: Path, video: str | Path, windows: list[tuple[float, float]],
     try:  # sempre procura (uma vez por live): é o que permite dizer "sem tomar dano" quando for verdade
         box = find_bar(video, live, windows, notes)
     except Exception as error:
+        from ..log import problem
+        problem("barra de vida", error, pasta=live.name)
         if asked:
             notes.append(f"⚠️ Não consegui procurar a barra de vida ({error}).")
     if asked:

@@ -112,6 +112,8 @@ def _words(video: Path, cut: Cut, notes: list[str] | None) -> list:
         from ..analysis.transcribe import transcribe_words
         return transcribe_words(video, cut.start, cut.end)
     except Exception as error:
+        from ..log import problem
+        problem("legenda", error, video=video.name)
         message = f"Legenda desligada: {error}"
         if notes is not None and message not in notes:
             notes.append(message)

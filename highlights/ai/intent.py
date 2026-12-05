@@ -124,6 +124,8 @@ def read_request(request: str, avoid: str = "", style: str = "") -> tuple[dict, 
             INTENT_SCHEMA, INTENT_JSON)
         usage_ledger.record(usage)
     except Exception as error:
+        from ..log import problem
+        problem("ia.pedido", error)
         return {**clean(local), "aviso": f"⚠️ Não consegui ler o pedido antes da análise ({error}): "
                                          "valeram o formato e a duração da tela."}, ""
     sheet = clean(result)

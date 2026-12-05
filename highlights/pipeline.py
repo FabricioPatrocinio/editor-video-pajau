@@ -23,6 +23,7 @@ from .ai.config import env_int
 from .ai.plan import Candidate, PlanItem, ReviewPlan, build_review_plan
 from .analysis.transcribe import transcribe_windows, transcription_enabled
 from .cli import analyze
+from .log import problem
 from .models import Cut
 
 Progress = Callable[[float, str], None]
@@ -323,6 +324,7 @@ def _direct(output: Path, clean: list[dict], spare: list[dict], avoid: str, brie
     try:
         verdicts, usage = director.watch(video_path(output), clean + spare, briefing, avoid, folder)
     except Exception as error:
+        problem("ia.diretor", error, pasta=output.name)
         warnings.append(f"⚠️ Não consegui assistir à montagem antes de mostrar ({error}): confira cada cena.")
         return clean, spare
     finally:
@@ -364,6 +366,7 @@ def _inspect(output: Path, clean: list[dict], spare: list[dict], avoid: str, bri
         seen, usage = check.inspect(video, montage.windows(clean, checked, limits, full, peaks), avoid, briefing, folder,
                                     peaks)
     except Exception as error:
+        problem("ia.fiscal", error, pasta=output.name)
         if rules:
             warnings.append(f"⚠️ A conferência quadro a quadro falhou ({error}): confira os trechos.")
         return clean, spare
@@ -421,6 +424,7 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
             keep_black=keep_black,
             speech=[float(t) for c in candidates for t in re.findall(r"\[t=([\d.]+)\]", c.transcript or "")])
     except Exception as error:
+        problem("medir trechos", error, pasta=output.name)
         warnings = [f"⚠️ Não consegui medir os trechos ({error}): confira golpes, mortes e telas pretas."]
     ranges = sorted(ranges + [(a, b, "já está em outro Short") for a, b in used])
     for candidate in candidates:
@@ -662,9 +666,11 @@ def make_publication_covers(output: Path, publication: dict, items: list[dict], 
                     ideas = picked
                     notes.append(f"Capas escolhidas pela IA · {usage}")
         except Exception as error:
+            problem("ia.capas", error, pasta=folder.name)
             notes.append(f"Capas feitas sem a IA ({error})")
     try:
         return make_covers(video, ideas, items, folder, aspect)
     except Exception as error:
+        problem("capas", error, pasta=folder.name)
         notes.append(f"Não deu para montar as capas: {error}")
         return []

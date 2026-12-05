@@ -1,0 +1,41 @@
+<div class="pj-card mt-4" id="tiktok">
+  <div class="d-flex justify-content-between align-items-center mb-2">
+    <div class="label mb-0">🎵 TikTok</div>
+    {% if tt.account %}
+    <form method="post" action="/tiktok/desconectar" class="m-0" onsubmit="return confirm('Desligar o TikTok do Pajau? Nada muda no TikTok.')">
+      <input type="hidden" name="nome" value="{{ name }}">
+      <small class="muted">{{ tt.account.nome }} · <button class="btn btn-link link p-0 small align-baseline">sair</button></small>
+    </form>
+    {% endif %}
+  </div>
+  {% if tt.error %}<div class="alert alert-warning py-2" role="alert">⚠️ {{ tt.error }}</div>{% endif %}
+
+  {% if not tt.configured %}
+  <p class="muted small mb-2">Mande o Short para a caixa de entrada do seu TikTok e poste pelo app. Precisa de uma chave do TikTok, criada <b>uma vez só</b>.</p>
+  <a class="link d-inline-block mb-3" href="https://github.com/FabricioPatrocinio/editor-video-pajau/blob/main/docs/TIKTOK.md" target="_blank" rel="noopener">Ver o passo a passo ↗</a>
+  <form method="post" action="/tiktok/chave">
+    <input type="hidden" name="nome" value="{{ name }}">
+    <input class="form-control mb-2" name="chave" placeholder="Client key" autocomplete="off" required>
+    <input class="form-control mb-2" name="segredo" placeholder="Client secret" type="password" autocomplete="off" required>
+    <button class="btn btn-ghost w-100">Salvar a chave</button>
+  </form>
+  {% elif not tt.account %}
+  <a class="btn btn-pj w-100" href="/tiktok/conectar/{{ quote(name) }}">Conectar ao TikTok</a>
+  {% else %}
+  {% if tt.sent and tt.sent.situacao in ("caixa", "postado", "enviando") %}
+  <p class="mb-2">{% if tt.sent.situacao == "postado" %}✅ <b>Postado</b> no TikTok!{% elif tt.sent.situacao == "caixa" %}📬 <b>Está na caixa de entrada</b> do seu TikTok. Abra o app, toque na notificação, cole a legenda e poste.{% else %}⏳ Enviado. O TikTok ainda está recebendo; a notificação chega no app em instantes.{% endif %}</p>
+  {% endif %}
+  <div class="d-flex justify-content-between"><div class="label">Legenda para colar no TikTok</div><button class="btn btn-link link p-0 copy" data-copy-from="#tt-legenda">copiar</button></div>
+  <textarea id="tt-legenda" class="form-control small mb-3" rows="3" aria-label="Legenda para o TikTok">{{ tt.caption }}</textarea>
+  {% if not tt.sent or tt.sent.situacao == "falhou" %}
+  <form method="post" action="/tiktok/enviar/{{ quote(name) }}" onsubmit="this.querySelector('button').disabled = true">
+    <button class="btn btn-pj w-100">📱 Mandar para o TikTok</button>
+  </form>
+  <small class="muted d-block mt-2">Chega como rascunho no app. Lá você pode pôr uma música do TikTok antes de postar.</small>
+  {% else %}
+  <details class="pj-details"><summary>Mandar de novo</summary>
+    <form method="post" action="/tiktok/enviar/{{ quote(name) }}" class="mt-2"><button class="btn btn-ghost w-100">📱 Mandar outra vez</button></form>
+  </details>
+  {% endif %}
+  {% endif %}
+</div>

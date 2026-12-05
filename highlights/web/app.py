@@ -14,12 +14,13 @@ from urllib.parse import quote, unquote
 
 import httpx
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import youtube
+from .. import tiktok, youtube
+from ..log import problem, warnings as log_warnings
 from ..channel import channel_prompt, channels, get_channel, last_used, refresh, remember, remove_channel, save_channel
 from ..ai.style import load_style, save_style_text
 from ..export.covers import COLORS, FONT_NAMES, FONTS, load_covers, restyle_cover, use_scene
@@ -35,6 +36,13 @@ from .logic import (DURATION, asked_text, TRANSITION_NAMES, ai_label, briefing, 
 
 HERE = Path(__file__).resolve().parent
 app = FastAPI(title="Pajau", docs_url=None, redoc_url=None)
+
+
+@app.exception_handler(Exception)
+async def _crash(request: Request, error: Exception):
+    """Erro inesperado numa tela: fica no registro (data/logs/erros.jsonl) e a pessoa vê uma mensagem curta."""
+    problem(f"tela {request.method} {request.url.path}", error)
+    return PlainTextResponse("Algo deu errado nesta tela. O detalhe ficou anotado em data/logs/erros.jsonl.", status_code=500)
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 app.mount("/fonts", StaticFiles(directory=HERE.parent / "assets" / "fonts"), name="fonts")
 templates = Jinja2Templates(directory=HERE / "templates")
@@ -628,9 +636,11 @@ def export_cut(folder: Path, report) -> None:
     make_publication_covers(folder, review.get("publication") or {}, items, aspect, notes,
                             get_channel(logic.asked_info(folder).get("canal", ""))["sobre"])
     report(0.98, "Finalizando…")
-    before = youtube.sent(folder)  # gerar de novo não esquece que este vídeo já foi para o YouTube
-    (folder / "resultado.json").write_text(json.dumps({"video": str(path), "notes": notes, **({"youtube": before} if before else {})},
+    old = youtube.read_result(folder)  # gerar de novo não esquece que este vídeo já foi para o YouTube e o TikTok
+    kept = {k: old[k] for k in ("youtube", "tiktok") if k == "youtube" and youtube.sent(folder) or k == "tiktok" and tiktok.sent(folder)}
+    (folder / "resultado.json").write_text(json.dumps({"video": str(path), "notes": notes, **kept},
                                                       ensure_ascii=False), encoding="utf-8")
+    log_warnings("gerar vídeo", list(review.get("warnings") or []) + notes, pasta=web_name(folder))
 
 
 @app.post("/gerar/{name}")
@@ -735,6 +745,7 @@ def done_page(request: Request, name: str):
     pub = publication_parts(review.get("publication") or {}, items, review.get("aspect", "16:9"))
     return page(request, "pronto.html", step=3, video_url=file_url(folder, result["video"]),
                 video_name=Path(result["video"]).name, notes=result.get("notes", []), pub=pub, yt=_youtube_context(folder, pub),
+                tt=_tiktok_context(folder, pub),
                 **context)
 
 
@@ -781,15 +792,25 @@ def _youtube_context(folder: Path, pub: dict) -> dict:
     key, sent = _cut_channel(folder), youtube.sent(folder)
     draft = youtube.read_result(folder).get("youtube") or {}
     error = _NOTICE.pop(web_name(folder), "") or draft.get("erro", "")
-    free = ""
+    free, short, suggested = "", load_review(folder).get("aspect") == "9:16", []
     if youtube.account(key):
         try:
-            free = _day_hour(youtube.next_free(key))
+            free = _day_hour(youtube.next_free(key, short))
         except RuntimeError as full:
             error = error or str(full)
+        suggested = youtube.best_hours(get_channel(key).get("desempenho") or [], short)
+        suggested = [] if suggested == youtube.options(key)["horarios"] else suggested
     return {"configured": youtube.configured(), "account": youtube.account(key), "channel": get_channel(key), "sent": sent,
-            "when": _day_hour(sent["agendado"]) if sent and sent.get("agendado") else "", "free": free, "options": youtube.options(key), "visibility": youtube.VISIBILITY, "error": error,
+            "when": _day_hour(sent["agendado"]) if sent and sent.get("agendado") else "", "free": free, "short": short, "suggested": suggested, "options": youtube.options(key), "visibility": youtube.VISIBILITY, "error": error,
             "title": draft.get("titulo") or (pub["titles"] or [""])[0], "description": draft.get("descricao") or pub["description"]}
+
+
+def _tiktok_context(folder: Path, pub: dict) -> dict:
+    draft = youtube.read_result(folder).get("youtube") or {}
+    title = draft.get("titulo") or (pub["titles"] or [""])[0]
+    return {"configured": tiktok.configured(), "account": tiktok.account(), "sent": tiktok.sent(folder),
+            "error": _NOTICE.pop("tiktok:" + web_name(folder), "") or (youtube.read_result(folder).get("tiktok") or {}).get("erro", ""),
+            "caption": tiktok.caption(title, (load_review(folder).get("publication") or {}).get("hashtags") or [])}
 
 
 def _day_hour(iso: str) -> str:
@@ -800,7 +821,7 @@ def _day_hour(iso: str) -> str:
 
 
 def _publish(folder: Path, report, title: str = "", visibility: str = "", publish_at: str = "",
-             description: str | None = None) -> None:
+             description: str | None = None, pace: bool = True) -> None:
     review = load_review(folder)
     aspect = review.get("aspect", "16:9")
     pub = publication_parts(review.get("publication") or {}, kept_items(review), aspect)
@@ -808,11 +829,29 @@ def _publish(folder: Path, report, title: str = "", visibility: str = "", publis
     cover = Path(covers["covers"][covers["selected"] - 1]["path"]) if covers["covers"] else None
     youtube.publish(folder, _cut_channel(folder), title or (pub["titles"] or [""])[0],
                     pub["description"] if description is None else description, aspect == "9:16",
-                    (review.get("publication") or {}).get("hashtags") or [], cover, visibility, publish_at, report)
+                    (review.get("publication") or {}).get("hashtags") or [], cover, visibility, publish_at, report, pace)
 
 
 def _publish_alone(folder: Path, report, batch: list[Path] = ()) -> None:
-    """Depois de gerar. Se falhar, o vídeo continua pronto e a tela diz o motivo."""
+    """Depois de gerar. Se falhar, o vídeo continua pronto e a tela diz o motivo. Short vai também para o TikTok."""
+    if _tiktok_goes(folder):
+        youtube_part, report = report, lambda f, t: youtube_part(f * 0.8, t)
+        try:
+            _publish_youtube_alone(folder, report, batch)
+        finally:
+            try:
+                tiktok.send(folder, lambda f, t: youtube_part(0.8 + 0.2 * f, t))
+            except Exception:
+                pass  # o motivo fica anotado e aparece na tela
+        return
+    _publish_youtube_alone(folder, report, batch)
+
+
+def _tiktok_goes(folder: Path) -> bool:
+    return load_review(folder).get("aspect") == "9:16" and bool(tiktok.account()) and not tiktok.sent(folder)
+
+
+def _publish_youtube_alone(folder: Path, report, batch: list[Path] = ()) -> None:
     if youtube.sent(folder):
         return
     chosen = youtube.options(_cut_channel(folder))
@@ -822,7 +861,7 @@ def _publish_alone(folder: Path, report, batch: list[Path] = ()) -> None:
         now = "ja" if visibility == "ja" else "publico"
         visibility = now if chosen["lancamento"] == "agora" or (chosen["lancamento"] == "primeiro" and first) else "fila"
     try:
-        _publish(folder, report, visibility=visibility)
+        _publish(folder, report, visibility=visibility, pace=chosen["lancamento"] != "agora")
     except Exception as error:
         youtube.note_failure(folder, error)
 
@@ -887,6 +926,61 @@ def youtube_hours(nome: str = Form(...), horarios: str = Form("")):
     return RedirectResponse(_done_url(nome), status_code=303)
 
 
+# ---------------- TikTok (rascunho na caixa de entrada) ----------------
+
+@app.post("/tiktok/chave", dependencies=[Depends(same_site)])
+def tiktok_key(nome: str = Form(...), chave: str = Form(""), segredo: str = Form("")):
+    try:
+        tiktok.save_key(chave, segredo)
+    except RuntimeError as problem:
+        _NOTICE["tiktok:" + nome] = str(problem)
+    return RedirectResponse(_done_url(nome) + "#tiktok", status_code=303)
+
+
+@app.get("/tiktok/conectar/{name}")
+def tiktok_connect(request: Request, name: str):
+    url = _done_url(name) + "#tiktok"
+    if not tiktok.configured():
+        return RedirectResponse(url, status_code=303)
+    back = f"http://127.0.0.1:{request.url.port or 80}/tiktok/voltar/"
+    return RedirectResponse(tiktok.login_url(url, back), status_code=303)
+
+
+@app.get("/tiktok/voltar/")
+def tiktok_back(code: str = "", state: str = "", error: str = ""):
+    back = tiktok.login_back(state)
+    if back == "/":
+        return RedirectResponse("/", status_code=303)
+    name = unquote(back.split("/pronto/", 1)[1].split("#")[0])
+    try:
+        if error or not code:
+            raise RuntimeError("Você não deu a permissão no TikTok, então nada foi conectado.")
+        tiktok.finish_login(code, state)
+    except (RuntimeError, httpx.HTTPError) as problem:
+        _NOTICE["tiktok:" + name] = str(problem)
+    return RedirectResponse(back, status_code=303)
+
+
+@app.post("/tiktok/desconectar", dependencies=[Depends(same_site)])
+def tiktok_disconnect(nome: str = Form(...)):
+    tiktok.disconnect()
+    return RedirectResponse(_done_url(nome) + "#tiktok", status_code=303)
+
+
+@app.post("/tiktok/enviar/{name}", dependencies=[Depends(same_site)])
+def tiktok_send(name: str):
+    folder = folder_of(name)
+
+    def work(job: jobs.Job) -> str:
+        try:
+            tiktok.send(folder, job.report)
+        except Exception as error:  # tiktok.send já anotou no registro de erros
+            _NOTICE["tiktok:" + web_name(folder)] = str(error)
+        return _done_url(name) + "#tiktok"
+
+    return RedirectResponse(f"/progresso/{jobs.start('Mandando para o TikTok', jobs.TIKTOK_STEPS, work)}", status_code=303)
+
+
 @app.post("/youtube/capa/{name}", dependencies=[Depends(same_site)])
 def youtube_cover(name: str, n: int = Form(0)):
     """Troca a capa de um vídeo que já está no YouTube pela capa escolhida agora. Título e texto não mudam."""
@@ -922,6 +1016,7 @@ def youtube_publish(name: str, titulo: str = Form(""), descricao: str | None = F
         try:
             _publish(folder, job.report, titulo, visibilidade, publish_at, descricao)
         except Exception as error:
+            problem("youtube.publicar", error, pasta=web_name(folder))
             _NOTICE[web_name(folder)] = str(error)
         return _done_url(name)
 

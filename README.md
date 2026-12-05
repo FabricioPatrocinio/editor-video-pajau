@@ -53,6 +53,8 @@ Opcional. Cada pessoa faz uma vez, no próprio PC:
 2. Na tela **Pronto**, clique em **Já tenho o arquivo da chave**.
 3. Clique em **Conectar ao YouTube** e escolha o seu canal.
 
+Shorts também podem ir para o **TikTok**, como rascunho no app: **[passo a passo](docs/TIKTOK.md)**.
+
 ## Quanto custa
 
 - **Assinatura do Claude:** nada a mais, usa o limite do seu plano.

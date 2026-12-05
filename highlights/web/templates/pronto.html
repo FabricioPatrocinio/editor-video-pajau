@@ -19,6 +19,7 @@
       {% endif %}
     </div>
     {% include "_youtube.html" %}
+    {% if aspect == '9:16' %}{% include "_tiktok.html" %}{% endif %}
     {% for note in notes %}<p class="small muted mt-2 mb-0">ℹ️ {{ note }}</p>{% endfor %}
   </div>
   <div class="col-lg-6"><div id="capas">{% include "_capas.html" %}</div></div>

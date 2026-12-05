@@ -15,6 +15,7 @@ ANALYSIS_STEPS = [("Tirando fotos da live no seu PC", 0.0), ("A IA está olhando
                   ("Medindo golpes e telas pretas", 0.9), ("A IA está montando o vídeo", 0.96)]
 EXPORT_STEPS = [("Cortando os trechos", 0.0), ("Juntando com as transições", 0.85),
                 ("A IA está escolhendo as capas", 0.9), ("Finalizando", 0.98)]
+TIKTOK_STEPS = [("Enviando para o TikTok", 0.0), ("Esperando o TikTok confirmar", 0.95)]
 UPLOAD_STEPS = [("Enviando para o YouTube", 0.0), ("Pondo a capa", 0.985)]
 PUBLISH = 0.75  # gerar e publicar: a partir daqui é o envio
 EXPORT_AND_UPLOAD_STEPS = [(name, start * PUBLISH) for name, start in EXPORT_STEPS] + [("Publicando no YouTube", PUBLISH)]
@@ -63,6 +64,8 @@ def start(title: str, steps: list[tuple[str, float]], work: Callable[[Job], str]
             job.fraction, job.done = 1.0, True
         except Exception as error:  # a tela mostra o erro; o detalhe vai para o terminal
             traceback.print_exc()
+            from ..log import problem
+            problem(f"tarefa: {title}", error)
             job.error = str(error) or error.__class__.__name__
 
     threading.Thread(target=run, daemon=True).start()

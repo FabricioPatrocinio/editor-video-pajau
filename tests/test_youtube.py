@@ -117,14 +117,14 @@ def test_agendado_e_espacado(tmp_path):
     assert len(meta["snippet"]["description"].encode()) <= 5000
     connect()
     now = datetime(2027, 1, 5, 17, 0).astimezone()
-    hour = lambda: youtube.next_free("", now)[:16]
+    hour = lambda short=False: youtube.next_free("", short, now)[:16]
     assert hour() == "2027-01-05T18:00"
-    youtube._book("", now.isoformat())  # um foi ao ar agora: 18:00 ficou perto demais
-    assert hour() == "2027-01-05T21:00"
-    youtube._book("", youtube.next_free("", now))
-    assert hour() == "2027-01-06T12:00"
-    youtube._book("", datetime(2027, 1, 5, 21).astimezone().isoformat(timespec="seconds"), keep=False)  # o envio falhou
-    assert hour() == "2027-01-05T21:00"
+    youtube._book("", now.isoformat(), short=False)  # um vídeo longo foi ao ar agora: o próximo longo só amanhã
+    assert hour() == "2027-01-06T18:00" and hour(True) == "2027-01-05T18:00"  # o Short não disputa com ele
+    youtube._book("", "2027-01-05T18:00:00" + now.isoformat()[19:], short=True)
+    assert hour(True) == "2027-01-05T21:00"  # 3 h depois do outro Short
+    youtube._book("", "2027-01-05T18:00:00" + now.isoformat()[19:], short=True, keep=False)  # o envio falhou
+    assert hour(True) == "2027-01-05T18:00"
     assert youtube.read_hours("12h, 18:30 e 9, 99") == ["09:00", "12:00", "18:30"] and youtube.read_hours("de noite") == []
 
 
@@ -260,3 +260,34 @@ def test_numeros_do_proprio_canal_vao_para_os_titulos(ready):
     text = channel_prompt(channel, "16:9")
     assert text.index("Novo que pegou") < text.index("Velho e grande") and "40 likes" in text
     assert channel_prompt(channel, "9:16") == ""  # vídeos longos não falam pelos Shorts
+
+
+def test_ritmo_conta_o_que_ja_esta_no_canal(monkeypatch):
+    connect()
+    now = datetime(2027, 1, 5, 17, 0).astimezone()
+    iso = lambda h, m=0: datetime(2027, 1, 5, h, m).astimezone().isoformat()
+    item = lambda when, seconds, **status: {"snippet": {"publishedAt": when}, "contentDetails": {"duration": f"PT{seconds}S"},
+                                           "status": {"privacyStatus": "public", **status}}
+    items = [item(iso(16, 30), 40),                                                  # Short no ar há meia hora
+             item(iso(9), 40, privacyStatus="private", publishAt=iso(21)),           # Short agendado no Studio
+             item(iso(10), 40, privacyStatus="private"),                             # rascunho: não conta
+             item(iso(8), 900)]                                                      # vídeo longo de manhã
+    agenda = youtube.agenda_from(items, now)
+    assert sorted(agenda) == sorted([(datetime.fromisoformat(iso(16, 30)), True), (datetime.fromisoformat(iso(21)), True),
+                                     (datetime.fromisoformat(iso(8)), False)])
+    monkeypatch.setattr(youtube, "channel_agenda", lambda channel: agenda)
+    when, why = youtube.best_moment("", True, timedelta(minutes=20), now)
+    assert when[:16] == "2027-01-06T12:00" and "há 30 min" in why  # 18h encosta no das 16:30 e 21h já tem Short
+    when, why = youtube.best_moment("", False, timedelta(minutes=20), now)
+    assert when[:16] == "2027-01-06T12:00" and "vídeo longo" in why  # já saiu um longo hoje
+    monkeypatch.setattr(youtube, "channel_agenda", lambda channel: [])
+    assert youtube.best_moment("", True, timedelta(minutes=20), now) == ((now + timedelta(minutes=20)).isoformat(timespec="seconds"), "")
+
+
+def test_sugere_horarios_so_com_dados_suficientes():
+    post = lambda hour, per_day: {"hora": hour, "por_dia": per_day, "segundos": 40}
+    few = [post(18, 100)] * 5
+    assert youtube.best_hours(few, True) == []
+    many = [post(18, 100), post(18, 90), post(21, 300), post(21, 280), post(12, 5), post(12, 8), post(9, 50), post(9, 60),
+            post(15, 1), post(15, 2), post(3, 999)]  # 3h: um só vídeo, pode ser sorte
+    assert youtube.best_hours(many, True) == ["09:00", "18:00", "21:00"] and youtube.best_hours(many, False) == []
