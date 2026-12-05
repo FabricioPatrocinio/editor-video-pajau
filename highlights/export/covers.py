@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
-SIZES = {"16:9": (1280, 720), "9:16": (1080, 1920)}
+SIZES = {"16:9": (1920, 1080), "9:16": (1080, 1920)}  # o YouTube aceita até 50 MB: capa nítida até em TV
 FONTS_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
 FONTS = {"anton": "Anton-Regular.ttf", "luckiest": "LuckiestGuy-Regular.ttf", "bangers": "Bangers-Regular.ttf"}
 FONT_NAMES = {"anton": "Impacto", "luckiest": "Divertida", "bangers": "Quadrinho"}
@@ -43,6 +43,42 @@ def _lines(text: str) -> list[str]:
         return [" ".join(words)] if len(" ".join(words)) <= 12 or len(words) == 1 else words
     best = min(range(1, len(words)), key=lambda i: abs(len(" ".join(words[:i])) - len(" ".join(words[i:]))))
     return [" ".join(words[:best]), " ".join(words[best:])]
+
+
+def _marked(text: str) -> dict[int, set[int]]:
+    """As palavras entre asteriscos ("Benkei *caiu*") ganham a cor: {linha: {posições na linha}}."""
+    words, hot = " ".join(text.split()).split(), set()
+    inside = False
+    for index, word in enumerate(words):
+        starts, ends = word.startswith("*"), word.endswith("*") and len(word.strip("*")) > 0
+        if starts or inside:
+            hot.add(index)
+        inside = (inside or starts) and not ends
+    found, position = {}, 0
+    for number, line in enumerate(_lines(" ".join(text.replace("*", "").split()))):
+        size = len(line.split())
+        found[number] = {i - position for i in hot if position <= i < position + size}
+        position += size
+    return {n: s for n, s in found.items() if s}
+
+
+def _hue(rgb) -> tuple[float, float]:
+    import colorsys
+    hue, _, saturation = colorsys.rgb_to_hls(*(c / 255 for c in rgb))
+    return hue, saturation
+
+
+def readable(color: str, behind: Image.Image) -> str:
+    """A cor escolhida, a não ser que ela se perca no fundo (vermelho sobre fogo, ciano sobre céu): aí a mais diferente."""
+    pixels = np.asarray(behind.convert("RGB").resize((48, 24)), dtype=float).reshape(-1, 3)
+    vivid = pixels[(pixels.max(axis=1) - pixels.min(axis=1)) > 60]
+    if len(vivid) < len(pixels) * 0.15:  # fundo apagado ou escuro: qualquer cor viva aparece
+        return color if color in COLORS else "amarelo"
+    hue, _ = _hue(vivid.mean(axis=0))
+    gap = lambda name: min(abs(_hue(COLORS[name])[0] - hue), 1 - abs(_hue(COLORS[name])[0] - hue))
+    if color in COLORS and gap(color) >= 0.12:
+        return color
+    return max(COLORS, key=gap)
 
 
 def _grade(image: Image.Image) -> Image.Image:
@@ -84,7 +120,8 @@ def render_cover(frame: Path, text: str, output: Path, aspect: str = "16:9", fon
     image = _grade(photo.crop((int(x), int(y), int(x + crop_w), int(y + crop_h))).resize((width, height), Image.LANCZOS))
     image = Image.composite(Image.new("RGB", (width, height), BLACK), image, _shade(width, height, side))
 
-    lines = _lines(" ".join(text.split()))
+    marked = _marked(text)
+    lines = _lines(" ".join(text.replace("*", "").split()))
     if lines and lines[0]:
         layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
         draw = ImageDraw.Draw(layer)
@@ -100,16 +137,20 @@ def render_cover(frame: Path, text: str, output: Path, aspect: str = "16:9", fon
         line_h = int(size * 1.04)
         top = (height - line_h * len(lines)) / 2 if side != "baixo" else height * (0.86 if aspect == "16:9" else 0.8) - line_h * len(lines)
         stroke = max(4, size // 9)
-        accent = COLORS.get(color, COLORS["amarelo"])
+        lefts = [{"esquerda": width * 0.05, "direita": width * 0.95 - draw.textlength(l, font=fnt)}.get(
+            side, (width - draw.textlength(l, font=fnt)) / 2) for l in lines]
+        behind = image.crop((int(min(lefts)), int(top), int(min(width, min(lefts) + box_w)), int(top + line_h * len(lines))))
+        accent = COLORS[readable(color, behind)]
+        hot = marked or {len(lines) - 1: set(range(len(lines[-1].split())))}  # sem destaque marcado: a última linha
         for number, line in enumerate(lines):
-            line_w = draw.textlength(line, font=fnt)
-            left = {"esquerda": width * 0.05, "direita": width * 0.95 - line_w}.get(side, (width - line_w) / 2)
-            y = top + number * line_h
-            fill = accent if number == len(lines) - 1 else WHITE
-            # Sombra deslocada para o texto "saltar" da imagem.
-            draw.text((left + stroke * 0.8, y + stroke * 1.3), line, font=fnt, fill=BLACK, stroke_width=stroke,
-                      stroke_fill=BLACK)
-            draw.text((left, y), line, font=fnt, fill=fill, stroke_width=stroke, stroke_fill=BLACK)
+            y, left, space = top + number * line_h, lefts[number], draw.textlength(" ", font=fnt)
+            for index, word in enumerate(line.split()):
+                fill = accent if index in hot.get(number, set()) else WHITE
+                # Sombra deslocada para o texto "saltar" da imagem.
+                draw.text((left + stroke * 0.8, y + stroke * 1.3), word, font=fnt, fill=BLACK, stroke_width=stroke,
+                          stroke_fill=BLACK)
+                draw.text((left, y), word, font=fnt, fill=fill, stroke_width=stroke, stroke_fill=BLACK)
+                left += draw.textlength(word, font=fnt) + space
         tilt = {"esquerda": 3, "direita": -3}.get(side, 2)
         center = {"esquerda": (width * 0.28, height / 2), "direita": (width * 0.72, height / 2)}.get(side, None)
         layer = layer.rotate(tilt, resample=Image.BICUBIC, center=center)

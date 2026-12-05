@@ -22,7 +22,7 @@ def test_gera_capas_e_troca_o_texto(tmp_path):
                     "-t", "6", str(video)], check=True)
     ideas = [{"time": 2, "text": "Ele não acreditou", "why": "reação"}]
     covers = make_covers(video, ideas, ITEMS, tmp_path / "capas", "16:9")
-    assert len(covers) == 1 and Image.open(covers[0]["path"]).size == (1280, 720)
+    assert len(covers) == 1 and Image.open(covers[0]["path"]).size == (1920, 1080)
 
     # Sem ideias da IA: usa os trechos com o nome do capítulo.
     fallback = make_covers(video, [], ITEMS, tmp_path / "capas2", "9:16")
@@ -50,3 +50,22 @@ def test_cenas_candidatas_revezam_entre_trechos(tmp_path):
     assert 1 <= len(scenes) <= 4
     assert any(s["time"] < 15 for s in scenes) and any(s["time"] >= 20 for s in scenes)
 
+
+
+def test_so_a_palavra_que_pesa_ganha_a_cor():
+    from highlights.ai.covers_ai import mark
+    from highlights.export.covers import _marked, readable
+    assert mark("Benkei caiu de vez", "CAIU") == "Benkei *caiu* de vez"
+    assert mark("21 tentativas depois", "21 tentativas") == "*21 tentativas* depois"
+    assert mark("Benkei caiu", "nada") == "Benkei caiu"
+    from highlights.export.covers import _lines
+
+    def colored(text):
+        lines = [line.split() for line in _lines(text.replace("*", ""))]
+        return [lines[n][i] for n, found in _marked(text).items() for i in sorted(found)]
+    assert colored("Benkei *caiu* de vez") == ["CAIU"]
+    assert colored("*21 tentativas* depois") == ["21", "TENTATIVAS"]
+    assert _marked("sem destaque") == {}
+    fire, night = Image.new("RGB", (100, 50), (230, 40, 20)), Image.new("RGB", (100, 50), (10, 10, 20))
+    assert readable("vermelho", night) == "vermelho" and readable("vermelho", fire) != "vermelho"
+    assert readable("ciano", fire) == "ciano"

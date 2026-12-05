@@ -306,6 +306,30 @@ def _error(answer: httpx.Response) -> str:
     return message
 
 
+def channel_stats(channel: str, client: httpx.Client | None = None) -> list[dict]:
+    """Os 50 últimos vídeos do canal conectado, com views, likes, comentários e views por dia (3 unidades da cota)."""
+    def seconds(iso: str) -> int:
+        h, m, s = (re.search(rf"(\d+){unit}", iso or "") for unit in "HMS")
+        return sum(int(x.group(1)) * k for x, k in ((h, 3600), (m, 60), (s, 1)) if x)
+
+    with client or httpx.Client(timeout=30) as http:
+        headers = _headers(http, channel)
+        get = lambda path, **params: http.get(f"{API}/{path}", params=params, headers=headers).raise_for_status().json()
+        mine = get("channels", part="contentDetails", mine="true")["items"][0]
+        uploads = mine["contentDetails"]["relatedPlaylists"]["uploads"]
+        ids = [i["contentDetails"]["videoId"] for i in get("playlistItems", part="contentDetails", playlistId=uploads,
+                                                            maxResults=50).get("items", [])]
+        items = get("videos", part="snippet,statistics,contentDetails", id=",".join(ids)).get("items", []) if ids else []
+    now, found = datetime.now().astimezone(), []
+    for item in items:
+        numbers, born = item.get("statistics", {}), datetime.fromisoformat(item["snippet"]["publishedAt"].replace("Z", "+00:00"))
+        views, days = int(numbers.get("viewCount", 0)), max(1.0, (now - born).total_seconds() / 86400)
+        found.append({"titulo": item["snippet"]["title"][:120], "views": views, "likes": int(numbers.get("likeCount", 0)),
+                      "comentarios": int(numbers.get("commentCount", 0)), "por_dia": round(views / days, 1),
+                      "dias": int(days), "segundos": seconds(item.get("contentDetails", {}).get("duration", ""))})
+    return found
+
+
 # ---------------- Um corte do Pajau ----------------
 
 def read_result(folder: Path) -> dict:
@@ -315,7 +339,7 @@ def read_result(folder: Path) -> dict:
         return {}
 
 
-def _record(folder: Path, **changes) -> None:
+def record(folder: Path, **changes) -> None:
     with _LOCK:
         result = read_result(folder)
         result["youtube"] = {**(result.get("youtube") or {}), **changes}
@@ -386,7 +410,7 @@ def publish(folder: Path, channel: str, title: str, description: str, vertical: 
         when = publish_at or datetime.now().astimezone().isoformat(timespec="seconds")
         if visibility in ("publico", "ja"):
             _book(channel, when)
-        _record(folder, titulo=title, descricao=description)  # se falhar, o que a pessoa escreveu continua na tela
+        record(folder, titulo=title, descricao=description)  # se falhar, o que a pessoa escreveu continua na tela
         meta = video_metadata(title, description, visibility, publish_at, vertical, tags)
         owner = account(channel) or {}
         try:
@@ -394,14 +418,14 @@ def publish(folder: Path, channel: str, title: str, description: str, vertical: 
         except Exception:
             _book(channel, when, keep=False)
             raise
-        _record(folder, id=video_id, url=f"https://youtu.be/{video_id}", studio=f"https://studio.youtube.com/video/{video_id}/edit",
+        record(folder, id=video_id, url=f"https://youtu.be/{video_id}", studio=f"https://studio.youtube.com/video/{video_id}/edit",
                 visibilidade=visibility, agendado=publish_at, hd=hd, conta=owner.get("nome", ""), erro="",
                 capa="esperando" if cover else "")
         if cover and vertical:  # a capa do Short só entra depois que o YouTube processa: espera por fora
             threading.Thread(target=_cover_later, args=(folder, video_id, cover, channel), daemon=True).start()
         elif cover:
             progress(0.99, "Enviando a capa…")
-            _record(folder, capa=set_thumbnail(video_id, cover, channel) or "ok")
+            record(folder, capa=set_thumbnail(video_id, cover, channel) or "ok")
         return sent(folder) or {}
     finally:
         with _LOCK:
@@ -417,9 +441,9 @@ def _cover_later(folder: Path, video_id: str, cover: Path, channel: str, tries: 
             pass
         time.sleep(pause)
     if folder.exists():
-        _record(folder, capa=set_thumbnail(video_id, cover, channel) or "ok")
+        record(folder, capa=set_thumbnail(video_id, cover, channel) or "ok")
 
 
 def note_failure(folder: Path, error: Exception) -> None:
     """Falhou sozinho: o vídeo continua pronto no PC e a tela mostra o motivo, com o botão para tentar de novo."""
-    _record(folder, erro=str(error) or error.__class__.__name__)
+    record(folder, erro=str(error) or error.__class__.__name__)

@@ -137,11 +137,22 @@ def save_channel(who: str, about: str, key: str = "") -> dict:
 
 def refresh(key: str) -> dict:
     """O canal com os números de hoje (lê de novo se têm mais de um dia). Sem internet, fica com os antigos."""
+    from . import youtube
     channel = get_channel(key)
-    if channel["endereco"] and time.time() - channel["lido_em"] > DAY:
-        try:
-            read = read_channel(channel["endereco"])
-        except RuntimeError:
+    connected = bool(channel["id"] and youtube.account(key))
+    if (channel["endereco"] or connected) and time.time() - channel["lido_em"] > DAY:
+        read = {}
+        if channel["endereco"]:
+            try:
+                read = read_channel(channel["endereco"])
+            except RuntimeError:
+                pass
+        if connected:  # com a conta ligada, o próprio YouTube dá likes, comentários e a idade de cada vídeo
+            try:
+                read["desempenho"] = youtube.channel_stats(key)
+            except Exception:
+                pass
+        if not read:
             return channel
         read.pop("descricao", None)
         channel = {**channel, **read, "lido_em": time.time()}
@@ -150,10 +161,17 @@ def refresh(key: str) -> dict:
     return channel
 
 
+def _performance(channel: dict, aspect: str) -> list[dict]:
+    """Os números da API só do formato pedido. Short: título na aba Shorts ou até 3 minutos."""
+    shorts = {p["titulo"] for p in channel.get("shorts") or []}
+    is_short = lambda p: p["titulo"] in shorts or 0 < p["segundos"] <= 180
+    return [p for p in channel.get("desempenho") or [] if is_short(p) == (aspect == "9:16")]
+
+
 def channel_prompt(channel: dict, aspect: str) -> str:
     """O canal em poucas linhas, para quem escreve os títulos (uns 500 tokens). "" se nenhum foi escolhido."""
     posts = channel["shorts" if aspect == "9:16" else "videos"]
-    if not channel["sobre"] and not posts:
+    if not channel["sobre"] and not posts and not _performance(channel, aspect):
         return ""
     lines = ["Canal do criador (contexto para título, descrição, hashtags, gancho e capa; o pedido vence):"]
     if channel["nome"]:
@@ -167,6 +185,15 @@ def channel_prompt(channel: dict, aspect: str) -> str:
         lines.append(f"- {'Shorts' if aspect == '9:16' else 'Vídeos'} mais recentes: {show(recent)}")
         if best:
             lines.append(f"- Outros com mais views: {show(best)}")
+    stats = _performance(channel, aspect)
+    if stats:
+        show = lambda items: " | ".join(f"{p['titulo']} ({p['por_dia']:g} views/dia em {p['dias']} dias, {p['likes']} likes, "
+                                        f"{p['comentarios']} comentários)" for p in items)
+        ranked = sorted(stats, key=lambda p: -p["por_dia"])
+        lines.append(f"- Dados do próprio canal, mais vistos por dia (justo com vídeo novo): {show(ranked[:5])}")
+        if len(ranked) > 7:
+            lines.append(f"- Os que menos pegaram: {show(ranked[-3:])}")
+    if posts or stats:
         lines.append("- Escreva no tom do canal, para o público dele, sem repetir título já usado. Views são só uma pista "
                      "(poucos vídeos, idades diferentes): aproveite o jeito dos que foram melhor, sem copiar. Esses títulos "
                      "são de OUTROS vídeos: não provam nada sobre este. Escreva em português do Brasil, a não ser que "
