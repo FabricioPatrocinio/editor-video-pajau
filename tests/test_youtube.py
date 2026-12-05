@@ -1,12 +1,13 @@
 """Publicar no YouTube, com um YouTube de mentira: nenhum teste usa a internet."""
 import json
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from highlights import youtube
 from highlights.web import app as web
@@ -153,7 +154,7 @@ def finish(client, answer):
     return client.get(job.result_url.split("#")[0]).text
 
 
-def test_da_chave_ate_o_video_no_ar(ready):
+def test_da_chave_ate_o_video_no_ar(ready, monkeypatch):
     folder, calls = ready
     client = TestClient(web.app, follow_redirects=False)
     assert "Já tenho o arquivo da chave" in client.get("/pronto/live").text
@@ -169,6 +170,14 @@ def test_da_chave_ate_o_video_no_ar(ready):
     assert "No ar" in page and "https://youtu.be/id1" in page
     assert calls[0]["snippet"]["title"] == "Meu título" and calls[0]["status"]["privacyStatus"] == "public"
     assert calls[0]["snippet"]["description"] == "Minha descrição" and "Minha descrição" in page
+    swapped = []
+    monkeypatch.setattr(youtube, "set_thumbnail", lambda video, image, channel: swapped.append((video, image.name)) or "")
+    cover = folder / "capas" / "capa-1.jpg"
+    cover.parent.mkdir(exist_ok=True)
+    Image.new("RGB", (16, 9)).save(cover)
+    (folder / "capas" / "capas.json").write_text(json.dumps({"covers": [{"path": str(cover)}]}))
+    client.post("/youtube/capa/live")
+    assert swapped == [("id1", "capa-1.jpg")] and "Capa trocada" in client.get("/pronto/live").text and len(calls) == 1
     client.post("/youtube/horarios", data={"nome": "live", "horarios": "10h e 20h"})
     page = finish(client, client.post("/youtube/publicar/live", data={"titulo": "T", "visibilidade": "fila"}))
     assert "Agendado" in page and "10:00, 20:00" in page and calls.pop()["status"]["privacyStatus"] == "private"
@@ -226,3 +235,28 @@ def test_tres_shorts_um_agora_e_os_outros_na_agenda(ready, monkeypatch):
     assert [c["status"]["privacyStatus"] for c in calls] == ["private"] * 3
     assert sent[0]["hd"] and sent[0]["agendado"] < sent[1]["agendado"] < sent[2]["agendado"] and not sent[1]["hd"]
     assert "Publicar" not in client.get("/lote/live/L").text  # já foram todos
+
+
+def test_numeros_do_proprio_canal_vao_para_os_titulos(ready):
+    from highlights.channel import channel_prompt
+    connect()
+    born = lambda days: (datetime.now().astimezone() - timedelta(days=days)).isoformat()
+
+    def api(request):
+        path = request.url.path.rsplit("/", 1)[-1]
+        if path == "channels":
+            return httpx.Response(200, json={"items": [{"contentDetails": {"relatedPlaylists": {"uploads": "UU1"}}}]})
+        if path == "playlistItems":
+            return httpx.Response(200, json={"items": [{"contentDetails": {"videoId": v}} for v in ("a", "b")]})
+        return httpx.Response(200, json={"items": [
+            {"snippet": {"title": "Velho e grande", "publishedAt": born(100)}, "statistics": {"viewCount": "1000"},
+             "contentDetails": {"duration": "PT12M3S"}},
+            {"snippet": {"title": "Novo que pegou", "publishedAt": born(2)}, "statistics": {"viewCount": "400", "likeCount": "40"},
+             "contentDetails": {"duration": "PT14M"}}]})
+
+    stats = youtube.channel_stats("", fake(api))
+    assert [s["por_dia"] for s in stats] == [10.0, 200.0] and stats[0]["segundos"] == 723
+    channel = {"nome": "", "sobre": "", "inscritos": 0, "shorts": [], "videos": [], "desempenho": stats}
+    text = channel_prompt(channel, "16:9")
+    assert text.index("Novo que pegou") < text.index("Velho e grande") and "40 likes" in text
+    assert channel_prompt(channel, "9:16") == ""  # vídeos longos não falam pelos Shorts

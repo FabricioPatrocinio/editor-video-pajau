@@ -142,3 +142,11 @@ def test_juntar_nunca_muda_o_formato_de_cor(tmp_path, transition):
     look = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=pix_fmt,width,r_frame_rate",
                            "-of", "csv=p=0", str(final)], capture_output=True, text=True).stdout.strip()
     assert look == "320,yuv420p,60/1" and recompresses(["corte", transition]) == (transition != "corte")
+
+
+def test_pedido_de_camera_lenta_pega_todos_os_golpes_fortes():
+    from highlights.montage import effects
+    clean = [{"id": str(n), "start": n * 10.0, "end": n * 10.0 + 9, "kind": ""} for n in range(5)]
+    hits = [{"em": n * 10.0 + 4, "forca": 3} for n in range(5)]
+    assert sum(i["effect"] == "lenta" for i in effects(clean, hits, "9:16", "sim")) >= 2
+    assert sum(i["effect"] == "lenta" for i in effects(clean, hits, "9:16", "")) == 1

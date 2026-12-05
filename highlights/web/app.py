@@ -887,6 +887,19 @@ def youtube_hours(nome: str = Form(...), horarios: str = Form("")):
     return RedirectResponse(_done_url(nome), status_code=303)
 
 
+@app.post("/youtube/capa/{name}", dependencies=[Depends(same_site)])
+def youtube_cover(name: str, n: int = Form(0)):
+    """Troca a capa de um vídeo que já está no YouTube pela capa escolhida agora. Título e texto não mudam."""
+    folder = folder_of(name)
+    video, covers = youtube.sent(folder), _covers_context(folder, n or None)
+    if not video or not covers["covers"]:
+        raise HTTPException(400, "Nada para trocar.")
+    cover = Path(covers["covers"][covers["selected"] - 1]["path"])
+    problem = youtube.set_thumbnail(video["id"], cover, _cut_channel(folder))
+    youtube.record(folder, capa=problem.replace("O vídeo foi enviado, mas", "Ainda não deu:") or "trocada")
+    return RedirectResponse(_done_url(name), status_code=303)
+
+
 @app.post("/youtube/publicar/{name}", dependencies=[Depends(same_site)])
 def youtube_publish(name: str, titulo: str = Form(""), descricao: str | None = Form(None), visibilidade: str = Form("publico"), agendar: str = Form("")):
     from datetime import datetime

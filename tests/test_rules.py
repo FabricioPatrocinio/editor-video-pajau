@@ -192,3 +192,11 @@ def test_sobra_de_cena_sai_e_reserva_nao_parte_a_luta():
     assert [i["start"] for i in kept] == [0, 90, 98] and "sobra" in removed[-1]["tipo"]
     assert [i["start"] for i in insert(kept, scene(200, 210, "fim"))] == [0, 200, 90, 98]
     assert [i["start"] for i in insert([scene(50, 60, "x")], scene(10, 20, "y"))] == [10, 50]
+
+
+def test_escuro_curto_do_golpe_especial_fica_e_carregamento_sai():
+    from highlights.analysis.rules import forbidden
+    issen = {"tipo": "tela preta", "em": 1409.5, "ate": 1410.1}
+    loading = {"tipo": "tela preta", "em": 2360.0, "ate": 2361.6}
+    assert [kind for *_, kind in forbidden([issen, loading], set())] == ["tela preta"]
+    assert forbidden([issen], set()) == []

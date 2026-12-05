@@ -22,6 +22,9 @@ import numpy as np
 from . import health
 
 # Quanto tirar em volta de cada evento, em segundos (antes, depois).
+# Escuro curto no meio da ação é o efeito do golpe especial (o issen escurece ~0,6 s antes do corte): fica.
+# Tela de carregamento e fade entre cenas passam de 1 s.
+BLACK_MIN = 1.0
 MARGIN = {"golpe sofrido": (0.8, 1.2), "morte": (5.0, 12.0), "tela preta": (0.15, 0.15), "parado": (0.0, 0.0)}
 # Quanto a imagem muda em 0,25 s, em relação ao brilho dela. Medido: save 0,01 a 0,03; andar ou lutar, de 0,08 para cima.
 STILL, STILL_SECONDS, STILL_FPS = 0.04, 2.5, 4
@@ -233,6 +236,8 @@ def forbidden(events: list[dict], rules: set[str]) -> list[tuple[float, float, s
     ranges = []
     for event in events:
         if event["tipo"] not in ("tela preta", "parado") and event["tipo"] not in rules:
+            continue
+        if event["tipo"] == "tela preta" and event["ate"] - event["em"] < BLACK_MIN:
             continue
         before, after = MARGIN[event["tipo"]]
         ranges.append((event["em"] - before, event.get("ate", event["em"]) + after, event["tipo"]))

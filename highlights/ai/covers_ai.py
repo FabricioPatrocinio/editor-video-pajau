@@ -27,10 +27,14 @@ A imagem tem cenas numeradas de um vídeo. Monte as 3 melhores capas:
 - Feitos ("sem tomar dano", "de primeira", "sem morrer") só se estiverem em "Feitos comprovados"; fora da lista, nunca.
 - "text": 2 a 4 palavras em português do Brasil, que despertem curiosidade ou emoção sem mentir
   e sem repetir o título. Capa boa tem pouco texto.
+- "destaque": a palavra (ou duas seguidas) que carrega o peso da mensagem, copiada do "text": o número, o nome do boss, o
+  verbo forte. Só ela ganha a cor; o resto fica branco.
 - "side": onde vai o texto, "esquerda", "direita" ou "baixo", sempre do lado oposto ao assunto,
   para não cobrir o rosto ou o boss.
 - "focus": onde está o assunto na largura da cena, de 0 (esquerda) a 1 (direita).
-- "color": cor de destaque do texto que mais contraste com a cena: {", ".join(COLORS)}.
+- "color": a cor do destaque, pelo sentimento da mensagem: vermelho = perigo, raiva, derrota; amarelo = vitória, conquista;
+  laranja = ação, fúria; ciano = calma, mistério, frio; verde = sorte, recompensa; rosa = humor, absurdo.
+  Se a cena já é dessa cor onde vai o texto, use a próxima que combine. As 3 capas não precisam ter a mesma cor.
 - "font": {", ".join(FONTS)} (anton = impacto/sério, luckiest = divertida, bangers = quadrinho/ação).
 - "why": uma frase curta dizendo por que essa capa chama o clique.
 """
@@ -45,13 +49,14 @@ COVER_SCHEMA: dict = {
                 "properties": {
                     "number": {"type": "integer"},
                     "text": {"type": "string"},
+                    "destaque": {"type": "string"},
                     "side": {"type": "string", "enum": ["esquerda", "direita", "baixo"]},
                     "focus": {"type": "number"},
                     "color": {"type": "string", "enum": list(COLORS)},
                     "font": {"type": "string", "enum": list(FONTS)},
                     "why": {"type": "string"},
                 },
-                "required": ["number", "text", "side", "focus", "color", "font", "why"],
+                "required": ["number", "text", "destaque", "side", "focus", "color", "font", "why"],
                 "additionalProperties": False,
             },
         },
@@ -60,7 +65,7 @@ COVER_SCHEMA: dict = {
     "additionalProperties": False,
 }
 
-COVER_JSON = ('Responda só com JSON: {"covers": [{"number": 1, "text": "...", "side": "direita", "focus": 0.3, '
+COVER_JSON = ('Responda só com JSON: {"covers": [{"number": 1, "text": "...", "destaque": "...", "side": "direita", "focus": 0.3, '
               '"color": "amarelo", "font": "anton", "why": "..."}]}')
 
 
@@ -69,6 +74,17 @@ ATENÇÃO, a capa é VERTICAL (9:16): do recorte sobra só um terço da largura 
 que o assunto inteiro cabe nessa faixa e ponha "focus" exatamente no centro dele. Dois personagens afastados não cabem.
 O texto fica embaixo: o rosto ou o principal precisa estar na metade de cima.
 """
+
+
+def mark(text: str, highlight: str) -> str:
+    """"Benkei caiu de vez" + "caiu" = "Benkei *caiu* de vez". Destaque que não está no texto é ignorado."""
+    words, wanted = text.split(), highlight.lower().split()
+    for start in range(len(words) - len(wanted) + 1) if wanted else []:
+        if [w.lower().strip(".,!?") for w in words[start:start + len(wanted)]] == [w.strip(".,!?") for w in wanted]:
+            words[start] = "*" + words[start]
+            words[start + len(wanted) - 1] += "*"
+            return " ".join(words)
+    return text
 
 
 def scenes_sheet(scenes: list[dict], output: Path) -> Path:
@@ -109,6 +125,7 @@ def pick_covers(scenes: list[dict], folder: Path, context: str, aspect: str = "1
             continue
         used.add(number)
         ideas.append({**{k: raw.get(k) for k in ("text", "side", "focus", "color", "font", "why")},
+                      "text": mark(str(raw.get("text", "")), str(raw.get("destaque", ""))),
                       "time": scene["time"], "seen": True})
         if len(ideas) == 3:
             break

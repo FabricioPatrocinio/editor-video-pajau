@@ -294,7 +294,9 @@ def effects(clean: list[dict], hits: list[dict], aspect: str, slow: str = "", zo
     slow = "sim" ou "nao" se o pedido falou de câmera lenta."""
     clean = [{**item, "impact": 0.0, "effect": ""} for item in clean]
     total, short = _length(clean), aspect == "9:16"
-    slows = 0 if slow == "nao" else max(1, round(total / (45 if short else 90)))
+    # Pedido de câmera lenta ("o issen em câmera lenta"): todos os golpes fortes, não só um.
+    slows = 0 if slow == "nao" else max(2, round(total / (15 if short else 30))) if slow == "sim" else \
+        max(1, round(total / (45 if short else 90)))
     zooms = 0 if not zoom else max(1, round(total / (15 if short else 30)))
     home = lambda t: next((n for n, i in enumerate(clean) if i.get("kind") != "amostra" and not i.get("cinematic") and
                            i["start"] + 0.5 <= t <= i["end"] - 0.3), None)

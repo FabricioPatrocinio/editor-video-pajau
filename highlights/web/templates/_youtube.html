@@ -19,7 +19,14 @@
       <a class="link" href="{{ yt.sent.studio }}" target="_blank" rel="noopener">Mudar no YouTube Studio ↗</a>
     </div>
     {% if yt.sent.capa == "esperando" %}<small class="muted d-block mt-2">A capa entra sozinha quando o YouTube terminar de processar. Deixe o Pajau aberto mais uns minutos.</small>
+    {% elif yt.sent.capa == "trocada" %}<small class="muted d-block mt-2">✅ Capa trocada no YouTube.</small>
     {% elif yt.sent.capa and yt.sent.capa != "ok" %}<small class="muted d-block mt-2">ℹ️ {{ yt.sent.capa }}</small>{% endif %}
+    {% if yt.sent.capa != "esperando" %}
+    <form method="post" action="/youtube/capa/{{ quote(name) }}" class="mt-2" onsubmit="this.querySelector('button').disabled = true">
+      <button class="btn btn-ghost btn-sm">🖼️ Trocar a capa no YouTube pela escolhida acima</button>
+    </form>
+    <small class="muted d-block mt-1">Quer testar qual capa dá mais clique? No YouTube Studio, "Testar e comparar" mostra até 3 capas e escolhe a vencedora.</small>
+    {% endif %}
   </div>
   {% endif %}
 
