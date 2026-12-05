@@ -370,14 +370,15 @@ def agenda_from(items: list[dict], now: datetime | None = None) -> list[tuple[da
     return found
 
 
-def channel_agenda(channel: str) -> list[tuple[datetime, bool]]:
+def channel_agenda(channel: str, client: httpx.Client | None = None) -> list[tuple[datetime, bool]]:
     """A agenda de verdade do canal (inclusive o que foi agendado direto no Studio), lida no máximo a cada 10 minutos. Sem internet: vazia."""
     cached = _AGENDA.get(channel)
     if cached and time.time() - cached[0] < 600:
         return cached[1]
     try:
-        with httpx.Client(timeout=8) as http:  # internet lenta não pode travar a tela
-            found = agenda_from(_channel_videos(channel, http)) if account(channel) else []
+        # Só escolhe o tempo limite (internet lenta não pode travar a tela). Quem abre e fecha o cliente é
+        # _channel_videos: abrir aqui também dava "Cannot open a client instance more than once".
+        found = agenda_from(_channel_videos(channel, client or httpx.Client(timeout=8))) if account(channel) else []
     except Exception as error:
         from .log import problem
         problem("youtube.agenda", error)

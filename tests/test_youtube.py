@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from highlights import youtube
+from highlights.youtube import channel_agenda as real_channel_agenda  # o conftest troca a de verdade
 from highlights.web import app as web
 from highlights.web import jobs, logic
 
@@ -291,3 +292,23 @@ def test_sugere_horarios_so_com_dados_suficientes():
     many = [post(18, 100), post(18, 90), post(21, 300), post(21, 280), post(12, 5), post(12, 8), post(9, 50), post(9, 60),
             post(15, 1), post(15, 2), post(3, 999)]  # 3h: um só vídeo, pode ser sorte
     assert youtube.best_hours(many, True) == ["09:00", "18:00", "21:00"] and youtube.best_hours(many, False) == []
+
+
+def test_agenda_de_verdade_le_o_canal_sem_abrir_a_conexao_duas_vezes():
+    """No Windows, a leitura falhava sempre ("Cannot open a client instance more than once") e o ritmo ficava cego."""
+    connect()
+    soon = (datetime.now().astimezone() + timedelta(hours=5)).isoformat()
+
+    def api(request):
+        path = request.url.path.rsplit("/", 1)[-1]
+        if path == "channels":
+            return httpx.Response(200, json={"items": [{"contentDetails": {"relatedPlaylists": {"uploads": "UU1"}}}]})
+        if path == "playlistItems":
+            return httpx.Response(200, json={"items": [{"contentDetails": {"videoId": "a"}}]})
+        return httpx.Response(200, json={"items": [{"snippet": {"publishedAt": soon}, "contentDetails": {"duration": "PT40S"},
+                                                    "status": {"privacyStatus": "private", "publishAt": soon}}]})
+
+    youtube._AGENDA.clear()
+    found = real_channel_agenda("", fake(api))
+    assert len(found) == 1 and found[0][1] is True  # o Short agendado no Studio entrou na agenda
+    assert youtube._AGENDA[""][1] == found
