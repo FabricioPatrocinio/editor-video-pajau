@@ -34,7 +34,6 @@ VISIBILITY = {"publico": ("public", "🌎 Público assim que o HD ficar pronto")
 RELEASE = {"primeiro": "1º agora, os outros nos próximos horários", "fila": "todos nos próximos horários", "agora": "todos agora"}
 # Almoço, fim da tarde e noite: só um ponto de partida. Quem sabe o horário do canal é o YouTube Studio dele.
 OPTIONS = {"conta": "", "visibilidade": "publico", "sozinho": False, "lancamento": "primeiro", "horarios": ["12:00", "18:00", "21:00"]}
-APART = timedelta(hours=2)
 _PENDING: dict[str, tuple[str, str, str, str]] = {}  # state -> (code_verifier, canal do Pajau, voltar para, redirect)
 _LOCK = threading.RLock()
 _SENDING: set[str] = set()
@@ -306,12 +305,17 @@ def _error(answer: httpx.Response) -> str:
     return message
 
 
-def channel_stats(channel: str, client: httpx.Client | None = None) -> list[dict]:
-    """Os 50 últimos vídeos do canal conectado, com views, likes, comentários e views por dia (3 unidades da cota)."""
-    def seconds(iso: str) -> int:
-        h, m, s = (re.search(rf"(\d+){unit}", iso or "") for unit in "HMS")
-        return sum(int(x.group(1)) * k for x, k in ((h, 3600), (m, 60), (s, 1)) if x)
+def _seconds(iso: str) -> int:
+    h, m, s = (re.search(rf"(\d+){unit}", iso or "") for unit in "HMS")
+    return sum(int(x.group(1)) * k for x, k in ((h, 3600), (m, 60), (s, 1)) if x)
 
+
+def _when(text: str) -> datetime:
+    return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone()
+
+
+def _channel_videos(channel: str, client: httpx.Client | None = None) -> list[dict]:
+    """Os 50 últimos envios do canal conectado, inclusive os agendados (3 unidades da cota)."""
     with client or httpx.Client(timeout=30) as http:
         headers = _headers(http, channel)
         get = lambda path, **params: http.get(f"{API}/{path}", params=params, headers=headers).raise_for_status().json()
@@ -319,15 +323,126 @@ def channel_stats(channel: str, client: httpx.Client | None = None) -> list[dict
         uploads = mine["contentDetails"]["relatedPlaylists"]["uploads"]
         ids = [i["contentDetails"]["videoId"] for i in get("playlistItems", part="contentDetails", playlistId=uploads,
                                                             maxResults=50).get("items", [])]
-        items = get("videos", part="snippet,statistics,contentDetails", id=",".join(ids)).get("items", []) if ids else []
+        return get("videos", part="snippet,statistics,contentDetails,status", id=",".join(ids)).get("items", []) if ids else []
+
+
+def channel_stats(channel: str, client: httpx.Client | None = None) -> list[dict]:
+    """Os vídeos públicos do canal com views, likes, comentários, views por dia e a hora em que saíram."""
     now, found = datetime.now().astimezone(), []
-    for item in items:
-        numbers, born = item.get("statistics", {}), datetime.fromisoformat(item["snippet"]["publishedAt"].replace("Z", "+00:00"))
+    for item in _channel_videos(channel, client):
+        if (item.get("status") or {}).get("privacyStatus", "public") != "public":
+            continue
+        numbers, born = item.get("statistics", {}), _when(item["snippet"]["publishedAt"])
         views, days = int(numbers.get("viewCount", 0)), max(1.0, (now - born).total_seconds() / 86400)
         found.append({"titulo": item["snippet"]["title"][:120], "views": views, "likes": int(numbers.get("likeCount", 0)),
                       "comentarios": int(numbers.get("commentCount", 0)), "por_dia": round(views / days, 1),
-                      "dias": int(days), "segundos": seconds(item.get("contentDetails", {}).get("duration", ""))})
+                      "dias": int(days), "hora": born.hour, "segundos": _seconds(item.get("contentDetails", {}).get("duration", ""))})
     return found
+
+
+# ---------------- Ritmo do canal ----------------
+# Dois vídeos do mesmo formato muito perto disputam o mesmo público e o mesmo espaço no feed. Short e vídeo longo
+# vivem em prateleiras diferentes do YouTube, então cada formato tem o seu ritmo.
+PACE = {True: (timedelta(hours=3), 3), False: (timedelta(hours=20), 1)}  # Short / longo: espaço mínimo e máximo por dia
+APART = timedelta(hours=1)  # entre um Short e um longo
+_AGENDA: dict[str, tuple[float, list]] = {}
+
+
+def agenda_from(items: list[dict], now: datetime | None = None) -> list[tuple[datetime, bool]]:
+    """Quando cada vídeo do canal foi (ou vai) ao ar e se é Short. Privado sem data e não listado não ocupam o feed."""
+    now, found = now or datetime.now().astimezone(), []
+    for item in items:
+        status = item.get("status") or {}
+        if status.get("publishAt") and _when(status["publishAt"]) > now:
+            when = _when(status["publishAt"])
+        elif status.get("privacyStatus", "public") == "public":
+            when = _when(item["snippet"]["publishedAt"])
+        else:
+            continue
+        found.append((when, 0 < _seconds((item.get("contentDetails") or {}).get("duration", "")) <= 180))
+    return found
+
+
+def channel_agenda(channel: str) -> list[tuple[datetime, bool]]:
+    """A agenda de verdade do canal (inclusive o que foi agendado direto no Studio), lida no máximo a cada 10 minutos. Sem internet: vazia."""
+    cached = _AGENDA.get(channel)
+    if cached and time.time() - cached[0] < 600:
+        return cached[1]
+    try:
+        with httpx.Client(timeout=8) as http:  # internet lenta não pode travar a tela
+            found = agenda_from(_channel_videos(channel, http)) if account(channel) else []
+    except Exception as error:
+        from .log import problem
+        problem("youtube.agenda", error)
+        found = cached[1] if cached else []
+        _AGENDA[channel] = (time.time() - 540, found)  # sem resposta: tenta de novo daqui a 1 minuto, não a cada clique
+        return found
+    _AGENDA[channel] = (time.time(), found)
+    return found
+
+
+def _busy(channel: str) -> list[tuple[datetime, bool | None]]:
+    """O que o canal já tem no ar ou marcado: o que o YouTube diz e o que o Pajau marcou (ainda pode não aparecer lá)."""
+    local = []
+    for entry in (_load()["contas"].get(options(channel)["conta"]) or {}).get("agenda", []):
+        when, _, kind = entry.partition("|")
+        local.append((datetime.fromisoformat(when), {"s": True, "l": False}.get(kind)))
+    return channel_agenda(channel) + local
+
+
+def _clash(slot: datetime, short: bool, busy: list) -> tuple[datetime, bool | None] | None:
+    """O vídeo do canal que fica perto demais deste horário, ou None se o horário está livre."""
+    gap, per_day = PACE[short]
+    same_day = [t for t, kind in busy if kind == short and t.astimezone().date() == slot.date()]
+    near = lambda kinds, room: [(w, k) for w, k in busy if k in kinds and abs(w - slot) < room]
+    found = near((short,), gap) or ([(max(same_day), short)] if len(same_day) >= per_day else []) or \
+        near((not short, None), APART)  # o mesmo formato explica melhor o porquê
+    return min(found, key=lambda b: abs(b[0] - slot)) if found else None
+
+
+def next_free(channel: str, short: bool = False, now: datetime | None = None,
+              wait: timedelta = timedelta(minutes=20)) -> str:
+    """O próximo horário do canal com espaço para mais um vídeo deste formato."""
+    now, busy = now or datetime.now().astimezone(), _busy(channel)
+    for day in range(90):
+        date = (now + timedelta(days=day)).date()
+        for hour in options(channel)["horarios"]:
+            slot = datetime.combine(date, clock.fromisoformat(hour)).astimezone()
+            if slot >= now + wait and not _clash(slot, short, busy):
+                return slot.isoformat(timespec="seconds")
+    raise RuntimeError("A agenda deste canal está cheia pelos próximos 90 dias.")
+
+
+def best_moment(channel: str, short: bool, wait: timedelta, now: datetime | None = None) -> tuple[str, str]:
+    """Para "público assim que o HD ficar pronto": já, se o canal tem espaço; senão o próximo horário livre, e o porquê."""
+    now = now or datetime.now().astimezone()
+    soon, busy = now + wait, _busy(channel)
+    clash = _clash(soon, short, busy)
+    if not clash:
+        return soon.isoformat(timespec="seconds"), ""
+    when, kind = clash
+    what = "um Short" if kind else "um vídeo longo" if kind is False else "um vídeo"
+    told = f"{'saiu' if when <= now else 'vai sair'} {what} {_ago(when, now)}"
+    return next_free(channel, short, now, wait), f"No canal {told}: este ficou para o próximo horário livre, para um não roubar o público do outro."
+
+
+def _ago(when: datetime, now: datetime) -> str:
+    hours = abs(when - now).total_seconds() / 3600
+    span = f"{round(hours * 60)} min" if hours < 1 else f"{hours:.0f} h"
+    return f"há {span}" if when <= now else f"daqui a {span}"
+
+
+def best_hours(stats: list[dict], short: bool) -> list[str]:
+    """Os horários em que os vídeos deste formato mais pegaram (views por dia). Só com 10 vídeos ou mais: menos que isso é sorte."""
+    mine = [p for p in stats if "hora" in p and (0 < p["segundos"] <= 180) == short]
+    if len(mine) < 10:
+        return []
+    by_hour: dict[int, list[float]] = {}
+    for post in mine:
+        by_hour.setdefault(post["hora"], []).append(post["por_dia"])
+    middle = lambda values: sorted(values)[len(values) // 2]
+    ranked = sorted((h for h, v in by_hour.items() if len(v) >= 2), key=lambda h: -middle(by_hour[h]))
+    return [f"{h:02d}:00" for h in sorted(ranked[:3])]
 
 
 # ---------------- Um corte do Pajau ----------------
@@ -367,34 +482,22 @@ def hd_wait(video: Path, vertical: bool) -> timedelta:
     return timedelta(minutes=20 if vertical else min(180, round(30 + 4 * minutes)))
 
 
-def next_free(channel: str, now: datetime | None = None, wait: timedelta = timedelta(minutes=20)) -> str:
-    """O próximo horário bom do canal que ainda não tem vídeo do Pajau por perto."""
-    now = now or datetime.now().astimezone()
-    chosen = options(channel)
-    busy = [datetime.fromisoformat(t) for t in (_load()["contas"].get(chosen["conta"]) or {}).get("agenda", [])]
-    for day in range(90):
-        date = (now + timedelta(days=day)).date()
-        for hour in chosen["horarios"]:
-            slot = datetime.combine(date, clock.fromisoformat(hour)).astimezone()
-            if slot >= now + wait and all(abs(slot - t) >= APART for t in busy):
-                return slot.isoformat(timespec="seconds")
-    raise RuntimeError("A agenda deste canal está cheia pelos próximos 90 dias.")
-
-
-def _book(channel: str, when: str, keep: bool = True) -> None:
-    """Marca (ou desmarca, se o envio falhou) um horário na agenda da conta."""
+def _book(channel: str, when: str, short: bool | None = None, keep: bool = True) -> None:
+    """Marca (ou desmarca, se o envio falhou) um horário na agenda da conta. "|s" = Short, "|l" = longo."""
+    entry = when + {True: "|s", False: "|l"}.get(short, "")
     with _LOCK:
         data = _load()
         found = data["contas"].get(options(channel)["conta"])
         if found:
             old = (datetime.now().astimezone() - timedelta(days=2)).isoformat()
-            found["agenda"] = [t for t in found.get("agenda", []) if t != when and t[:10] >= old[:10]] + [when] * keep
+            found["agenda"] = [t for t in found.get("agenda", []) if t != entry and t[:10] >= old[:10]] + [entry] * keep
             _save(data)
+        _AGENDA.pop(channel, None)
 
 
 def publish(folder: Path, channel: str, title: str, description: str, vertical: bool, tags: list[str], cover: Path | None,
-            visibility: str = "", publish_at: str = "", progress=lambda fraction, text: None) -> dict:
-    """Envia o vídeo pronto desta pasta e anota o que foi enviado."""
+            visibility: str = "", publish_at: str = "", progress=lambda fraction, text: None, pace: bool = True) -> dict:
+    """Envia o vídeo pronto desta pasta e anota o que foi enviado. pace=False: a pessoa pediu "todos agora"."""
     key = str(folder.resolve())
     with _LOCK:
         if key in _SENDING:
@@ -402,24 +505,26 @@ def publish(folder: Path, channel: str, title: str, description: str, vertical: 
         _SENDING.add(key)
     try:
         visibility = visibility or options(channel)["visibilidade"]
-        wait, hd = hd_wait(Path(read_result(folder)["video"]), vertical), visibility == "publico" and not publish_at
+        wait, hd, why = hd_wait(Path(read_result(folder)["video"]), vertical), visibility == "publico" and not publish_at, ""
         if visibility == "fila":
-            visibility, publish_at = "publico", next_free(channel, wait=wait)
+            visibility, publish_at = "publico", next_free(channel, vertical, wait=wait)
         elif hd:
-            publish_at = (datetime.now().astimezone() + wait).isoformat(timespec="seconds")
+            publish_at, why = best_moment(channel, vertical, wait) if pace else \
+                ((datetime.now().astimezone() + wait).isoformat(timespec="seconds"), "")
+            hd = not why
         when = publish_at or datetime.now().astimezone().isoformat(timespec="seconds")
         if visibility in ("publico", "ja"):
-            _book(channel, when)
+            _book(channel, when, vertical)
         record(folder, titulo=title, descricao=description)  # se falhar, o que a pessoa escreveu continua na tela
         meta = video_metadata(title, description, visibility, publish_at, vertical, tags)
         owner = account(channel) or {}
         try:
             video_id = upload(Path(read_result(folder)["video"]), meta, channel, progress)
         except Exception:
-            _book(channel, when, keep=False)
+            _book(channel, when, vertical, keep=False)
             raise
         record(folder, id=video_id, url=f"https://youtu.be/{video_id}", studio=f"https://studio.youtube.com/video/{video_id}/edit",
-                visibilidade=visibility, agendado=publish_at, hd=hd, conta=owner.get("nome", ""), erro="",
+                visibilidade=visibility, agendado=publish_at, hd=hd, motivo=why, conta=owner.get("nome", ""), erro="",
                 capa="esperando" if cover else "")
         if cover and vertical:  # a capa do Short só entra depois que o YouTube processa: espera por fora
             threading.Thread(target=_cover_later, args=(folder, video_id, cover, channel), daemon=True).start()
@@ -447,3 +552,5 @@ def _cover_later(folder: Path, video_id: str, cover: Path, channel: str, tries: 
 def note_failure(folder: Path, error: Exception) -> None:
     """Falhou sozinho: o vídeo continua pronto no PC e a tela mostra o motivo, com o botão para tentar de novo."""
     record(folder, erro=str(error) or error.__class__.__name__)
+    from .log import problem
+    problem("youtube.publicar sozinho", error, pasta=folder.name)
