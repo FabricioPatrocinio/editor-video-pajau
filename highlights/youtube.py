@@ -22,7 +22,8 @@ AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 API = "https://www.googleapis.com/youtube/v3"
 UPLOAD = "https://www.googleapis.com/upload/youtube/v3"
-SCOPES = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"
+SCOPES = ("https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly "
+          "https://www.googleapis.com/auth/yt-analytics.readonly")  # o último: estatísticas, para aprender com o canal
 FILE = Path("data") / "youtube.json"
 CHUNK = 8 * 1024 * 1024  # múltiplo de 256 KB, como a API pede
 RETRIES, WAIT = 6, 2.0   # queda de internet no meio: espera 2, 4, 8… s e continua de onde parou
@@ -100,6 +101,12 @@ def account(channel: str) -> dict | None:
     return {"nome": found["nome"], "arroba": found.get("arroba", "")} if found and data["chave"] else None
 
 
+def reads_stats(channel: str) -> bool:
+    """A conta deste canal já deu a permissão de estatísticas? Contas conectadas antes dela precisam conectar de novo."""
+    found = _load()["contas"].get(options(channel)["conta"]) or {}
+    return "yt-analytics" in found.get("escopo", "")
+
+
 def publishes_alone(channel: str) -> bool:
     return bool(options(channel)["sozinho"] and account(channel))
 
@@ -163,7 +170,7 @@ def finish_login(code: str, state: str, handle: str = "", client: httpx.Client |
     with _LOCK:
         data = _load()
         data["contas"][items[0]["id"]] = {**data["contas"].get(items[0]["id"], {}), "nome": name, "arroba": at, "acesso": token["access_token"],
-                                          "renovar": token.get("refresh_token", ""),
+                                          "renovar": token.get("refresh_token", ""), "escopo": token.get("scope", ""),
                                           "vence": time.time() + int(token.get("expires_in", 3600)) - 60}
         _save(data)
         set_options(channel, conta=items[0]["id"])

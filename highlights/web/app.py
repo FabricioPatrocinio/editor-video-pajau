@@ -926,6 +926,64 @@ def youtube_hours(nome: str = Form(...), horarios: str = Form("")):
     return RedirectResponse(_done_url(nome), status_code=303)
 
 
+# ---------------- Aprendizado: o que o público mostrou ----------------
+
+def _published() -> list[Path]:
+    """As pastas dos cortes que já foram para o YouTube, do mais novo para o mais velho."""
+    found = [p.parent for p in list(logic.OUTPUT_DIR.glob("*/cortes/*/resultado.json")) + list(logic.OUTPUT_DIR.glob("*/resultado.json"))]
+    return sorted((f for f in found if youtube.sent(f)), key=lambda f: (f / "resultado.json").stat().st_mtime, reverse=True)
+
+
+def _chart(analysis: dict, width: int = 600, height: int = 90) -> dict:
+    """A curva de retenção em SVG, com faixas por trecho da edição e os pontos que o público reviu."""
+    duration = analysis.get("duracao") or 1
+    top = max([1.0] + [w for _, w in analysis.get("curva", [])])
+    x = lambda t: round(t / duration * width, 1)
+    y = lambda w: round(height - w / top * (height - 4), 1)
+    color = lambda s: "#f5c542" if s["tipo"] == "amostra" else "#777" if s["cutscene"] else \
+        {"lenta": "#a970ff", "zoom": "#4aa3ff"}.get(s["efeito"], "#2b2f3a")
+    return {"w": width, "h": height, "points": " ".join(f"{x(t)},{y(w)}" for t, w in analysis.get("curva", [])),
+            "bands": [{"x": x(s["de"]), "w": max(1.0, x(s["ate"]) - x(s["de"])), "cor": color(s),
+                       "dica": f"{s['rotulo'] or 'Trecho ' + str(s['indice'] + 1)} · {', '.join(s['marcas'])} · "
+                               f"sai {s['perda']:g}× a média"} for s in analysis.get("trechos", [])],
+            "dots": [{"x": x(r["em"]), "y": y(min(top, 1.0))} for r in analysis.get("revistos", [])]}
+
+
+@app.get("/aprendizado", response_class=HTMLResponse)
+def learning_page(request: Request):
+    from .. import learn
+    data, published = learn.load(), _published()
+    for video in data.get("videos", []):
+        video["grafico"] = _chart(video["analise"]) if video["analise"].get("pronto") else None
+        video["origem"] = [(learn.SOURCES.get(k, k.lower()), v) for k, v in list(video["analise"].get("origens", {}).items())[:3]]
+    missing = sorted({youtube.account(_cut_channel(f))["nome"] for f in published
+                      if youtube.account(_cut_channel(f)) and not youtube.reads_stats(_cut_channel(f))})
+    return page(request, "aprendizado.html", data=data, published=len(published), missing=missing,
+                notice=_NOTICE.pop("aprendizado", ""), when=_day_hour_ts(data.get("lido_em")))
+
+
+def _day_hour_ts(stamp: float | None) -> str:
+    from datetime import datetime
+    return _day_hour(datetime.fromtimestamp(stamp).astimezone().isoformat()) if stamp else ""
+
+
+@app.post("/aprendizado/ler", dependencies=[Depends(same_site)])
+def learning_read():
+    from .. import learn
+    folders = _published()
+
+    def work(job: jobs.Job) -> str:
+        try:
+            learn.gather(folders, _cut_channel, load_review, kept_items,
+                         lambda done, total, text: job.report(done / max(1, total), f"Vídeo {done + 1} de {total} · {text[:50]}"))
+        except Exception as error:
+            problem("aprendizado", error)
+            _NOTICE["aprendizado"] = str(error)
+        return "/aprendizado"
+
+    return RedirectResponse(f"/progresso/{jobs.start('Lendo os números do canal', jobs.LEARN_STEPS, work)}", status_code=303)
+
+
 # ---------------- TikTok (rascunho na caixa de entrada) ----------------
 
 @app.post("/tiktok/chave", dependencies=[Depends(same_site)])
