@@ -1,0 +1,79 @@
+# Como o Pajau funciona
+
+O Pajau transforma uma gravação longa num vídeo de melhores momentos ou em Shorts. A IA **olha e escolhe**; o seu PC **mede, corta e monta**. Assim a IA nunca precisa assistir ao vídeo inteiro, o que deixa tudo rápido e barato.
+
+```mermaid
+flowchart LR
+    A[📝 Pedido] --> B[🗺️ Mapa da live]
+    B --> C[📏 Medições no PC]
+    C --> D[🎬 Plano e montagem]
+    D --> E[👀 Conferir]
+    E --> F[⚙️ Gerar vídeo]
+    F --> G[🚀 Publicar]
+    G --> H[📈 Aprender]
+    H -. lições .-> D
+```
+
+## O caminho de um vídeo
+
+### 1. Pedido
+Você escolhe a gravação e escreve o que quer, do seu jeito. A IA transforma o texto numa ficha: formato (horizontal ou Short), duração, o que mostrar, o que evitar (golpes sofridos, mortes, cutscenes) e se quer câmera lenta.
+
+### 2. Mapa da live
+O PC tira uma foto pequena a cada 4 a 20 segundos da gravação inteira, junta em folhas e a IA olha essas folhas uma vez só. O resultado é um índice da live: o que acontece em cada parte. Na próxima vez que você pedir algo da mesma live, a IA usa o índice e não olha as fotos de novo.
+
+### 3. Medições no PC
+Sem IA, o Pajau mede o que dá para medir com precisão:
+- **Fala:** transcreve o áudio, para legenda e para entender o contexto.
+- **Barra de vida:** acha a barra do jogador e marca cada golpe sofrido e cada morte.
+- **Telas pretas e imagem parada:** marca o que é carregamento ou tempo morto.
+
+O que o pedido proíbe vira intervalo proibido: a IA é avisada antes, e o que ainda sobrar é cortado à força.
+
+### 4. Plano e montagem
+- A IA escolhe os trechos e a ordem, dentro da duração pedida.
+- **Diretor:** a IA assiste à montagem em fotos, dá nota a cada cena e marca o golpe mais bonito.
+- **Fiscal:** confere quadro a quadro a abertura, o final e o que foi proibido.
+- O PC então deixa as lutas correrem sem picotar, limita as cutscenes ao encontro com o boss e à vitória, e põe câmera lenta e zoom nos golpes mais fortes. Se o começo for fraco, abre com uma prévia do melhor momento.
+
+### 5. Conferir
+Você vê os trechos, troca por uma reserva, ajusta o começo e o fim, muda efeito ou transição. O vídeo só é gerado quando você clica em **Gerar**. Com **Publicar sozinho** ligado, ele já vai para o YouTube logo depois.
+
+### 6. Gerar vídeo
+O FFmpeg corta e monta tudo em **1440p a 60 fps** (Short em 1440×2560). No Short, o recorte vertical acompanha a ação, e a legenda e o gancho entram por cima. A IA sugere títulos, descrição, hashtags e 3 capas, que você pode trocar na hora.
+
+### 7. Publicar
+- **YouTube:** envia com título, descrição e capa. Escolhe o horário respeitando o ritmo do canal (Shorts com 3 h de folga, vídeos longos com 20 h) e estreia só quando o HD já está pronto.
+- **TikTok:** o Short chega como rascunho na caixa de entrada do app.
+
+### 8. Aprender
+Na tela **📈 Aprendizado**, o Pajau lê a curva de retenção de cada vídeo publicado e cruza com a edição: em que trecho o público sai, onde volta para rever, se câmera lenta ou cutscene seguram ou espantam. Só vira lição o que se repete em 3 vídeos ou mais.
+
+## O que usa IA e o que roda no PC
+
+| Roda no PC (de graça) | Usa IA |
+|---|---|
+| Fotos do mapa, transcrição, barra de vida, telas pretas | Entender o pedido |
+| Cortes, efeitos, transições, recorte vertical, legenda | Ler o mapa da live |
+| Capas (montagem), envio ao YouTube e ao TikTok | Escolher trechos, diretor e fiscal |
+| Retenção × edição | Títulos, descrição e ideias de capa |
+
+A IA pode ser a sua assinatura do Claude (sem custo extra) ou uma chave de API (Claude ou OpenAI). O selo no alto da tela mostra o quanto foi usado.
+
+## Onde ficam as coisas
+
+- **`output/`**: uma pasta por gravação analisada, com o mapa, as medições e uma pasta por corte em `cortes/` (plano, vídeo final, capas, números do YouTube).
+- **`data/`**: o que é seu e não vai para o GitHub: chaves e acessos do YouTube e do TikTok, canais, histórico de pedidos e o registro de erros em `data/logs/erros.jsonl`.
+
+## Para quem vai mexer no código
+
+| Pasta | O que tem |
+|---|---|
+| `highlights/pipeline.py` | O caminho inteiro, do mapa ao vídeo |
+| `highlights/ai/` | Tudo que conversa com a IA: pedido, plano, diretor, fiscal, capas |
+| `highlights/analysis/` | Medições no PC: fala, barra de vida, telas pretas, cenas |
+| `highlights/montage.py` | Como os trechos viram uma montagem que corre |
+| `highlights/export/` | FFmpeg: cortes, efeitos, transições, Short vertical, capas |
+| `highlights/youtube.py`, `tiktok.py`, `learn.py` | Publicar e aprender com o canal |
+| `highlights/web/` | As telas (FastAPI + htmx) |
+| `tests/` | Testes: `.venv/bin/python -m pytest -q` |
