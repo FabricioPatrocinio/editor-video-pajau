@@ -189,6 +189,9 @@ def _game_crop(width: int, height: int, aspect: float, focus: float, track=None,
     """Recorte da altura toda no formato pedido, centrado na ação. Com `camera`, desvia dela (já aparece em cima),
     desde que o centro da tela, onde fica a mira ou o personagem, continue no recorte."""
     crop_w = min(width, _even(height * aspect))
+    if track and len(track[0]) == 4:  # câmera inteligente (export/framing.py): segue jogador e alvo, com zoom
+        from .framing import crop_filter
+        return crop_filter(track, crop_w, height)
     limits = None
     if camera:
         left, right = int(camera["x"] * width), int((camera["x"] + camera["w"]) * width) + 1

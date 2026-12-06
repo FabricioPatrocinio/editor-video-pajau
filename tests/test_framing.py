@@ -1,0 +1,65 @@
+"""Câmera inteligente do Short e legenda sem palavras inventadas."""
+import subprocess
+from types import SimpleNamespace
+
+from highlights.ai import framing as framing_ai
+from highlights.analysis import transcribe
+from highlights.export import framing
+from highlights.export.shorts import DEFAULTS, vertical_graph
+
+box = lambda x, y, w=0.06, h=0.2: {"x": x - w / 2, "y": y - h / 2, "w": w, "h": h}
+
+
+def test_segue_jogador_e_alvo_sem_tremer():
+    shaky = [{"t": t * 1.5, "jogador": box(0.40 + 0.01 * (t % 2), 0.6), "alvo": box(0.50, 0.5, 0.15, 0.3)} for t in range(6)]
+    assert len({k[1] for k in framing.path(shaky, 0.42)}) == 1  # oscilação pequena: a câmera fica parada
+    moved = shaky[:3] + [{"t": t * 1.5, "jogador": box(0.70, 0.6), "alvo": box(0.80, 0.5, 0.15, 0.3)} for t in range(3, 6)]
+    keys = framing.path(moved, 0.42)
+    assert keys[0][1] < 0.5 and keys[-1][1] > 0.7 and all(1.0 <= k[3] <= framing.MAX_ZOOM for k in keys)
+
+
+def test_longe_demais_fica_o_jogador_inteiro_e_sem_jogador_volta_ao_de_sempre():
+    far = {"t": 0, "jogador": box(0.2, 0.6), "alvo": box(0.9, 0.5, 0.15, 0.3)}
+    x, _, zoom = framing._target(far, 0.42)
+    assert zoom == 1.0 and x - 0.21 <= 0.2 - 0.03 and x > 0.2  # o jogador cabe e o recorte puxa para o alvo
+    assert framing.path([{"t": t, "jogador": None, "alvo": None} for t in range(4)], 0.42) is None
+
+
+def test_filtro_da_camera_inteligente_roda_no_ffmpeg(tmp_path):
+    keys = [(0.0, 0.3, 0.5, 1.0), (1.0, 0.6, 0.55, 1.2), (2.0, 0.6, 0.55, 1.2)]
+    graph = vertical_graph(640, 360, {**DEFAULTS, "zoom": 85}, 0.5, keys)
+    assert "eval=frame" in graph
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=10", "-t", "2.5",
+                    "-filter_complex", graph, "-map", "[v]", str(tmp_path / "s.mp4")], check=True)
+
+
+def test_ia_marca_uma_vez_e_guarda(tmp_path, monkeypatch):
+    video = tmp_path / "v.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=5", "-t", "4",
+                    str(video)], check=True)
+    calls = []
+
+    class Provider:
+        def generate_plan(self, system, parts, schema, hint):
+            calls.append(parts)
+            return {"trechos": [{"trecho": 1, "fotos": [{"t": 0.3, "jogador": box(0.4, 0.5), "alvo": {"x": 0, "y": 0, "w": 0, "h": 0}},
+                                                        {"t": 99, "jogador": box(0.4, 0.5), "alvo": box(0.6, 0.5)}]}]}, \
+                SimpleNamespace(text="uso")
+    monkeypatch.setattr(framing_ai, "get_provider", lambda settings: Provider())
+    monkeypatch.setattr(framing_ai.usage_ledger, "ensure_budget", lambda limit: None)
+    monkeypatch.setattr(framing_ai.usage_ledger, "record", lambda usage: None)
+    marks, used = framing_ai.mark(video, [(0.0, 3.0)], tmp_path)
+    assert used == "uso" and len(marks["0.00-3.00"]) == 1 and marks["0.00-3.00"][0]["alvo"] is None  # t=99 fora do trecho
+    assert framing_ai.mark(video, [(0.0, 3.0)], tmp_path) == (marks, "") and len(calls) == 1
+
+
+def test_legenda_tira_frase_inventada_e_junta_hifen(monkeypatch):
+    word = lambda text, p, at=0.0: SimpleNamespace(word=text, probability=p, start=at, end=at + 0.3)
+    segments = [SimpleNamespace(text="Vinga-se!", avg_logprob=-0.3, words=[word(" Vinga", 0.9), word("-se!", 0.9, 0.3)]),
+                SimpleNamespace(text="Dos ovos.", avg_logprob=-0.7, words=[word(" Dos", 0.2), word(" ovos.", 0.8)]),
+                SimpleNamespace(text="Tchau!", avg_logprob=-1.04, words=[word(" Tchau!", 0.9)])]
+    model = SimpleNamespace(transcribe=lambda samples, **options: (iter(segments), None))
+    monkeypatch.setattr(transcribe, "_load_model", lambda size=None: model)
+    monkeypatch.setattr(transcribe.subprocess if hasattr(transcribe, "subprocess") else __import__("subprocess"), "run",
+                        lambda *a, **k: SimpleNamespace(stdout=b"\x01\x00" * 1600))
+    assert [w[2] for w in transcribe.transcribe_words("x.mp4", 0, 1)] == ["Vinga-se!"]

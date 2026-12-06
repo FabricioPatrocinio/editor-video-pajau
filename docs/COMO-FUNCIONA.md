@@ -40,7 +40,7 @@ O que o pedido proíbe vira intervalo proibido: a IA é avisada antes, e o que a
 Você vê os trechos, troca por uma reserva, ajusta o começo e o fim, muda efeito ou transição. O vídeo só é gerado quando você clica em **Gerar**. Com **Publicar sozinho** ligado, ele já vai para o YouTube logo depois.
 
 ### 6. Gerar vídeo
-O FFmpeg corta e monta tudo em **1440p a 60 fps** (Short em 1440×2560). No Short, o recorte vertical acompanha a ação, e a legenda e o gancho entram por cima. A IA sugere títulos, descrição, hashtags e 3 capas, que você pode trocar na hora.
+O FFmpeg corta e monta tudo em **1440p a 60 fps** (Short em 1440×2560). No Short, o recorte vertical segue a ação (em teste: a IA marca o jogador e o alvo e o PC aproxima com suavidade, ligado com `PAJAU_ENQUADRAR=1`). A legenda usa um modelo de fala maior e só mostra o que ouviu com segurança. O gancho entra por cima. A IA sugere títulos, descrição, hashtags e 3 capas, que você pode trocar na hora.
 
 ### 7. Publicar
 - **YouTube:** envia com título, descrição e capa. Escolhe o horário respeitando o ritmo do canal (Shorts com 3 h de folga, vídeos longos com 20 h) e estreia só quando o HD já está pronto.

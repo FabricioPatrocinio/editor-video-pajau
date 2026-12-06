@@ -14,25 +14,37 @@ import numpy as np
 
 from ..ai.config import env_flag
 
-_MODEL = None
 
 
 def transcription_enabled() -> bool:
     return env_flag("PAJAU_TRANSCRIBE", False)
 
 
-def _load_model():
-    global _MODEL
-    if _MODEL is None:
+_MODELS: dict[str, object] = {}
+# A legenda é pouca fala (um Short) e aparece na tela: vale o modelo maior, que erra bem menos com música e golpes por trás.
+SUBTITLE_MODEL = "large-v3-turbo"
+
+
+def _load_model(size: str | None = None):
+    size = size or os.getenv("PAJAU_WHISPER_MODEL", "small").strip() or "small"
+    if size not in _MODELS:
         try:
             from faster_whisper import WhisperModel
         except ImportError as error:
             raise RuntimeError(
                 "PAJAU_TRANSCRIBE=true exige o pacote faster-whisper: pip install faster-whisper"
             ) from error
-        size = os.getenv("PAJAU_WHISPER_MODEL", "small").strip() or "small"
-        _MODEL = WhisperModel(size, device="cpu", compute_type="int8")
-    return _MODEL
+        _MODELS[size] = WhisperModel(size, device="cpu", compute_type="int8")
+    return _MODELS[size]
+
+
+def _sure(segment) -> bool:
+    """Frase que o Whisper ouviu com segurança. As inventadas sobre música e golpes ("Tchau!", "Os Os Os", "Dos ovos")
+    vêm com palavras de baixa confiança."""
+    words = segment.words or []
+    if not words or segment.avg_logprob < -1.0:
+        return False
+    return sum(w.probability for w in words) / len(words) >= 0.55
 
 
 def _read_window(wav_path: Path, start: float, end: float) -> np.ndarray:
@@ -97,14 +109,18 @@ def transcribe_words(video: str | Path, start: float, end: float) -> list[tuple[
     if samples.size == 0:
         return []
     language = os.getenv("PAJAU_WHISPER_LANGUAGE", "pt").strip() or None
-    segments, _ = _load_model().transcribe(samples, language=language, vad_filter=True, beam_size=1,
-                                           word_timestamps=True)
+    model = _load_model(os.getenv("PAJAU_LEGENDA_MODELO", SUBTITLE_MODEL).strip() or SUBTITLE_MODEL)
+    segments, _ = model.transcribe(samples, language=language, vad_filter=True, beam_size=5, word_timestamps=True,
+                                   condition_on_previous_text=False,  # sem isso, um erro puxa o outro ("Os Os Os")
+                                   temperature=0.0)  # sem chute: na dúvida o Whisper sorteia frases ("A cidade no Brasil")
     words = []
     for segment in segments:
-        if _is_hallucination(segment.text):
+        if _is_hallucination(segment.text) or not _sure(segment):
             continue
         for word in segment.words or []:
             text = word.word.strip()
-            if text:
+            if text.startswith("-") and words:  # "Vinga" + "-se" é uma palavra só
+                words[-1] = (words[-1][0], float(word.end), words[-1][2] + text)
+            elif text:
                 words.append((float(word.start), float(word.end), text))
     return words

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block content %}
+<h4 class="fw-bold mb-1">🎞️ Seus vídeos</h4>
+<small class="muted d-block mb-3">Tudo que o Pajau já montou, do mais novo ao mais velho. Abra um para baixar o vídeo e a capa ou publicar.</small>
+{% if not cards %}<p class="muted">Quando você gerar um vídeo, ele aparece aqui.</p>{% endif %}
+<div class="row g-3">
+  {% for c in cards %}
+  <div class="col-6 col-md-4 col-lg-3">
+    <div class="pj-card h-100 d-flex flex-column gap-2">
+      <a href="/pronto/{{ c.name }}">
+        {% if c.cover %}<img src="{{ c.cover }}" alt="Capa" class="w-100 rounded" style="aspect-ratio: {{ '9/16' if c.short else '16/9' }}; object-fit: cover">{% endif %}
+      </a>
+      <a class="link fw-bold small" href="/pronto/{{ c.name }}">{{ "📱" if c.short else "🎬" }} {{ c.title }}</a>
+      <small class="muted">{{ c.when }}
+        {% if c.youtube %} · <a class="link" href="{{ c.youtube }}" target="_blank" rel="noopener">YouTube ↗</a>{% else %} · não publicado{% endif %}
+        {% if c.gone %} · 🧹 vídeo apagado{% endif %}</small>
+      {% if c.short %}
+      <form method="post" action="/videos/{{ c.name }}/tiktok" class="m-0 mt-auto">
+        <button class="btn btn-sm {{ 'btn-pj' if c.tiktok else 'btn-outline-secondary' }} w-100">{{ "✅ Já está no TikTok" if c.tiktok else "Marcar: já postei no TikTok" }}</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}
