@@ -744,6 +744,7 @@ def done_page(request: Request, name: str):
     context = {**_covers_context(folder), "asked": asked_text(folder), "aspect": review.get("aspect", "16:9")}
     pub = publication_parts(review.get("publication") or {}, items, review.get("aspect", "16:9"))
     return page(request, "pronto.html", step=3, video_url=file_url(folder, result["video"]),
+                video_gone=not Path(result["video"]).exists(),
                 video_name=Path(result["video"]).name, notes=result.get("notes", []), pub=pub, yt=_youtube_context(folder, pub),
                 tt=_tiktok_context(folder, pub),
                 **context)
@@ -982,6 +983,65 @@ def learning_read():
         return "/aprendizado"
 
     return RedirectResponse(f"/progresso/{jobs.start('Lendo os números do canal', jobs.LEARN_STEPS, work)}", status_code=303)
+
+
+# ---------------- Meus vídeos: tudo que já foi montado ----------------
+
+@app.get("/videos", response_class=HTMLResponse)
+def videos_page(request: Request):
+    found = [p.parent for p in list(logic.OUTPUT_DIR.glob("*/cortes/*/resultado.json")) + list(logic.OUTPUT_DIR.glob("*/resultado.json"))]
+    cards = []
+    for folder in sorted(found, key=lambda f: (f / "resultado.json").stat().st_mtime, reverse=True):
+        try:
+            review, result = load_review(folder), youtube.read_result(folder)
+        except (OSError, ValueError):
+            continue
+        covers = _covers_context(folder)
+        sent = youtube.sent(folder) or {}
+        titles = (review.get("publication") or {}).get("titles") or []
+        cards.append({"name": web_name(folder), "title": sent.get("titulo") or (titles[0] if titles else web_name(folder)),
+                      "short": review.get("aspect") == "9:16", "when": _day_hour_ts((folder / "resultado.json").stat().st_mtime),
+                      "cover": covers["covers"][covers["selected"] - 1]["url"] if covers["covers"] else "",
+                      "youtube": sent.get("url") or (f"https://youtu.be/{sent['id']}" if sent.get("id") else ""),
+                      "tiktok": bool(tiktok.sent(folder) or (result.get("youtube") or {}).get("tiktok_manual")),
+                      "gone": not Path(result.get("video") or "").exists()})
+    return page(request, "videos.html", cards=cards)
+
+
+@app.post("/videos/{name}/tiktok", dependencies=[Depends(same_site)])
+def video_tiktok_mark(name: str):
+    """"Já postei no TikTok" (à mão): a limpeza passa a poder apagar este Short."""
+    folder = folder_of(name)
+    youtube.record(folder, tiktok_manual=not (youtube.read_result(folder).get("youtube") or {}).get("tiktok_manual"))
+    return RedirectResponse("/videos", status_code=303)
+
+
+# ---------------- Liberar espaço ----------------
+
+def _busy() -> bool:
+    return any(not job.done and not job.error for job in jobs.JOBS.values())
+
+
+@app.get("/espaco", response_class=HTMLResponse)
+def space_page(request: Request):
+    from .. import cleanup
+    found = cleanup.plan(logic.OUTPUT_DIR)
+    names = [str(v.relative_to(logic.OUTPUT_DIR)) for v in found["videos"]]
+    return page(request, "espaco.html", cache=cleanup.gigas(found["cache"]), videos=names,
+                videos_size=cleanup.gigas(found["total"] - found["cache"]), total=cleanup.gigas(found["total"]),
+                total_bytes=found["total"], busy=_busy(), notice=_NOTICE.pop("espaco", ""))
+
+
+@app.post("/espaco/limpar", dependencies=[Depends(same_site)])
+def space_clean():
+    from .. import cleanup
+    if not _busy():
+        try:
+            _NOTICE["espaco"] = f"✅ {cleanup.gigas(cleanup.run(logic.OUTPUT_DIR))} liberados."
+        except OSError as error:
+            problem("espaco", error)
+            _NOTICE["espaco"] = f"⚠️ Não consegui apagar tudo: {error}"
+    return RedirectResponse("/espaco", status_code=303)
 
 
 # ---------------- TikTok (rascunho na caixa de entrada) ----------------

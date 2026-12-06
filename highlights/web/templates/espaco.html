@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block content %}
+<h4 class="fw-bold mb-1">🧹 Liberar espaço</h4>
+<small class="muted d-block mb-3">Apaga só o que dá para refazer ou que já foi publicado. Sua gravação original nunca é apagada.</small>
+{% if notice %}<div class="alert alert-info py-2" role="alert">{{ notice }}</div>{% endif %}
+<div class="pj-card mb-3">
+  <ul class="mb-2">
+    <li>Arquivos de análise (cache): <b>{{ cache }}</b>. São refeitos quando precisar.</li>
+    <li>Vídeos prontos já publicados e versões antigas: <b>{{ videos|length }}</b> ({{ videos_size }}).</li>
+  </ul>
+  {% if videos %}
+  <details class="small muted mb-2"><summary>Ver os vídeos</summary>
+    <ul class="mb-0">{% for v in videos %}<li>{{ v }}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+  <small class="muted d-block mb-3">Trechos, capas e números do canal ficam: são pequenos e a tela 📈 Aprendizado usa.
+    Short só sai depois de ir também para o TikTok: se você posta à mão, marque <b>já postei no TikTok</b> em <a class="link" href="/videos">🎞️ Vídeos</a>.</small>
+  <form method="post" action="/espaco/limpar" class="m-0"
+        onsubmit="if (!confirm('Apagar {{ total }}?')) return false; this.querySelector('button').disabled = true">
+    <button class="btn btn-pj" {% if not total_bytes or busy %}disabled{% endif %}>Liberar {{ total }}</button>
+  </form>
+  {% if busy %}<small class="text-warning d-block mt-2">Espere terminar o que está sendo feito agora.</small>{% endif %}
+</div>
+{% endblock %}

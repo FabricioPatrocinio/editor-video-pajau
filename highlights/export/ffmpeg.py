@@ -14,6 +14,38 @@ def _ffmpeg() -> str:
     return binary
 
 
+def _smart_marks(video: Path, cuts: list[Cut], folder: Path, shorts: dict, notes: list[str] | None) -> dict:
+    """Câmera inteligente (ai/framing.py): a IA marca jogador e alvo. Desligada, ou se falhar, fica o enquadramento de sempre."""
+    from ..ai.config import env_flag
+    # Em teste: liga com PAJAU_ENQUADRAR=1.
+    if not (shorts["follow"] and shorts["layout"] == "jogo" and env_flag("PAJAU_ENQUADRAR", False)):
+        return {}
+    try:
+        from ..ai.framing import mark
+        marks, used = mark(video, [(c.start, c.end) for c in cuts], folder)
+        if used and notes is not None:
+            notes.append(f"Câmera inteligente: {used}")
+        return marks
+    except Exception as error:
+        from ..log import problem
+        problem("shorts.enquadrar", error, pasta=str(folder))
+        if notes is not None:
+            notes.append("⚠️ A câmera inteligente falhou: o Short usou o enquadramento de sempre.")
+        return {}
+
+
+def _smart_path(smart: dict, cut: Cut, width: int, height: int, shorts: dict):
+    """O caminho da câmera para este trecho, ou None (aí segue o movimento, como antes)."""
+    from ..ai.framing import key
+    from .framing import path
+    from .shorts import _even, game_box
+    marks = smart.get(key(cut.start, cut.end))
+    if not marks:
+        return None
+    aspect, _ = game_box(width, height, float(shorts["zoom"]))
+    return path(marks, min(width, _even(height * aspect)) / width)
+
+
 def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspect: str = "16:9", mode: str = "precise",
                 focuses: list[float] | None = None, shorts: dict | None = None, notes: list[str] | None = None,
                 progress=None, hook: str = "", fade_out: float = 0.0, looks: list[dict] | None = None, draft: bool = False) -> list[Path]:
@@ -36,6 +68,9 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
     width, height = video_size(video) if mode != "fast" else (0, 0)
     rate, has_audio = effects.source_info(video) if mode != "fast" else ("30", True)
     want_subtitles = vertical and mode != "fast" and bool(shorts.get("subtitles"))
+    if vertical and mode != "fast" and progress:
+        progress(0, len(cuts), "Câmera inteligente")
+    smart = _smart_marks(video, cuts, output_dir.parent, shorts, notes) if vertical and mode != "fast" else {}
     paths: list[Path] = []
 
     for index, cut in enumerate(cuts, 1):
@@ -58,7 +93,7 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
             if shorts["follow"]:
                 if progress:
                     progress(index - 1, len(cuts), "Seguindo a ação")
-                track = track_action(video, cut.start, cut.end, focus)
+                track = _smart_path(smart, cut, width, height, shorts) or track_action(video, cut.start, cut.end, focus)
             graph = vertical_graph(width, height, shorts, focus, track, camera_timeline(video, cut.start, cut.end, shorts))
             if shorts.get("punch"):
                 punch = punch_filter([p for p in reaction_peaks(video, cut.start, cut.end)

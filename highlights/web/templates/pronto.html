@@ -4,8 +4,12 @@
 {% include "_asked.html" %}
 <div class="row g-4">
   <div class="col-lg-6">
+    {% if video_gone %}
+    <div class="pj-card mb-3"><small class="muted">🧹 O vídeo pronto foi apagado para liberar espaço, depois de publicado. O resto do corte continua aqui.</small></div>
+    {% else %}
     <div class="player result {% if aspect == '9:16' %}vertical{% endif %} mb-3"><video src="{{ video_url }}" controls playsinline></video></div>
     <a class="btn btn-pj w-100" href="{{ video_url }}" download="{{ video_name }}">⬇ Baixar vídeo</a>
+    {% endif %}
     <div class="pj-card mt-4">
       {% if pub.titles %}
       <div class="label">Títulos sugeridos</div>

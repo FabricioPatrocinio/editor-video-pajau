@@ -66,6 +66,13 @@ O caminho de um vídeo, do pedido ao YouTube, em uma página: **[docs/COMO-FUNCI
 
 O selo no alto da tela mostra quanto você já usou.
 
+## Seus vídeos e espaço no disco
+
+- **🎞️ Vídeos** (no alto da tela): tudo que já foi montado. Abra um para baixar o vídeo e a capa.
+- **🧹 Espaço**: apaga o cache e os vídeos prontos já publicados. Trechos, capas e números ficam. Short só sai depois de ir também para o TikTok: se você posta à mão, marque **já postei no TikTok** em 🎞️ Vídeos.
+
+Sua gravação original nunca é apagada nem alterada pelo Pajau.
+
 ## Deu problema?
 
 Rode o `instalar.bat` de novo. Se continuar, abra uma [issue](../../issues) contando o que apareceu.
