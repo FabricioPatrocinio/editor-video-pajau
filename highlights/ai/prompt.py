@@ -98,7 +98,9 @@ Publicação (campo "publication"), para o vídeo montado, em português do Bras
   instrução de corte, e a montagem esconde os golpes. Aí prenda com o que é verdade: o boss, a virada, o golpe, a reação.
 - "titles": 3 opções diferentes de título, verdadeiras ao que acontece no vídeo, sem mentir nem exagerar
   além do que aparece. Inclua o nome do jogo. Vídeo 16:9: até 70 caracteres. Short 9:16: até 45
-  caracteres, direto ao momento.
+  caracteres, direto ao momento. Vídeo 16:9: se a gravação conta uma história de verdade (quantas tentativas até
+  vencer, revanche, a derrota antes da vitória), conte essa história em pelo menos um título, com o número só se você
+  o viu nos dados. No canal, títulos assim seguram mais que só o nome da luta.
 - "description": 2 a 4 frases. A primeira linha prende quem lê (aparece antes do "mais"). Fale do que
   acontece no vídeo e convide a comentar ou acompanhar as lives. Não escreva capítulos nem horários,
   eles são gerados à parte.

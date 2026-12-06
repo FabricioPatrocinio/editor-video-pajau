@@ -12,6 +12,8 @@ def test_camera_no_canto_certo():
     assert camera_rect(1920, 1080, "inferior direito", 25) == (1440, 810, 480, 270)
     assert camera_rect(1920, 1080, "superior esquerdo", 25) == (0, 0, 480, 270)
     assert "vstack" not in vertical_graph(1920, 1080, {"layout": "camera"}, 0.5)  # sem câmera: a cena inteira
+    same = {"zoom": 85}  # e com o zoom que a pessoa escolheu, não o da cena inteira
+    assert vertical_graph(1920, 1080, {"layout": "camera", **same}, 0.5) == vertical_graph(1920, 1080, {"layout": "jogo", **same}, 0.5)
 
 
 def test_legenda_quebra_na_pontuacao_e_em_blocos_curtos():

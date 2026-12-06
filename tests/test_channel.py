@@ -84,3 +84,16 @@ def test_meu_estilo_que_era_a_descricao_do_canal_muda_de_lugar():
     save_style_text("Cortes secos")  # com canal cadastrado, "Meu estilo" fica onde está
     client.post("/canais", data={"canal_quem": "Outro", "canal_sobre": "Cortes secos"})
     assert load_style()["estilo"] == "Cortes secos"
+
+
+def test_o_video_que_se_destacou_vira_exemplo_e_a_live_inteira_nao_entra():
+    from highlights.channel import channel_prompt
+    post = lambda title, per_day, seconds: {"titulo": title, "por_dia": per_day, "dias": 1, "segundos": seconds,
+                                            "likes": 0, "comentarios": 0}
+    channel = {"nome": "Canal", "inscritos": 0, "sobre": "", "videos": [], "shorts": [],
+               "desempenho": [post("Caiu na 21ª tentativa", 28, 391), post("Revanche", 10, 370),
+                              post("Boss Fight #1", 2, 700), post("AO VIVO", 90, 9000)]}
+    text = channel_prompt(channel, "16:9")
+    assert '"Caiu na 21ª tentativa" foi bem melhor' in text and "AO VIVO" not in text
+    channel["desempenho"][1]["por_dia"] = 20
+    assert "bem melhor" not in channel_prompt(channel, "16:9")

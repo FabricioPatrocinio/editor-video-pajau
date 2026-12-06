@@ -191,6 +191,17 @@ def _reference(regions: np.ndarray) -> np.ndarray | None:
     return np.median(regions[leader], axis=0) if leader.sum() >= 6 else None
 
 
+def _room_like(frames: np.ndarray, box: dict) -> bool:
+    """O quarto quase não muda, bem menos que o jogo em volta. Texto do jogo no canto (missão, nome da área) também
+    parece fixo, mas por trás das letras o jogo continua mexendo: quem marcou "câmera" sem ter webcam não ganha uma falsa."""
+    gray = frames.mean(axis=3)
+    change = np.median(np.abs(gray - np.median(gray, axis=0)), axis=0)
+    inside = np.zeros((H, W), bool)
+    x, y = int(round(box["x"] * W)), int(round(box["y"] * H))
+    inside[y:y + max(1, int(round(box["h"] * H))), x:x + max(1, int(round(box["w"] * W)))] = True
+    return float(np.median(change[inside])) <= max(1.5, 0.15 * float(np.median(change[~inside])))
+
+
 def find_cameras(frames: np.ndarray, times: np.ndarray) -> list[dict]:
     """Todas as posições em que a câmera aparece, a mais comum primeiro. Cada uma com fotos de referência do quarto
     (a luz muda numa live longa) e os segundos em que foi vista."""
@@ -205,7 +216,7 @@ def find_cameras(frames: np.ndarray, times: np.ndarray) -> list[dict]:
         if any((_alike(_cut(window, c), np.array(c["lugar"])) >= ALIKE).mean() >= 0.7 for c in cameras):
             continue  # a câmera já conhecida está aqui
         box = find_camera(window) or find_still_camera(window)
-        if not box:
+        if not box or not _room_like(window, box):
             continue
         known = next((c for c in cameras if _overlap(c, box) > 0.5), None)
         place = _reference(_cut(window, known or box))
@@ -242,7 +253,7 @@ def _cached(video: str | Path, name: str, make) -> list[dict]:
 
 def cameras_for(video: str | Path) -> list[dict]:
     """As câmeras desta gravação, guardadas em cache/camera para não analisar de novo."""
-    return _cached(video, "cameras-v3.json", lambda: find_cameras(*_frames(video)))
+    return _cached(video, "cameras-v4.json", lambda: find_cameras(*_frames(video)))
 
 
 def camera_at(video: str | Path, box: dict) -> list[dict]:
