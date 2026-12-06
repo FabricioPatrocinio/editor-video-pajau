@@ -1,0 +1,136 @@
+"""Aprender com o canal: linha do tempo da edição, curva de retenção e lições, com um YouTube de mentira."""
+import json
+import time
+from urllib.parse import parse_qs, urlparse
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from highlights import learn, youtube
+from highlights.pipeline import chapters
+from highlights.web import app as web
+from highlights.web import logic
+
+ITEMS = [dict(start=100, end=103, kind="amostra", chapter="a", transition="corte", effect="", impact=0, cinematic=""),
+         dict(start=10, end=30, kind="luta", chapter="b", transition="zoom", effect="lenta", impact=20, cinematic=""),
+         dict(start=40, end=50, kind="luta", chapter="c", transition="flash", effect="", impact=0, cinematic="vitoria")]
+
+
+def connect(scope=youtube.SCOPES):
+    youtube.save_key(json.dumps({"installed": {"client_id": "id", "client_secret": "s"}}))
+    data = youtube._load()
+    data["contas"]["UC1"] = {"nome": "Canal", "acesso": "a", "renovar": "r", "vence": time.time() + 999, "escopo": scope}
+    youtube._save(data)
+    youtube.set_options("", conta="UC1")
+
+
+def test_linha_do_tempo_bate_com_os_capitulos():
+    line = learn.timeline(ITEMS)
+    assert [s["de"] for s in line] == [round(t, 2) for t, _ in chapters(ITEMS)]
+    slow = line[1]
+    assert slow["ate"] - slow["de"] > 20  # a câmera lenta deixa o trecho mais longo
+    assert slow["de"] + 10 < slow["impacto"] < slow["de"] + 11  # o golpe cai 10 s depois do começo do trecho
+    assert line[2]["cutscene"] and line[2]["transicao"] == "flash" and line[0]["tipo"] == "amostra"
+
+
+def curve(drop_at=None, rewatch_at=None):
+    """Perde 0,5% por ponto; perde muito num trecho; sobe num ponto (gente revendo)."""
+    points, watch = [], 1.0
+    for n in range(1, 101):
+        ratio = n / 100
+        watch -= 0.005 + (0.03 if drop_at and drop_at[0] <= ratio <= drop_at[1] else 0)
+        if rewatch_at and abs(ratio - rewatch_at) < 0.005:
+            watch += 0.05
+        points.append([ratio, round(watch, 4), 0.6])
+    return points
+
+
+def test_analise_acha_onde_sai_e_onde_reve():
+    line = learn.timeline(ITEMS)
+    total = line[-1]["ate"]
+    performance = {"totais": {"views": 200, "engagedViews": 150}, "origens": {"SHORTS": 180},
+                   "retencao": curve(drop_at=(line[2]["de"] / total + 0.02, 1.0), rewatch_at=round(line[1]["impacto"] / total, 2))}
+    result = learn.analyze(performance, ITEMS, short=True)
+    assert result["pronto"] and result["escolheram"] == 0.75
+    by_index = {r["indice"]: r for r in result["trechos"]}
+    assert by_index[2]["perda"] > 1.5 > by_index[1]["perda"]  # a cutscene do fim é onde mais saem
+    assert result["revistos"] and result["revistos"][0]["trecho"] == 1 and result["revistos"][0]["no_golpe"]
+    assert learn.analyze({"retencao": []}, ITEMS, True)["pronto"] is False  # YouTube ainda sem a curva
+
+
+def test_licao_so_com_tres_videos_ou_mais():
+    line = learn.timeline(ITEMS)
+    total = line[-1]["ate"]
+    perf = {"totais": {"views": 100}, "retencao": curve(drop_at=(line[2]["de"] / total + 0.02, 1.0))}
+    video = lambda n: {"id": str(n), "short": True, "analise": learn.analyze(perf, ITEMS, True)}
+    two = learn.lessons([video(1), video(2)])
+    assert len(two) == 1 and "espere chegar a 3" in two[0]["texto"]
+    three = learn.lessons([video(1), video(2), video(3)])
+    cutscene = next(l for l in three if l.get("marca") == "cutscene")
+    assert "sai" in cutscene["texto"] and "mais" in cutscene["texto"] and cutscene["videos"] == 3
+
+
+def test_le_tres_relatorios_e_explica_permissao(tmp_path):
+    connect()
+    asked = []
+
+    def api(request):
+        query = {k: v[0] for k, v in parse_qs(urlparse(str(request.url)).query).items()}
+        asked.append(query)
+        assert query["filters"] == "video==abc" and query["ids"] == "channel==MINE"
+        if query.get("dimensions") == "elapsedVideoTimeRatio":
+            return httpx.Response(200, json={"columnHeaders": [{"name": "elapsedVideoTimeRatio"}, {"name": "audienceWatchRatio"},
+                                                               {"name": "relativeRetentionPerformance"}],
+                                             "rows": [[0.01, 1.0, 0.5], [0.02, 0.9, 0.5]]})
+        if query.get("dimensions") == "insightTrafficSourceType":
+            return httpx.Response(200, json={"columnHeaders": [{"name": "insightTrafficSourceType"}, {"name": "views"}],
+                                             "rows": [["SHORTS", 900], ["YT_SEARCH", 40]]})
+        return httpx.Response(200, json={"columnHeaders": [{"name": "views"}, {"name": "averageViewPercentage"}],
+                                         "rows": [[940, 81.5]]})
+
+    found = learn.fetch("abc", "", httpx.Client(transport=httpx.MockTransport(api)))
+    assert found["totais"] == {"views": 940, "averageViewPercentage": 81.5} and found["origens"]["SHORTS"] == 900
+    assert found["retencao"] == [[0.01, 1.0, 0.5], [0.02, 0.9, 0.5]] and len(asked) == 3
+    for status, text, message in ((403, "insufficientPermissions", "permissão nova"),
+                                  (403, "accessNotConfigured", "YouTube Analytics API")):
+        refuse = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(status, text=text)))
+        with pytest.raises(RuntimeError, match=message):
+            learn.fetch("abc", "", refuse)
+
+
+@pytest.fixture()
+def published(tmp_path, monkeypatch):
+    monkeypatch.setattr(logic, "OUTPUT_DIR", tmp_path / "output")
+    folder = tmp_path / "output" / "live"
+    folder.mkdir(parents=True)
+    (folder / "project.json").write_text(json.dumps({"video_path": "x.mp4"}))
+    (folder / "ia-plan.json").write_text(json.dumps({"approved": [{**i, "id": str(n), "accepted": True, "reason": "r",
+                                                                   "confidence": 1} for n, i in enumerate(ITEMS)]}))
+    review = logic.load_review(folder)
+    logic.save_review(folder, {**review, "aspect": "9:16"})
+    (folder / "resultado.json").write_text(json.dumps({"video": "x.mp4", "youtube": {"id": "abc", "titulo": "Meu Short",
+                                                                                     "url": "https://youtu.be/abc"}}))
+    return folder
+
+
+def test_tela_mostra_a_curva_e_pede_permissao(published, monkeypatch):
+    client = TestClient(web.app, follow_redirects=False)
+    connect(scope="https://www.googleapis.com/auth/youtube.upload")  # conectou antes da permissão nova
+    page = client.get("/aprendizado").text
+    assert "1 vídeo(s) publicados" in page and "falta a permissão de estatísticas" in page
+    connect()
+    line = learn.timeline(ITEMS)
+    monkeypatch.setattr(learn, "fetch", lambda video, channel, client=None: {
+        "lido_em": time.time(), "totais": {"views": 1234, "averageViewPercentage": 77.0, "likes": 5},
+        "origens": {"SHORTS": 1200}, "retencao": curve(rewatch_at=round(line[1]["impacto"] / line[-1]["ate"], 2))})
+    answer = client.post("/aprendizado/ler")
+    job = web.jobs.JOBS[answer.headers["location"].rsplit("/", 1)[-1]]
+    for _ in range(200):
+        if job.done or job.error:
+            break
+        time.sleep(0.02)
+    page = client.get("/aprendizado").text
+    assert "Meu Short" in page and "1.234 views" in page and "<polyline" in page and "feed de Shorts" in page
+    assert "reviram" in page and "falta a permissão" not in page
+    assert (published / learn.FILE).exists()  # guardado na pasta do corte: não lê de novo por 12 h

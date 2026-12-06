@@ -257,7 +257,9 @@ def vertical_graph(width: int, height: int, settings: dict, focus: float = 0.5, 
                 when = []
                 looks.append((box, when))
             when.append(f"gte(t,{start:.2f})*lt(t,{end:.2f})")
-        graphs = [_split_graph(width, height, settings, box, focus, track) if box else
+        if not any(box for box, _ in looks):  # "câmera" marcado sem webcam: o Short todo com o zoom de sempre
+            return vertical_graph(width, height, {**settings, "layout": "jogo"}, focus, track)
+        graphs =[_split_graph(width, height, settings, box, focus, track) if box else
                   vertical_graph(width, height, {**settings, "layout": "jogo", "zoom": GAP_ZOOM}, focus, track)
                   for box, _ in looks]
         if len(graphs) == 1:

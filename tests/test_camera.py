@@ -95,3 +95,14 @@ def test_percebe_quando_a_camera_some(tmp_path):
                            [(a, b, None if i is None else box) for a, b, i in parts])
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "2", "-t", "1", "-i", str(video), "-filter_complex", graph,
                     "-map", "[v]", "-frames:v", "2", str(tmp_path / "ok%d.jpg")], check=True)
+
+
+def test_texto_do_jogo_no_canto_nao_vira_camera():
+    """Quem deixa "câmera" marcado sem ter webcam: o texto da missão fica fixo, mas o jogo escuro mexe por trás."""
+    random = np.random.default_rng(3)
+    frames = _game(random, 40)
+    letters = random.uniform(0, 1, (36, 48)) > 0.7
+    corner = frames[:, 0:36, 0:48] * 0.35 + np.array([50, 30, 15])  # canto escuro e quente, ainda mexendo
+    corner[:, letters] = (215, 180, 120)                            # letras douradas paradas
+    frames[:, 0:36, 0:48] = corner
+    assert camera.find_cameras(frames, np.arange(40.0)) == []

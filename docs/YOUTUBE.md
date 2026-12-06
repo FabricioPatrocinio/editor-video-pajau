@@ -12,6 +12,8 @@ Você cria uma chave do Google **uma vez só**. É de graça e leva uns 10 minut
 
 Abra [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com) e clique em **Ativar**.
 
+Depois abra [YouTube Analytics API](https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com) e clique em **Ativar** também. É ela que deixa o Pajau aprender com os números do canal (tela **📈 Aprendizado**).
+
 ### 3. Prepare a tela de login
 
 1. Abra [Google Auth Platform](https://console.cloud.google.com/auth/overview) e clique em **Começar** (ou *Get started*).
@@ -52,6 +54,7 @@ Cada um conecta o **próprio canal no próprio PC**. Um não vê nem mexe no can
 - **Capa:** o canal precisa estar [verificado por telefone](https://www.youtube.com/verify). A do Short entra alguns minutos depois do vídeo.
 - **Limite:** até 100 envios por dia na chave. O canal também tem o limite dele.
 - **Música da biblioteca do Shorts** só entra pelo app do YouTube. Se quiser usar, baixe o vídeo e publique pelo celular.
+- **Conectou antes de dezembro de 2026?** Para a tela 📈 Aprendizado, ative a YouTube Analytics API (passo 2), clique em **sair** no painel do YouTube e conecte de novo.
 - **Para tirar o acesso:** clique em **sair** no Pajau e remova o `Pajau` em [myaccount.google.com/connections](https://myaccount.google.com/connections).
 
 A chave e o acesso ficam só no seu PC, em `data/youtube.json`.

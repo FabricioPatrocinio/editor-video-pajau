@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+  <div>
+    <h4 class="fw-bold mb-1">📈 O que o seu público mostra</h4>
+    <small class="muted">{{ published }} vídeo(s) publicados pelo Pajau{% if when %} · números lidos {{ when }}{% endif %}</small>
+  </div>
+  <form method="post" action="/aprendizado/ler" class="m-0" onsubmit="this.querySelector('button').disabled = true">
+    <button class="btn btn-pj" {% if not published %}disabled{% endif %}>Ler os números agora</button>
+  </form>
+</div>
+
+{% if notice %}<div class="alert alert-warning py-2" role="alert">⚠️ {{ notice }}</div>{% endif %}
+{% if missing %}<div class="alert alert-info py-2" role="alert">ℹ️ {{ missing|join(", ") }}: falta a permissão de estatísticas. Na tela <b>Pronto</b> de um vídeo, no painel do YouTube, clique em <b>sair</b> e conecte de novo, marcando tudo. Também ative a <b>YouTube Analytics API</b> no Google (docs/YOUTUBE.md, passo 2).</div>{% endif %}
+{% if not published %}<p class="muted">Quando o Pajau publicar vídeos no YouTube, os números deles aparecem aqui.</p>{% endif %}
+
+{% if data.licoes %}
+<div class="pj-card mb-4">
+  <div class="label">O que se repete</div>
+  {% for group in data.licoes|groupby("formato") %}
+  <div class="small fw-bold mt-2">{{ group.grouper|capitalize }}</div>
+  <ul class="mb-1">{% for l in group.list %}<li>{{ l.texto }}{% if l.forca %} <small class="muted">({{ l.videos }} vídeos)</small>{% endif %}</li>{% endfor %}</ul>
+  {% endfor %}
+  <small class="muted d-block mt-2">Com poucos vídeos isso é pista, não certeza. Só vira lição o que aparece em 3 vídeos ou mais.</small>
+</div>
+{% endif %}
+
+{% for v in data.videos or [] %}
+{% set a = v.analise %}
+<div class="pj-card mb-3">
+  <div class="d-flex justify-content-between gap-2">
+    <a class="link fw-bold" href="{{ v.url }}" target="_blank" rel="noopener">{{ "📱" if v.short else "🎬" }} {{ v.titulo or "Sem título" }} ↗</a>
+    <small class="muted text-nowrap">{{ "{:,}".format(a.totais.views|default(0)|int).replace(",", ".") }} views</small>
+  </div>
+  <small class="muted">
+    {% if a.totais.averageViewPercentage is defined %}assistem {{ a.totais.averageViewPercentage|round|int }}% em média · {% endif %}
+    {% if a.escolheram is not none and a.escolheram is defined %}{{ (a.escolheram * 100)|round|int }}% escolheram assistir · {% endif %}
+    {{ a.totais.likes|default(0)|int }} likes · {{ a.totais.subscribersGained|default(0)|int }} inscritos
+    {% if v.origem %} · vieram de {% for name, n in v.origem %}{{ name }} ({{ n }}){{ ", " if not loop.last }}{% endfor %}{% endif %}
+  </small>
+  {% if v.grafico %}
+  {% set g = v.grafico %}
+  <svg viewBox="0 0 {{ g.w }} {{ g.h }}" class="w-100 mt-2" style="height: 90px" preserveAspectRatio="none" role="img" aria-label="Curva de retenção">
+    {% for b in g.bands %}<rect x="{{ b.x }}" y="0" width="{{ b.w }}" height="{{ g.h }}" fill="{{ b.cor }}" opacity="0.35" stroke="#0b0d11" stroke-width="1"><title>{{ b.dica }}</title></rect>{% endfor %}
+    <polyline points="{{ g.points }}" fill="none" stroke="#fff" stroke-width="2" vector-effect="non-scaling-stroke"/>
+    {% for d in g.dots %}<line x1="{{ d.x }}" x2="{{ d.x }}" y1="0" y2="{{ g.h }}" stroke="#ff5a5a" stroke-width="3" vector-effect="non-scaling-stroke"><title>O público voltou para rever aqui</title></line>{% endfor %}
+  </svg>
+  <small class="muted">Linha: quantos ainda assistem. Faixas: <span style="color:#f5c542">prévia</span> · <span style="color:#a970ff">câmera lenta</span> · <span style="color:#4aa3ff">zoom</span> · <span style="color:#aaa">cutscene</span>. <span style="color:#ff5a5a">|</span> = reviram. Passe o mouse numa faixa para ver o trecho.</small>
+  {% else %}
+  <small class="muted d-block mt-2">⏳ O YouTube ainda não liberou a curva deste vídeo (costuma levar 1 ou 2 dias).</small>
+  {% endif %}
+</div>
+{% endfor %}
+{% if data.problemas %}<small class="muted">Não deu para ler: {{ data.problemas|join(" · ") }}</small>{% endif %}
+{% endblock %}

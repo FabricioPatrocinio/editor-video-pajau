@@ -161,11 +161,15 @@ def refresh(key: str) -> dict:
     return channel
 
 
+LIVE = 30 * 60
+
+
 def _performance(channel: dict, aspect: str) -> list[dict]:
     """Os números da API só do formato pedido. Short: título na aba Shorts ou até 3 minutos."""
     shorts = {p["titulo"] for p in channel.get("shorts") or []}
     is_short = lambda p: p["titulo"] in shorts or 0 < p["segundos"] <= 180
-    return [p for p in channel.get("desempenho") or [] if is_short(p) == (aspect == "9:16")]
+    edited = lambda p: p["segundos"] <= LIVE  # a live inteira é outra coisa: não entra na comparação dos editados
+    return [p for p in channel.get("desempenho") or [] if is_short(p) == (aspect == "9:16") and edited(p)]
 
 
 def channel_prompt(channel: dict, aspect: str) -> str:
@@ -191,6 +195,9 @@ def channel_prompt(channel: dict, aspect: str) -> str:
                                         f"{p['comentarios']} comentários)" for p in items)
         ranked = sorted(stats, key=lambda p: -p["por_dia"])
         lines.append(f"- Dados do próprio canal, mais vistos por dia (justo com vídeo novo): {show(ranked[:5])}")
+        if len(ranked) > 2 and ranked[0]["por_dia"] >= 2 * ranked[1]["por_dia"]:
+            lines.append(f"- \"{ranked[0]['titulo']}\" foi bem melhor que os outros: use o mesmo tipo de ideia no título "
+                         "e na capa, quando este vídeo permitir, sem copiar.")
         if len(ranked) > 7:
             lines.append(f"- Os que menos pegaram: {show(ranked[-3:])}")
     if posts or stats:

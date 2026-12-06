@@ -1,0 +1,242 @@
+"""Aprender com o canal: a curva de retenção de cada vídeo publicado, cruzada com a edição que o Pajau fez.
+
+O Pajau sabe o que estava na tela em cada segundo do vídeo final (gancho, cada trecho, câmera lenta, zoom, transição,
+cutscene). A API de estatísticas do YouTube diz quantos ainda assistiam em cada ponto (100 pontos por vídeo, com quem
+reviu um trecho). Juntando os dois dá para ver o que segura e o que faz sair. Poucos vídeos dão pista, não certeza:
+cada lição diz em quantos vídeos apareceu, e só vira lição o que se repete em 3 ou mais.
+"""
+from __future__ import annotations
+
+import json
+import time
+from datetime import date
+from pathlib import Path
+
+import httpx
+
+from . import youtube
+from .export.effects import extra, moment, moved, sections
+from .export.transitions import TRANSITIONS
+
+ANALYTICS = "https://youtubeanalytics.googleapis.com/v2/reports"
+FILE = "desempenho.json"  # na pasta de cada corte publicado
+SUMMARY = Path("data") / "aprendizado.json"
+FRESH = 12 * 3600  # o YouTube atualiza as estatísticas uma vez por dia: ler mais que isso é gastar à toa
+MIN_VIDEOS = 3
+TOTALS = "views,engagedViews,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,shares,comments,subscribersGained"
+SOURCES = {"SHORTS": "feed de Shorts", "YT_SEARCH": "busca", "RELATED_VIDEO": "sugeridos", "SUBSCRIBER": "inscritos",
+           "YT_CHANNEL": "página do canal", "EXT_URL": "links de fora", "HASHTAGS": "hashtags", "PLAYLIST": "playlists",
+           "NOTIFICATION": "notificações", "END_SCREEN": "tela final", "YT_OTHER_PAGE": "outras páginas do YouTube",
+           "NO_LINK_OTHER": "direto", "SOUND_PAGE": "página do som"}
+RECONNECT = ("Para ler as estatísticas, o Pajau precisa de uma permissão nova (só leitura). No painel do YouTube, "
+             "clique em \"sair\" e conecte de novo, marcando tudo.")
+
+
+# ---------------- Ler os números ----------------
+
+def _rows(answer: httpx.Response) -> list[dict]:
+    if answer.status_code == 403:
+        text = answer.text
+        if "accessNotConfigured" in text or "has not been used" in text or "is disabled" in text:
+            raise RuntimeError("Falta ativar a \"YouTube Analytics API\" no Google (docs/YOUTUBE.md, passo 2).")
+        raise RuntimeError(RECONNECT)
+    if answer.status_code == 401:
+        raise RuntimeError(RECONNECT)
+    if answer.status_code != 200:
+        raise RuntimeError(f"O YouTube não entregou as estatísticas agora ({answer.status_code}). Tente mais tarde.")
+    data = answer.json()
+    names = [c["name"] for c in data.get("columnHeaders", [])]
+    return [dict(zip(names, row)) for row in data.get("rows") or []]
+
+
+def fetch(video_id: str, channel: str, client: httpx.Client | None = None) -> dict:
+    """Totais, curva de retenção e de onde vieram as visualizações de um vídeo (3 consultas)."""
+    with client or httpx.Client(timeout=30) as http:
+        headers = youtube._headers(http, channel)
+        ask = lambda **params: _rows(http.get(ANALYTICS, headers=headers, params={
+            "ids": "channel==MINE", "startDate": "2020-01-01", "endDate": date.today().isoformat(),
+            "filters": f"video=={video_id}", **params}))
+        totals = (ask(metrics=TOTALS) or [{}])[0]
+        curve = ask(metrics="audienceWatchRatio,relativeRetentionPerformance", dimensions="elapsedVideoTimeRatio",
+                    sort="elapsedVideoTimeRatio")
+        sources = ask(metrics="views", dimensions="insightTrafficSourceType", sort="-views")
+    return {"lido_em": time.time(), "totais": {k: v for k, v in totals.items() if v is not None},
+            "retencao": [[round(float(r["elapsedVideoTimeRatio"]), 3), round(float(r["audienceWatchRatio"]), 4),
+                          round(float(r.get("relativeRetentionPerformance") or 0), 3)] for r in curve],
+            "origens": {r["insightTrafficSourceType"]: int(r["views"]) for r in sources}}
+
+
+def read(folder: Path, channel: str, force: bool = False) -> dict:
+    """Os números deste corte publicado, guardados na pasta dele. Lê de novo só se têm mais de 12 horas."""
+    sent = youtube.sent(folder)
+    if not sent:
+        return {}
+    path = folder / FILE
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        old = {}
+    if old and not force and time.time() - old.get("lido_em", 0) < FRESH:
+        return old
+    found = fetch(sent["id"], channel)
+    path.write_text(json.dumps(found, ensure_ascii=False), encoding="utf-8")
+    return found
+
+
+# ---------------- O que estava na tela ----------------
+
+def timeline(items: list[dict]) -> list[dict]:
+    """Cada trecho no tempo do vídeo final: transições encavaladas e câmera lenta já contadas, como na exportação."""
+    result, position = [], 0.0
+    for index, item in enumerate(items):
+        if index:
+            choice = TRANSITIONS.get(item.get("transition", "corte"))
+            position -= choice[1] if choice else 0.0
+        item = {"impact": 0, "effect": "", **item}
+        length = float(item["end"]) - float(item["start"]) + extra(item)
+        at = moment(item)
+        result.append({"indice": index, "de": round(max(0.0, position), 2), "ate": round(position + length, 2),
+                       "tipo": item.get("kind", ""), "efeito": item.get("effect") if at is not None else "",
+                       "impacto": round(position + moved(at, sections(item)), 2) if at is not None else None,
+                       "cutscene": bool(item.get("cinematic")), "transicao": item.get("transition", "corte") if index else "",
+                       "rotulo": str(item.get("chapter") or item.get("reason") or "")[:70]})
+        position += length
+    return result
+
+
+# ---------------- Cruzar ----------------
+
+def _watch(curve: list[list[float]], ratio: float) -> float:
+    """Quantos ainda assistiam nesse ponto (interpolado entre os 100 pontos do YouTube)."""
+    if not curve:
+        return 0.0
+    if ratio <= curve[0][0]:
+        return curve[0][1]
+    for (r1, w1, _), (r2, w2, _) in zip(curve, curve[1:]):
+        if r1 <= ratio <= r2:
+            return w1 + (w2 - w1) * (ratio - r1) / max(1e-6, r2 - r1)
+    return curve[-1][1]
+
+
+def features(segment: dict, short: bool) -> list[str]:
+    """As marcas da edição de um trecho, para comparar entre vídeos."""
+    found = []
+    if segment["indice"] == 0:
+        found.append("gancho (o 1º trecho)")
+    if segment["tipo"] == "amostra":
+        found.append("prévia do melhor momento no começo")
+    if segment["cutscene"]:
+        found.append("cutscene")
+    found.append({"lenta": "câmera lenta", "zoom": "zoom no golpe"}.get(segment["efeito"], "sem efeito"))
+    length = segment["ate"] - segment["de"]
+    small, big = (6, 15) if short else (10, 40)
+    found.append(f"trecho curto (até {small} s)" if length <= small else
+                 f"trecho longo (mais de {big} s)" if length > big else "trecho médio")
+    if segment["transicao"] and segment["transicao"] != "corte":
+        found.append(f"entrou com transição {segment['transicao']}")
+    return found
+
+
+def analyze(performance: dict, items: list[dict], short: bool) -> dict:
+    """O que a curva deste vídeo diz sobre cada trecho da edição."""
+    curve, segments = performance.get("retencao") or [], timeline(items)
+    totals = performance.get("totais") or {}
+    if len(curve) < 10 or not segments:
+        return {"pronto": False, "totais": totals, "origens": performance.get("origens") or {}}
+    duration = segments[-1]["ate"]
+    at = lambda seconds: _watch(curve, min(1.0, max(0.0, seconds / duration)))
+    start, end = curve[0][1], curve[-1][1]
+    average = max(1e-6, (start - end) / duration)  # o quanto o vídeo perde por segundo, em média
+    rows = []
+    for segment in segments:
+        length = max(0.5, segment["ate"] - segment["de"])
+        loss = (at(segment["de"]) - at(segment["ate"])) / length
+        rows.append({**segment, "perda": round(loss / average, 2), "marcas": features(segment, short)})
+    rewatched = []
+    for (r1, w1, _), (r2, w2, _) in zip(curve, curve[1:]):
+        if w2 - w1 >= 0.02:  # a curva subiu: gente voltou para rever
+            moment_ = r2 * duration
+            where = next((s for s in rows if s["de"] <= moment_ <= s["ate"]), rows[-1])
+            near = where["impacto"] is not None and abs(where["impacto"] - moment_) <= 2.5
+            rewatched.append({"em": round(moment_, 1), "trecho": where["indice"], "no_golpe": near, "efeito": where["efeito"]})
+    hook = 3.0 if short else 30.0
+    views, engaged = int(totals.get("views") or 0), int(totals.get("engagedViews") or 0)
+    return {"pronto": True, "duracao": round(duration, 1), "totais": totals, "origens": performance.get("origens") or {},
+            "inicio": round(at(hook), 3), "segundos_gancho": hook, "fim": round(end, 3),
+            "comparada": round(sum(c[2] for c in curve) / len(curve), 3),
+            "escolheram": round(min(1.0, engaged / views), 3) if short and views and engaged else None,
+            "trechos": rows, "revistos": rewatched, "curva": [[round(c[0] * duration, 1), c[1]] for c in curve]}
+
+
+def lessons(videos: list[dict]) -> list[dict]:
+    """O que se repete em vários vídeos do mesmo formato. Cada lição traz em quantos vídeos apareceu."""
+    found = []
+    for short in (True, False):
+        ready = [v for v in videos if v["short"] == short and v["analise"].get("pronto")]
+        name = "Shorts" if short else "vídeos longos"
+        if len(ready) < MIN_VIDEOS:
+            if ready:
+                found.append({"formato": name, "texto": f"Só {len(ready)} {name} com dados até agora: espere chegar a "
+                                                        f"{MIN_VIDEOS} para as lições valerem.", "videos": len(ready), "forca": 0})
+            continue
+        by_mark: dict[str, list[float]] = {}
+        for video in ready:
+            seen: dict[str, list[float]] = {}
+            for row in video["analise"]["trechos"]:
+                for mark in row["marcas"]:
+                    seen.setdefault(mark, []).append(row["perda"])
+            for mark, values in seen.items():  # cada vídeo vale um voto, por mais trechos que tenha
+                by_mark.setdefault(mark, []).append(sum(values) / len(values))
+        for mark, values in by_mark.items():
+            if len(values) < MIN_VIDEOS:
+                continue
+            middle = sorted(values)[len(values) // 2]
+            if middle <= 0.7:
+                text = f"{mark.capitalize()}: o público sai {round((1 - middle) * 100)}% menos que no resto do vídeo."
+            elif middle >= 1.4:
+                text = f"{mark.capitalize()}: o público sai {round((middle - 1) * 100)}% mais que no resto do vídeo."
+            else:
+                continue
+            found.append({"formato": name, "texto": text, "videos": len(values), "forca": round(abs(1 - middle), 2),
+                          "marca": mark, "perda": round(middle, 2)})
+        hits = [r for v in ready for r in v["analise"]["revistos"]]
+        if len(hits) >= MIN_VIDEOS:
+            on_blow = sum(r["no_golpe"] for r in hits)
+            found.append({"formato": name, "texto": f"Dos {len(hits)} momentos que o público voltou para rever, {on_blow} "
+                                                    "eram bem no golpe com efeito.", "videos": len({v["id"] for v in ready}),
+                          "forca": round(on_blow / len(hits), 2)})
+        start = sorted(v["analise"]["inicio"] for v in ready)[len(ready) // 2]
+        found.append({"formato": name, "texto": f"Nos {name}, metade passa de {round(start * 100)}% do público ainda "
+                                                f"assistindo aos {ready[0]['analise']['segundos_gancho']:g} s.",
+                      "videos": len(ready), "forca": 0})
+    return sorted(found, key=lambda l: (l["formato"], -l["forca"]))
+
+
+def gather(folders: list[Path], channel_of, load_review, kept_items, progress=lambda done, total, text: None) -> dict:
+    """Lê os números de cada corte publicado, cruza com a edição e guarda tudo em data/aprendizado.json."""
+    videos, problems = [], []
+    for number, folder in enumerate(folders):
+        sent = youtube.sent(folder) or {}
+        progress(number, len(folders), sent.get("titulo", folder.name))
+        try:
+            performance = read(folder, channel_of(folder))
+        except Exception as error:
+            if str(error) in (RECONNECT,) or "Analytics API" in str(error):
+                raise
+            problems.append(f"{sent.get('titulo') or folder.name}: {error}")
+            continue
+        review = load_review(folder)
+        short = review.get("aspect") == "9:16"
+        videos.append({"id": sent.get("id"), "titulo": sent.get("titulo", ""), "url": sent.get("url", ""), "short": short,
+                       "pasta": str(folder), "analise": analyze(performance, kept_items(review), short)})
+    data = {"lido_em": time.time(), "videos": videos, "licoes": lessons(videos), "problemas": problems}
+    SUMMARY.parent.mkdir(parents=True, exist_ok=True)
+    SUMMARY.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return data
+
+
+def load() -> dict:
+    try:
+        return json.loads(SUMMARY.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}

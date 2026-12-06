@@ -55,6 +55,10 @@ Opcional. Cada pessoa faz uma vez, no próprio PC:
 
 Shorts também podem ir para o **TikTok**, como rascunho no app: **[passo a passo](docs/TIKTOK.md)**.
 
+## Como funciona por dentro
+
+O caminho de um vídeo, do pedido ao YouTube, em uma página: **[docs/COMO-FUNCIONA.md](docs/COMO-FUNCIONA.md)**.
+
 ## Quanto custa
 
 - **Assinatura do Claude:** nada a mais, usa o limite do seu plano.
