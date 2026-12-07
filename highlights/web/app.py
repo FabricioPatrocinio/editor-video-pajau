@@ -4,6 +4,7 @@ Três telas, um botão principal em cada: Pedido → Conferir → Pronto.
 """
 from __future__ import annotations
 
+import html
 import json
 import shutil
 import subprocess
@@ -153,7 +154,7 @@ def recent(request: Request):
 def _shorts_from_form(form) -> dict:
     return {"layout": form.get("layout", "jogo"), "zoom": float(form.get("zoom") or 35),
             "follow": form.get("seguir") == "on", "subtitles": form.get("legenda") == "on",
-            "punch": form.get("reacoes") == "on",
+            "punch": form.get("reacoes") == "on", "smart": form.get("camera_ia") == "on",
             "corner": form.get("canto", CORNERS[0]), "camera_size": float(form.get("camera") or 25),
             "camera_height": float(form.get("camera_altura") or 42)}
 
@@ -721,19 +722,22 @@ def batch_generate(live_name: str, batch: str):
 
 # ---------------- 3. Pronto ----------------
 
-def _covers_context(folder: Path, selected: int | None = None) -> dict:
+def _covers_context(folder: Path, selected: int | None = None, link=None, action: str = "") -> dict:
+    """As capas para a tela. `link` e `action`: onde ficam os arquivos e para onde vão os cliques (a capa de live
+    usa os dela; o padrão é a tela Pronto)."""
+    link = link or (lambda path: file_url(folder, path))
     data = load_covers(folder / "capas")
-    covers = [{**c, "url": file_url(folder, c["path"])} for c in data["covers"] if Path(c["path"]).exists()]
+    covers = [{**c, "url": link(c["path"])} for c in data["covers"] if Path(c["path"]).exists()]
     if selected is None:
         selected = int(data.get("selected", 1))
     selected = max(1, min(selected, len(covers) or 1))
     try:
         scenes = json.loads((folder / "capas" / "cenas" / "cenas.json").read_text(encoding="utf-8"))
-        scenes = [{**s, "url": file_url(folder, s["path"])} for s in scenes if Path(s["path"]).exists()]
+        scenes = [{**s, "url": link(s["path"])} for s in scenes if Path(s["path"]).exists()]
     except (OSError, ValueError):
         scenes = []
     return {"name": web_name(folder), "covers": covers, "selected": selected, "aspect": data.get("aspect", "16:9"),
-            "scenes": scenes, "fonts": list(FONTS)}
+            "scenes": scenes, "fonts": list(FONTS), "action": action or f"/pronto/{quote(web_name(folder))}/capa"}
 
 
 @app.get("/pronto/{name}", response_class=HTMLResponse)
@@ -766,6 +770,89 @@ def cover_action(request: Request, name: str, n: int = Form(1), texto: str | Non
         if any(v is not None for v in (texto, fonte, cor, lado)):
             restyle_cover(covers_dir, n, text=texto, font=fonte, color=cor, side=lado)
     return templates.TemplateResponse(request, "_capas.html", _covers_context(folder, n))
+
+
+# ---------------- Capa de live (zeramento) ----------------
+
+def _live_cover_dir(slug: str) -> Path:
+    folder = (logic.OUTPUT_DIR / "capas-de-live" / slug).resolve()
+    if folder.parent != (logic.OUTPUT_DIR / "capas-de-live").resolve() or not (folder / "capas" / "capas.json").exists():
+        raise HTTPException(404, "Capa não encontrada.")
+    return folder
+
+
+def _live_cover_context(folder: Path, selected: int | None = None) -> dict:
+    def link(path) -> str:
+        path = Path(path)
+        relative = path.resolve().relative_to(folder.resolve()).as_posix()
+        return f"/capa-live/{quote(folder.name)}/arquivo/{quote(relative)}?v={int(path.stat().st_mtime)}"
+    return _covers_context(folder, selected, link, f"/capa-live/{quote(folder.name)}/capa")
+
+
+@app.get("/capa-live", response_class=HTMLResponse)
+def live_cover_page(request: Request):
+    from ..export import series
+    last = series.last_game()
+    latest = series.latest(logic.OUTPUT_DIR)
+    return page(request, "capa_live.html", game=last.get("jogo", ""), part=int(last.get("parte", 0)) + 1,
+                japanese=last.get("japones", ""), mode=last.get("modo", ""), **(_live_cover_context(latest) if latest else {"covers": []}))
+
+
+@app.get("/capa-live/japones", response_class=HTMLResponse)
+def live_cover_japanese(jogo: str = ""):
+    """O nome em japonês que já foi usado para este jogo (o campo se preenche ao digitar o jogo)."""
+    from ..export import series
+    return HTMLResponse(series.remembered(jogo).get("japones", "") if jogo.strip() else "")
+
+
+@app.post("/capa-live", response_class=HTMLResponse)
+def live_cover_make(request: Request, caminho: str = Form(""), jogo: str = Form(""), parte: int = Form(1),
+                    japones: str | None = Form(None), nome_japones: str = Form(""), modo: str = Form("")):
+    from ..export import series
+    notes: list[str] = []
+    try:
+        source, game = clean_path(caminho), jogo.strip()
+        if not source or not Path(source).is_file():
+            raise RuntimeError("Escolha o vídeo da live.")
+        if not game:
+            raise RuntimeError("Diga o nome do jogo.")
+        japanese = ""
+        if japones:
+            japanese = nome_japones.strip() or series.remembered(game).get("japones", "")
+            if not japanese:
+                japanese, usage = series.japanese_name(game)
+                notes.append(f"Nome em japonês pela IA · {usage}")
+        folder = series.make(source, game, max(1, parte), japanese, logic.OUTPUT_DIR, notes, modo.strip()[:24])
+    except Exception as error:  # a tela mostra o motivo; o detalhe vai para o log
+        problem("capa-live", error)
+        return HTMLResponse(f'<div class="alert alert-warning">Não deu para fazer as capas: {html.escape(str(error))}</div>')
+    context = _live_cover_context(folder)
+    return templates.TemplateResponse(request, "_capas.html", {**context, "notes": notes})
+
+
+@app.post("/capa-live/{slug}/capa", response_class=HTMLResponse)
+def live_cover_action(request: Request, slug: str, n: int = Form(1), texto: str | None = Form(None),
+                      fonte: str | None = Form(None), cor: str | None = Form(None), lado: str | None = Form(None),
+                      cena: float | None = Form(None)):
+    from ..export.covers import LOCK, select_cover
+    from ..export.series import video_of
+    folder = _live_cover_dir(slug)
+    with LOCK:
+        select_cover(folder / "capas", n)
+        if cena is not None:
+            use_scene(folder / "capas", n, video_of(folder), cena)
+        if any(v is not None for v in (texto, fonte, cor, lado)):
+            restyle_cover(folder / "capas", n, text=texto, font=fonte, color=cor, side=lado)
+    return templates.TemplateResponse(request, "_capas.html", _live_cover_context(folder, n))
+
+
+@app.get("/capa-live/{slug}/arquivo/{path:path}")
+def live_cover_file(slug: str, path: str):
+    folder = _live_cover_dir(slug)
+    target = (folder / path).resolve()
+    if folder not in target.parents or not target.is_file():
+        raise HTTPException(404)
+    return FileResponse(target)
 
 
 # ---------------- YouTube ----------------

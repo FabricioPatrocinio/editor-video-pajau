@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row g-4 justify-content-center">
+<form id="capa-live" class="col-lg-5" hx-post="/capa-live" hx-target="#capas" hx-indicator="#fazendo" hx-disabled-elt="#fazer">
+  <div class="pj-card">
+    <h4 class="fw-bold mb-1">Capa de live: zerando um jogo</h4>
+    <p class="muted mb-4">Três capas com cenas da live, "ZERANDO" grande, a linha em inglês e a parte da série no topo.</p>
+
+    <input type="hidden" name="caminho" id="caminho">
+    <div class="label">Vídeo da live</div>
+    <div id="pick" class="mb-3">
+      <button type="button" class="btn btn-pick w-100" id="escolher">📂 Escolher o vídeo no PC</button>
+      <div id="sem-janela" class="d-none mt-2"><input class="form-control" id="colar" placeholder="Cole o caminho do vídeo e tecle Enter"></div>
+      <div id="recentes" hx-get="/videos-recentes" hx-trigger="load"></div>
+    </div>
+    <div id="escolhido" class="chosen-file mb-3 d-none"></div>
+
+    <div class="row g-2 mb-3">
+      <div class="col-8"><div class="label">Jogo</div>
+        <input class="form-control" name="jogo" value="{{ game }}" placeholder="Ex.: Onimusha: Way of the Sword"
+               hx-get="/capa-live/japones" hx-trigger="change" hx-target="#nome-japones" hx-swap="none"
+               hx-on::after-request="if (event.detail.xhr.responseText) document.getElementById('nome-japones').value = event.detail.xhr.responseText"></div>
+      <div class="col-4"><div class="label">Parte</div><input class="form-control" type="number" min="1" name="parte" value="{{ part }}"></div>
+    </div>
+    <div class="label">Modo ou dificuldade <span class="text-lowercase fw-normal">(opcional)</span></div>
+    <input class="form-control mb-3" name="modo" value="{{ mode }}" maxlength="24" placeholder="Ex.: Carnificina (vira &quot;MODO CARNIFICINA&quot;)">
+
+    <div class="form-check form-switch mb-2">
+      <input class="form-check-input" type="checkbox" name="japones" id="japones"{% if japanese %} checked{% endif %}>
+      <label class="form-check-label" for="japones">🇯🇵 Nome do jogo em japonês <small class="muted d-block">Para o público do Japão. A IA traduz uma vez e guarda.</small></label>
+    </div>
+    <input class="form-control mb-4" name="nome_japones" id="nome-japones" value="{{ japanese }}" placeholder="Deixe vazio para a IA preencher">
+
+    <button class="btn btn-pj w-100" id="fazer">🖼️ Fazer as capas</button>
+    <div id="fazendo" class="htmx-indicator muted small mt-2">Escolhendo as cenas e desenhando as capas… (até 1 minuto)</div>
+  </div>
+</form>
+<div class="col-lg-6" id="capas">
+  {% if covers %}{% include "_capas.html" %}{% else %}<div class="pj-card muted">As capas aparecem aqui.</div>{% endif %}
+</div>
+</div>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id), path = $("caminho"), pick = $("escolher");
+  const use = (file) => {
+    if (!file) return;
+    path.value = file;
+    $("pick").classList.add("d-none");
+    $("escolhido").classList.remove("d-none");
+    htmx.ajax("POST", "/video-escolhido", { target: "#escolhido", values: { caminho: file } });
+  };
+  $("escolhido").addEventListener("click", (e) => {
+    if (!e.target.closest("[data-trocar]")) return;
+    path.value = ""; $("escolhido").classList.add("d-none"); $("pick").classList.remove("d-none");
+  });
+  pick.addEventListener("click", async () => {
+    pick.disabled = true;
+    const answer = await fetch("/escolher-arquivo", { method: "POST" }).then((r) => r.json()).catch(() => ({}));
+    pick.disabled = false;
+    $("sem-janela").classList.toggle("d-none", !answer.sem_janela);
+    use(answer.caminho);
+  });
+  $("colar").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); use(e.target.value.trim()); } });
+  $("recentes").addEventListener("click", (e) => use(e.target.closest("[data-path]")?.dataset.path));
+})();
+</script>
+{% endblock %}

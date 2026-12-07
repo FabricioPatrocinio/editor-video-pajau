@@ -24,7 +24,8 @@ AUTO = "detectar sozinho"
 CORNERS = [AUTO, "inferior direito", "inferior esquerdo", "superior direito", "superior esquerdo"]
 # zoom: 0 = vídeo inteiro (faixa no meio), 100 = tela cheia. follow = o recorte acompanha a ação.
 DEFAULTS = {"layout": "jogo", "zoom": 35, "follow": True, "corner": AUTO, "camera_size": 25, "camera_height": 42,
-            "subtitles": True, "punch": True, "aspect": "16:9"}  # aspect: o último formato escolhido na tela
+            "subtitles": True, "punch": True, "smart": False, "aspect": "16:9"}
+# aspect: o último formato escolhido na tela. smart: câmera inteligente (IA marca jogador e alvo), desligada por padrão
 
 W, H = SHORT_SIZE
 TEXT_W, TEXT_H = 1080, 1920  # legenda e gancho são medidos neste tamanho e crescem junto com o vídeo
@@ -189,9 +190,6 @@ def _game_crop(width: int, height: int, aspect: float, focus: float, track=None,
     """Recorte da altura toda no formato pedido, centrado na ação. Com `camera`, desvia dela (já aparece em cima),
     desde que o centro da tela, onde fica a mira ou o personagem, continue no recorte."""
     crop_w = min(width, _even(height * aspect))
-    if track and len(track[0]) == 4:  # câmera inteligente (export/framing.py): segue jogador e alvo, com zoom
-        from .framing import crop_filter
-        return crop_filter(track, crop_w, height)
     limits = None
     if camera:
         left, right = int(camera["x"] * width), int((camera["x"] + camera["w"]) * width) + 1
@@ -278,6 +276,9 @@ def vertical_graph(width: int, height: int, settings: dict, focus: float = 0.5, 
             current = out
         return ";".join(parts)
 
+    if track and len(track[0]) == 4:  # câmera inteligente (export/framing.py): segue, aproxima e abre a cena
+        from .framing import graph
+        return graph(track, width, W, H)
     aspect, box_h = game_box(width, height, float(settings["zoom"]))
     game = f"{_game_crop(width, height, aspect, focus, track)},scale={W}:{box_h}:flags=lanczos,setsar=1"
     if box_h >= H:
