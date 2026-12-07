@@ -103,17 +103,38 @@ def _shade(width: int, height: int, side: str) -> Image.Image:
         mask = np.maximum(mask, np.clip(1 - x / (width * 0.62), 0, 1) * 200)
     elif side == "direita":
         mask = np.maximum(mask, np.clip((x - width * 0.38) / (width * 0.62), 0, 1) * 200)
+    elif side == "meio":  # Short: faixa escura no meio, onde vai o texto
+        mask = np.maximum(mask, np.clip(1 - np.abs(y - height * 0.49) / (height * 0.2), 0, 1) * 150)
+        mask = np.maximum(mask, np.clip(1 - y / (height * 0.14), 0, 1) * 170)  # topo, para o nome do jogo
     else:
         mask = np.maximum(mask, np.clip((y - height * 0.45) / (height * 0.55), 0, 1) * 210)
     return Image.fromarray(np.broadcast_to(mask, (height, width)).astype("uint8"))
 
 
+def _game_tag(image: Image.Image, game: str, accent) -> None:
+    """Nome do jogo pequeno no topo do Short: quem rola o feed reconhece o jogo de cara."""
+    width, height = image.size
+    fnt = _font(int(height * 0.03))
+    draw = ImageDraw.Draw(image, "RGBA")
+    name = game.upper()
+    while draw.textlength(name, font=fnt) > width * 0.7 and len(name) > 4:
+        name = name.rstrip("…")[:-1].rstrip() + "…"
+    text_w, pad = draw.textlength(name, font=fnt), height * 0.012
+    left, top = (width - text_w) / 2, height * 0.06
+    box = (left - pad * 1.6, top - pad * 0.4, left + text_w + pad * 1.6, top + fnt.size * 1.15 + pad * 0.4)
+    draw.rounded_rectangle(box, radius=int(pad), fill=(0, 0, 0, 175))
+    draw.rectangle((box[0] + pad, box[3] - pad * 0.35, box[2] - pad, box[3]), fill=accent)
+    draw.text((left, top), name, font=fnt, fill=WHITE)
+
+
 def render_cover(frame: Path, text: str, output: Path, aspect: str = "16:9", font: str = "anton",
-                 color: str = "amarelo", side: str = "direita", focus: float = 0.5) -> Path:
+                 color: str = "amarelo", side: str = "direita", focus: float = 0.5, game: str = "") -> Path:
     width, height = SIZES.get(aspect, SIZES["16:9"])
     side = side if side in SIDES else "direita"
     if aspect == "9:16":
-        side = "baixo"
+        # No feed de Shorts o YouTube escreve o título e as views no quarto de baixo da capa e o menu fica no canto
+        # de cima: o texto vai no meio e o nome do jogo no topo, longe dos dois.
+        side = "meio"
     # Recorte centrado no assunto, com um leve zoom que tira a interface do jogo das bordas.
     photo = Image.open(frame).convert("RGB")
     crop_h = photo.height / (1.14 if aspect == "9:16" else 1.15)
@@ -128,8 +149,8 @@ def render_cover(frame: Path, text: str, output: Path, aspect: str = "16:9", fon
     if lines and lines[0]:
         layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
         draw = ImageDraw.Draw(layer)
-        box_w = width * (0.9 if side == "baixo" else 0.5)
-        box_h = height * (0.32 if aspect == "9:16" else 0.62)
+        box_w = width * {"baixo": 0.9, "meio": 0.8}.get(side, 0.5)
+        box_h = height * (0.24 if aspect == "9:16" else 0.62)
         size = int(height * (0.1 if aspect == "9:16" else 0.24))
         while size > 40:
             fnt = _font(size, font)
@@ -138,7 +159,8 @@ def render_cover(frame: Path, text: str, output: Path, aspect: str = "16:9", fon
             size = int(size * 0.94)
         fnt = _font(size, font)
         line_h = int(size * 1.04)
-        top = (height - line_h * len(lines)) / 2 if side != "baixo" else height * (0.86 if aspect == "16:9" else 0.8) - line_h * len(lines)
+        top = {"baixo": height * 0.86 - line_h * len(lines), "meio": height * 0.49 - line_h * len(lines) / 2}.get(
+            side, (height - line_h * len(lines)) / 2)
         stroke = max(4, size // 9)
         lefts = [{"esquerda": width * 0.05, "direita": width * 0.95 - draw.textlength(l, font=fnt)}.get(
             side, (width - draw.textlength(l, font=fnt)) / 2) for l in lines]
@@ -158,6 +180,8 @@ def render_cover(frame: Path, text: str, output: Path, aspect: str = "16:9", fon
         center = {"esquerda": (width * 0.28, height / 2), "direita": (width * 0.72, height / 2)}.get(side, None)
         layer = layer.rotate(tilt, resample=Image.BICUBIC, center=center)
         image.paste(layer, (0, 0), layer)
+    if aspect == "9:16" and game.strip():
+        _game_tag(image, game.strip(), COLORS[readable(color, image.crop((0, 0, width, int(height * 0.14))))])
 
     output.parent.mkdir(parents=True, exist_ok=True)
     image.save(output, "JPEG", quality=92)
@@ -212,7 +236,8 @@ def _style(idea: dict) -> dict:
     return style
 
 
-def make_covers(video: str | Path, ideas: list[dict], items: list[dict], folder: Path, aspect: str) -> list[dict]:
+def make_covers(video: str | Path, ideas: list[dict], items: list[dict], folder: Path, aspect: str,
+                game: str = "") -> list[dict]:
     """Gera até 3 capas. Sem ideias da IA, usa o meio dos primeiros trechos com o nome do capítulo."""
     if not ideas:
         ideas = [{"time": (i["start"] + i["end"]) / 2, "text": i.get("chapter", ""), "why": i.get("reason", "")}
@@ -223,10 +248,10 @@ def make_covers(video: str | Path, ideas: list[dict], items: list[dict], folder:
         seconds = sharpest_near(video, _scene_time(idea.get("time"), items), items, 0.3 if idea.get("seen") else 1.5)
         frame = grab_frame(video, seconds, folder / f"cena-{number}.jpg")
         style = _style(idea)
-        path = render_cover(frame, str(idea.get("text", "")), folder / f"capa-{number}.jpg", aspect, **style)
+        path = render_cover(frame, str(idea.get("text", "")), folder / f"capa-{number}.jpg", aspect, game=game, **style)
         covers.append({"path": str(path), "frame": str(frame), "time": seconds, "text": str(idea.get("text", "")),
                        "why": str(idea.get("why", "")), **style})
-    _save(folder, {"aspect": aspect, "covers": covers})
+    _save(folder, {"aspect": aspect, "jogo": game.strip(), "covers": covers})
     return covers
 
 
@@ -314,7 +339,7 @@ def _restyle(folder: Path, number: int, **changes) -> list[dict]:
     cover.update({k: v for k, v in changes.items() if v is not None})
     style = _style(cover)
     cover.update(style)
-    render_cover(Path(cover["frame"]), cover["text"], Path(cover["path"]), data["aspect"], **style)
+    render_cover(Path(cover["frame"]), cover["text"], Path(cover["path"]), data["aspect"], game=data.get("jogo", ""), **style)
     _save(folder, data)
     return data["covers"]
 

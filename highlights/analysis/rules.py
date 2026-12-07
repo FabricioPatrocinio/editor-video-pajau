@@ -25,6 +25,7 @@ from . import health
 # Tela preta NÃO é parte morta por padrão: no meio da luta é o golpe especial (o issen escurece de 0,5 a 2 s, com o brilho
 # no peito do personagem) e é o momento mais bonito. Só sai a de carregamento, que é longa.
 LOADING = 4.0
+SCAN_LEAD = 20.0  # mede 20 s antes de cada trecho: a morte logo antes do começo também conta (Short de 07/12)
 RESPAWN = 15.0  # escuro até 15 s depois de uma morte é a volta ao ponto de partida: sai como carregamento
 LEAD, AFTER = 1.0, 3.0  # em volta do escuro: a tela cinza que anuncia o golpe e, depois, o corte e o resultado
 MARGIN = {"golpe sofrido": (0.8, 1.2), "morte": (5.0, 12.0), "tela preta": (0.15, 0.15), "parado": (0.0, 0.0)}
@@ -190,9 +191,9 @@ def measure(output: Path, video: str | Path, windows: list[tuple[float, float]],
     events: list[dict] = []
     for number, (start, end) in enumerate(windows):
         progress(number, len(windows))
-        key = f"v5-{start:.1f}-{end:.1f}-{'vida' if box else 'sem'}"  # v5: a barra certa, e quanto cada golpe tirou
+        key = _key(start, end, bool(box))
         if key not in known:
-            known[key] = scan(video, start, end, box)
+            known[key] = scan(video, max(0.0, start - SCAN_LEAD), end, box)
         events += known[key]
     cache.write_text(json.dumps(known, ensure_ascii=False), encoding="utf-8")
     if keep_black:
@@ -205,6 +206,11 @@ def measure(output: Path, video: str | Path, windows: list[tuple[float, float]],
     return forbidden(events, rules, _deaths(known)), notes
 
 
+def _key(start: float, end: float, bar: bool) -> str:
+    """v6: com os 20 s antes do trecho. v5: a barra certa, e quanto cada golpe tirou."""
+    return f"v6-{start:.1f}-{end:.1f}-{'vida' if bar else 'sem'}"
+
+
 def feats(output: Path, windows: list[tuple[float, float]]) -> dict[str, bool | None]:
     """O que a medição diz dos trechos INTEIROS da gravação (a luta toda, não a montagem): sem dano? sem morte?
     None quando não dá para afirmar (sem barra, ou barra escondida por mais de 30% do tempo)."""
@@ -214,10 +220,10 @@ def feats(output: Path, windows: list[tuple[float, float]]) -> dict[str, bool | 
         known = {}
     events: list[dict] = []
     for start, end in windows:
-        found = known.get(f"v5-{start:.1f}-{end:.1f}-vida")
+        found = known.get(_key(start, end, True))
         if found is None:
             return {"sem tomar dano": None, "sem morrer": None}
-        events += found
+        events += [e for e in found if e["tipo"] == "visivel" or start <= e["em"] <= end]  # só o que é do trecho
     kinds = {event["tipo"] for event in events}
     seen = bool(windows) and all(e["fracao"] >= 0.7 for e in events if e["tipo"] == "visivel")
     return {"sem tomar dano": False if kinds & {"golpe sofrido", "morte"} else True if seen else None,
@@ -258,6 +264,8 @@ def forbidden(events: list[dict], rules: set[str], deaths: list[float] | None = 
         ranges.append((event["em"] - before, event.get("ate", event["em"]) + after, event["tipo"]))
     if "surra" in rules:
         ranges += beatings(events)
+    if "tela de morte" in rules:
+        ranges += death_screens(events)
     merged: list[tuple[float, float, str]] = []
     for low, high, kind in sorted(ranges):
         if merged and low <= merged[-1][1]:
@@ -265,6 +273,16 @@ def forbidden(events: list[dict], rules: set[str], deaths: list[float] | None = 
         else:
             merged.append((low, high, kind))
     return merged
+
+
+def death_screens(events: list[dict]) -> list[tuple[float, float, str]]:
+    """Da queda até o jogador voltar ("Você morreu", o escuro e a volta): tempo morto, sai menos quando o pedido quer
+    mostrar derrotas. O golpe que mata fica (é a história); a tela depois dele, não."""
+    found = []
+    for death in (e["em"] for e in events if e["tipo"] == "morte"):
+        back = [e["ate"] for e in events if e["tipo"] == "tela preta" and 0 <= e["em"] - death <= RESPAWN]
+        found.append((death + 1.0, (min(back) + 0.3) if back else death + MARGIN["morte"][1], "tela de morte"))
+    return found
 
 
 def blacks(output: Path) -> list[tuple[float, float]]:

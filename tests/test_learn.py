@@ -92,7 +92,7 @@ def test_le_tres_relatorios_e_explica_permissao(tmp_path):
     found = learn.fetch("abc", "", httpx.Client(transport=httpx.MockTransport(api)))
     assert found["totais"] == {"views": 940, "averageViewPercentage": 81.5} and found["origens"]["SHORTS"] == 900
     assert found["retencao"] == [[0.01, 1.0, 0.5], [0.02, 0.9, 0.5]] and len(asked) == 3
-    for status, text, message in ((403, "insufficientPermissions", "permissão nova"),
+    for status, text, message in ((403, "insufficientPermissions", "Dar permissão de estatísticas"),
                                   (403, "accessNotConfigured", "YouTube Analytics API")):
         refuse = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(status, text=text)))
         with pytest.raises(RuntimeError, match=message):
@@ -118,7 +118,7 @@ def test_tela_mostra_a_curva_e_pede_permissao(published, monkeypatch):
     client = TestClient(web.app, follow_redirects=False)
     connect(scope="https://www.googleapis.com/auth/youtube.upload")  # conectou antes da permissão nova
     page = client.get("/aprendizado").text
-    assert "1 vídeo(s) publicados" in page and "falta a permissão de estatísticas" in page
+    assert "1 vídeo(s) publicados" in page and "Dar permissão de estatísticas" in page and "Ligar a API" in page
     connect()
     line = learn.timeline(ITEMS)
     monkeypatch.setattr(learn, "fetch", lambda video, channel, client=None: {
@@ -132,5 +132,5 @@ def test_tela_mostra_a_curva_e_pede_permissao(published, monkeypatch):
         time.sleep(0.02)
     page = client.get("/aprendizado").text
     assert "Meu Short" in page and "1.234 views" in page and "<polyline" in page and "feed de Shorts" in page
-    assert "reviram" in page and "falta a permissão" not in page
+    assert "reviram" in page and "Dar permissão de estatísticas" not in page
     assert (published / learn.FILE).exists()  # guardado na pasta do corte: não lê de novo por 12 h

@@ -72,7 +72,7 @@ COVER_JSON = ('Responda só com JSON: {"covers": [{"number": 1, "text": "...", "
 VERTICAL = """
 ATENÇÃO, a capa é VERTICAL (9:16): do recorte sobra só um terço da largura da foto, centrado em "focus". Escolha cena em
 que o assunto inteiro cabe nessa faixa e ponha "focus" exatamente no centro dele. Dois personagens afastados não cabem.
-O texto fica embaixo: o rosto ou o principal precisa estar na metade de cima.
+O texto fica no meio da capa (embaixo o YouTube escreve o título): o rosto ou o principal precisa ficar acima ou abaixo do meio, sem ser tapado.
 """
 
 

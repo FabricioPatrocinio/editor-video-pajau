@@ -11,7 +11,18 @@
 </div>
 
 {% if notice %}<div class="alert alert-warning py-2" role="alert">⚠️ {{ notice }}</div>{% endif %}
-{% if missing %}<div class="alert alert-info py-2" role="alert">ℹ️ {{ missing|join(", ") }}: falta a permissão de estatísticas. Na tela <b>Pronto</b> de um vídeo, no painel do YouTube, clique em <b>sair</b> e conecte de novo, marcando tudo. Também ative a <b>YouTube Analytics API</b> no Google (docs/YOUTUBE.md, passo 2).</div>{% endif %}
+{% if missing %}
+<div class="pj-card mb-3">
+  <div class="label">Falta liberar as estatísticas do YouTube (uma vez só)</div>
+  <ol class="small mb-2">
+    <li>Abra <a class="link" href="{{ enable_api }}" target="_blank" rel="noopener">Ligar a API ↗</a> (é o projeto do Google onde você criou a chave do Pajau) e clique em <b>Ativar</b>. Se aparecer <b>Gerenciar</b>, já está ativa.</li>
+    <li>Clique no botão abaixo, escolha a sua conta e <b>marque todas as permissões</b>.</li>
+  </ol>
+  {% for channel, name in missing %}
+  <a class="btn btn-pj me-2" href="/aprendizado/conectar/{{ channel }}">Dar permissão de estatísticas · {{ name }}</a>
+  {% endfor %}
+</div>
+{% endif %}
 {% if not published %}<p class="muted">Quando o Pajau publicar vídeos no YouTube, os números deles aparecem aqui.</p>{% endif %}
 
 {% if data.licoes %}

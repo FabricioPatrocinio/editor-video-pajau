@@ -96,7 +96,9 @@ def events(series: list[tuple[float, float]], drop: float = 0.025) -> dict:
                 gone_at, before = t, (float(np.median(recent)) if len(recent) >= 3 else None)
             continue
         if gone_at is not None and before is not None and t - gone_at >= 1.5:
-            back = f if f >= 0 else None
+            # A barra volta aparecendo aos poucos (0,8 e logo 0,99): vale o primeiro segundo, não a primeira leitura.
+            settled = [v for tt, v in series if t <= tt <= t + 1.0 and v > 0.02]
+            back = float(np.median(settled)) if f >= 0 and settled else (f if f >= 0 else None)
             reborn = back is not None and back >= 0.95 and before <= 0.6
             if reborn or (before < 0.25 and (back is None or back > before + 0.2)):
                 deaths.append(round(gone_at, 2))

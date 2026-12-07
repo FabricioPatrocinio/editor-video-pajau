@@ -65,7 +65,7 @@ def folder_of(name: str) -> Path:
 def file_url(folder: Path, path: str | Path) -> str:
     """Endereço de um arquivo da análise, com a data no fim para o navegador não usar cópia velha."""
     path = Path(path)
-    relative = path.resolve().relative_to(folder)
+    relative = path.resolve().relative_to(folder.resolve())  # a pasta pode vir curta (output\...) e o arquivo completo
     return f"/arquivo/{quote(web_name(folder))}/{quote(relative.as_posix())}?v={int(path.stat().st_mtime)}"
 
 
@@ -633,8 +633,9 @@ def export_cut(folder: Path, report) -> None:
                        fade_out=1.5 if review.get("whole") else 0.0)
     write_publication(folder, review.get("publication") or {}, items, aspect)
     report(0.9, "A IA está escolhendo as capas…")
+    asked = logic.asked_info(folder)
     make_publication_covers(folder, review.get("publication") or {}, items, aspect, notes,
-                            get_channel(logic.asked_info(folder).get("canal", ""))["sobre"])
+                            get_channel(asked.get("canal", ""))["sobre"], str(asked.get("jogo") or ""))
     report(0.98, "Finalizando…")
     old = youtube.read_result(folder)  # gerar de novo não esquece que este vídeo já foi para o YouTube e o TikTok
     kept = {k: old[k] for k in ("youtube", "tiktok") if k == "youtube" and youtube.sent(folder) or k == "tiktok" and tiktok.sent(folder)}
@@ -895,6 +896,14 @@ def youtube_back(code: str = "", state: str = "", error: str = ""):
     back = youtube.login_back(state)
     if back == "/":
         return RedirectResponse("/", status_code=303)
+    if back == "/aprendizado":  # veio do botão da tela Aprendizado
+        try:
+            if error or not code:
+                raise RuntimeError("Você não deu a permissão no Google, então nada mudou.")
+            youtube.finish_login(code, state, get_channel(youtube.login_channel(state))["arroba"])
+        except (RuntimeError, httpx.HTTPError) as problem:
+            _NOTICE["aprendizado"] = str(problem)
+        return RedirectResponse(back, status_code=303)
     name = unquote(back.split("/pronto/", 1)[1].split("#")[0])
     try:
         if error or not code:
@@ -957,15 +966,24 @@ def learning_page(request: Request):
     for video in data.get("videos", []):
         video["grafico"] = _chart(video["analise"]) if video["analise"].get("pronto") else None
         video["origem"] = [(learn.SOURCES.get(k, k.lower()), v) for k, v in list(video["analise"].get("origens", {}).items())[:3]]
-    missing = sorted({youtube.account(_cut_channel(f))["nome"] for f in published
+    missing = sorted({(_cut_channel(f), youtube.account(_cut_channel(f))["nome"]) for f in published
                       if youtube.account(_cut_channel(f)) and not youtube.reads_stats(_cut_channel(f))})
-    return page(request, "aprendizado.html", data=data, published=len(published), missing=missing,
+    return page(request, "aprendizado.html", data=data, published=len(published), missing=missing, enable_api=learn.ENABLE_API,
                 notice=_NOTICE.pop("aprendizado", ""), when=_day_hour_ts(data.get("lido_em")))
 
 
 def _day_hour_ts(stamp: float | None) -> str:
     from datetime import datetime
     return _day_hour(datetime.fromtimestamp(stamp).astimezone().isoformat()) if stamp else ""
+
+
+@app.get("/aprendizado/conectar/{channel}")
+def learning_connect(request: Request, channel: str):
+    """Pede ao Google a permissão de estatísticas e volta para esta tela."""
+    if not youtube.configured():
+        return RedirectResponse("/aprendizado", status_code=303)
+    back = f"http://127.0.0.1:{request.url.port or 80}/youtube/voltar"
+    return RedirectResponse(youtube.login_url(channel, "/aprendizado", back), status_code=303)
 
 
 @app.post("/aprendizado/ler", dependencies=[Depends(same_site)])

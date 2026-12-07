@@ -237,3 +237,13 @@ def test_trechos_colados_no_escuro_nao_repetem_imagem_e_menu_cortado_nao_leva_o_
     out = rules.whole_blacks(items, [(10737.3, 10737.9)], [], [{"tipo": "roda de itens aberta", "de": 10736.35, "ate": 10737.55}])
     assert [(o["start"], o["end"]) for o in out] == [(10733.0, 10736.35), (10737.55, 10740.9), (10800.0, 10810.0)]
     assert out[1]["transition"] == "corte"
+
+
+def test_morte_com_a_barra_voltando_aos_poucos_e_a_tela_de_morte_sai():
+    """07/12: vida em 0,5, some 8 s ("Você morreu" e o escuro) e volta 0,8 antes de 0,99. Não era vista como morte."""
+    series = [(3300 + i * 0.125, v) for i, v in enumerate([.5] * 24 + [0] * 67 + [.8] + [.99] * 24)]
+    assert health.events(series)["mortes"] == [3303.0]
+    events = [{"tipo": "morte", "em": 3309.75}, {"tipo": "tela preta", "em": 3315.9, "ate": 3318.0},
+              {"tipo": "tela preta", "em": 3341.5, "ate": 3342.1}]
+    assert rules.forbidden(events, {"tela de morte"}) == [(3310.75, 3318.3, "tela de morte")]
+    assert rules.forbidden(events, set()) == [(3315.75, 3318.15, "tela preta")]  # sem a regra (quer derrotas): só o escuro

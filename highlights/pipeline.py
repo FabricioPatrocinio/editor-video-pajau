@@ -414,7 +414,7 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
     whole = bool(sheet and sheet["inteiro"])
     strict = set(rules)  # o que a pessoa proibiu. Surra sai sempre, menos se ela quer mostrar derrotas.
     if not whole and not (sheet and sheet["mostrar_derrotas"]):
-        rules = rules | {"surra"}
+        rules = rules | {"surra", "tela de morte"}
     avoid, asked = intent.full_avoid(avoid, sheet or {}), f"{briefing}\n{intent.for_planner(sheet or {})}".strip()
     ranges, warnings = [], []
     if whole and (strict or avoid.strip()):
@@ -650,7 +650,7 @@ def write_publication(output: Path, publication: dict, items: list[dict], aspect
 
 
 def make_publication_covers(output: Path, publication: dict, items: list[dict], aspect: str,
-                            notes: list[str] | None = None, about: str = "") -> list[dict]:
+                            notes: list[str] | None = None, about: str = "", game: str = "") -> list[dict]:
     """3 capas. A IA escolhe as cenas olhando as 12 mais fortes (uma imagem só, ~2 mil tokens);
     desligue com PAJAU_CAPA_IA=false. Sem IA, usa as ideias de capa que vieram no plano."""
     from .ai.config import env_flag
@@ -674,7 +674,7 @@ def make_publication_covers(output: Path, publication: dict, items: list[dict], 
             problem("ia.capas", error, pasta=folder.name)
             notes.append(f"Capas feitas sem a IA ({error})")
     try:
-        return make_covers(video, ideas, items, folder, aspect)
+        return make_covers(video, ideas, items, folder, aspect, game)
     except Exception as error:
         problem("capas", error, pasta=folder.name)
         notes.append(f"Não deu para montar as capas: {error}")

@@ -75,3 +75,17 @@ def test_caminho_gravado_no_windows_nao_vira_versao_antiga(tmp_path, monkeypatch
     folder = _cut(tmp_path, "a")
     (folder / "resultado.json").write_text(json.dumps({"video": r"C:\Users\eu\Pajau\output\a\cortes\01\video-final-100000.mp4"}))
     assert cleanup.plan(tmp_path / "output")["videos"] == []
+
+
+def test_tela_videos_com_a_pasta_output_curta(tmp_path, monkeypatch):
+    """07/12, Windows: OUTPUT_DIR é "output" (curto) e a capa está gravada com o caminho completo: a tela quebrava."""
+    from PIL import Image
+    folder = _cut(tmp_path, "a", youtube="yt1")
+    (folder / "capas").mkdir()
+    Image.new("RGB", (16, 9)).save(folder / "capas" / "capa-1.jpg")
+    (folder / "capas" / "capas.json").write_text(json.dumps({"aspect": "16:9", "covers": [
+        {"path": str((folder / "capas" / "capa-1.jpg").resolve()), "frame": "", "text": "x"}]}))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(logic, "OUTPUT_DIR", type(logic.OUTPUT_DIR)("output"))
+    page = TestClient(web.app).get("/videos")
+    assert page.status_code == 200 and "capa-1.jpg" in page.text
