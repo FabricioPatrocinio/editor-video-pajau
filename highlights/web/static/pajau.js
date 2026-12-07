@@ -40,8 +40,11 @@ function setupRequest(form) {
     if (path.value && isShort()) timer = setTimeout(() => htmx.trigger("#short-preview", "previa"), 250);
   };
   // Sem vídeo escolhido não há o que mostrar na prévia.
-  const showOptions = () => form.querySelectorAll(".only-short").forEach((el) =>
-    el.classList.toggle("d-none", !isShort() || (el.id === "short-opts" && !path.value)));
+  const showOptions = () => {
+    form.querySelectorAll(".only-short").forEach((el) =>
+      el.classList.toggle("d-none", !isShort() || (el.id === "short-opts" && !path.value)));
+    form.querySelectorAll(".only-video").forEach((el) => el.classList.toggle("d-none", isShort()));
+  };
   const applyLayout = () => {
     const camera = layout() === "camera";
     form.querySelectorAll(".cam-box").forEach((el) => el.classList.toggle("d-none", !camera));

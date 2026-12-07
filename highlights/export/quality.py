@@ -11,5 +11,22 @@ FINAL = [*_COMMON, "-crf", "18", "-maxrate", "50M", "-bufsize", "100M"]
 DRAFT = [*_COMMON, "-crf", "14"]
 
 
+def source_label(video) -> str:
+    """"1440p 60FPS" quando a gravação é mesmo 1440p (ou mais) a 60 fps; senão vazio. Vídeo de 1080p esticado
+    não ganha a etiqueta: o título prometeria o que o vídeo não entrega."""
+    import json
+    import shutil
+    import subprocess
+    try:
+        raw = subprocess.run([shutil.which("ffprobe") or "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                              "stream=height,avg_frame_rate", "-of", "json", str(video)], capture_output=True, text=True).stdout
+        stream = json.loads(raw)["streams"][0]
+        top, bottom = (float(n) for n in stream["avg_frame_rate"].split("/"))
+        fps, height = top / bottom if bottom else 0.0, int(stream["height"])
+    except (OSError, ValueError, KeyError, IndexError):
+        return ""
+    return "1440p 60FPS" if height >= HEIGHT and fps >= 59 else ""
+
+
 def wide_size(width: int, height: int) -> tuple[int, int]:
     return round(width * HEIGHT / height / 2) * 2, HEIGHT

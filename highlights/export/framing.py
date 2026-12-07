@@ -1,20 +1,21 @@
 """Câmera inteligente do Short, no PC: a partir das marcas da IA (onde estão o jogador e o alvo em cada foto),
-calcula para onde o recorte vertical olha e quanto aproxima, andando suave.
+calcula para onde a câmera olha e quanto da cena mostra, andando suave.
 
-- Mantém os dois no quadro, com folga. Se não couberem juntos, o jogador fica inteiro e o recorte puxa para o alvo.
-- Aproxima quando estão perto ou pequenos (até MAX_ZOOM) e abre quando se afastam. Na altura, fica a meio caminho
-  entre eles e o meio da tela, para não perder a barra do boss.
-- Não treme: mudança pequena é ignorada, e o recorte só anda quando precisa.
+- Abre quando a ação não cabe no recorte (golpe largo, inimigo longe): até a cena inteira, com o fundo desfocado em
+  cima e embaixo. Abre um pouco antes, para não perder o começo do golpe, e fecha de novo quando volta a caber.
+- Aproxima quando estão perto ou pequenos (até MAX_ZOOM). Se o recorte de sempre já enquadra bem, não mexe.
+- Não treme: mudança pequena é ignorada, e a câmera só anda quando precisa.
 """
 from __future__ import annotations
 
 MAX_ZOOM = 1.2   # mais que isso perde nitidez e corta o que está no alto (barra do boss)
 PAD_X, PAD_Y = 0.04, 0.08   # folga em volta de quem importa (fração da tela)
-STILL_X, STILL_ZOOM = 0.05, 0.08  # abaixo disso, o recorte não se mexe
+STILL_X, STILL_ZOOM = 0.05, 0.08  # abaixo disso, a câmera não se mexe
 
 
 def _target(mark: dict, width: float) -> tuple[float, float, float] | None:
-    """Centro (x, y) e zoom ideais para uma foto. `width`: largura do recorte sem zoom, em fração da tela."""
+    """Centro (x, y) e quanto da largura da tela mostrar, para uma foto. `width`: o recorte de sempre, em fração da
+    tela. Mostra entre width / MAX_ZOOM (aproximado) e 1 (a cena inteira)."""
     player, enemy = mark.get("jogador"), mark.get("alvo")
     if not player:
         return None
@@ -22,39 +23,44 @@ def _target(mark: dict, width: float) -> tuple[float, float, float] | None:
     left, right = min(b["x"] for b in boxes), max(b["x"] + b["w"] for b in boxes)
     top, bottom = min(b["y"] for b in boxes), max(b["y"] + b["h"] for b in boxes)
     need_w, need_h = right - left + 2 * PAD_X, bottom - top + 2 * PAD_Y
-    if need_w > width:  # não cabem os dois: o jogador inteiro, o mais perto possível do alvo
-        side = width / 2 - player["w"] / 2 - PAD_X
-        middle = player["x"] + player["w"] / 2
-        center = min(middle + max(0.0, side), max(middle - max(0.0, side), (left + right) / 2))
-        return center, (top + bottom) / 2, 1.0
+    if need_w > width:  # não cabem no recorte: abre até caber (no máximo, a cena inteira)
+        return (left + right) / 2, 0.5, min(1.0, need_w)
     zoom = max(1.0, min(MAX_ZOOM, width / need_w, 1 / need_h))
-    return (left + right) / 2, ((top + bottom) / 2 + 0.5) / 2, zoom
+    return (left + right) / 2, ((top + bottom) / 2 + 0.5) / 2, width / zoom
 
 
 def path(marks: list[dict], width: float) -> list[tuple[float, float, float, float]] | None:
-    """[(segundo, centro x, centro y, zoom)] para o trecho, ou None se a IA viu o jogador em menos da metade das fotos
-    (aí fica o enquadramento de sempre). `marks`: [{"t", "jogador", "alvo"}], t contado do início do trecho."""
+    """[(segundo, centro x, centro y, largura mostrada)] para o trecho, ou None se a IA viu o jogador em menos da
+    metade das fotos (aí fica o enquadramento de sempre). `marks`: [{"t", "jogador", "alvo"}], t do início do trecho."""
     found = [(m["t"], _target(m, width)) for m in sorted(marks, key=lambda m: m["t"])]
     if not found or sum(1 for _, aim in found if aim) * 2 < len(found):
         return None
-    first = next(aim for _, aim in found if aim)
-    x, y, zoom = first
+    x, y, shown = next(aim for _, aim in found if aim)
     keys = []
     for t, aim in found:
         if aim:
             if abs(aim[0] - x) > STILL_X * width:
                 x = aim[0]
-            if abs(aim[2] - zoom) > STILL_ZOOM:
-                zoom = aim[2]
-            if zoom > 1.0:
-                y = aim[1]
-        keys.append((t, x, y, zoom))
+            if abs(aim[2] - shown) > STILL_ZOOM * shown:
+                shown = aim[2]
+            y = aim[1] if shown < width else 0.5
+        keys.append((t, x, y, shown))
+    # Abre antes: em cada foto vale a maior abertura dela e das vizinhas, assim o golpe largo já começa enquadrado.
+    opened = [max(k[3] for k in keys[max(0, i - 1): i + 2]) for i in range(len(keys))]
+    keys = [(t, x, y, max(shown, wide)) for (t, x, y, shown), wide in zip(keys, opened)]
     # Média com os vizinhos: a câmera chega ao novo ponto aos poucos, sem tranco.
     smooth = []
     for i, (t, *_) in enumerate(keys):
         near = keys[max(0, i - 1): i + 2]
         smooth.append((t, *(sum(k[j] for k in near) / len(near) for j in (1, 2, 3))))
-    return [(round(t, 2), round(x, 4), round(y, 4), round(z, 3)) for t, x, y, z in smooth]
+    return [(round(t, 2), round(x, 4), round(y, 4), round(w, 4)) for t, x, y, w in smooth]
+
+
+def opened(keys: list[tuple[float, float, float, float]], width: float, moment: float) -> bool:
+    """A câmera está aberta (mostrando mais que o recorte de sempre) neste segundo do trecho?"""
+    before = [k for k in keys if k[0] <= moment] or keys[:1]
+    after = [k for k in keys if k[0] >= moment] or keys[-1:]
+    return max(before[-1][3], after[0][3]) > width * (1 + STILL_ZOOM)
 
 
 def _curve(keys: list[tuple[float, float]]) -> str:
@@ -64,13 +70,15 @@ def _curve(keys: list[tuple[float, float]]) -> str:
     return "+".join([f"{keys[0][1]:.4f}", *steps])
 
 
-def crop_filter(keys: list[tuple[float, float, float, float]], crop_w: int, height: int) -> str:
-    """Zoom e recorte (crop_w x height) que acompanham as marcas. Sem zoom no trecho todo, só recorta."""
-    x = _curve([(t, cx) for t, cx, _, _ in keys])
-    zooms = [(t, z) for t, _, _, z in keys]
-    if all(z <= 1.001 for _, z in zooms):
-        return f"crop={crop_w}:{height}:x='clip(({x})*iw-{crop_w / 2:.1f},0,iw-{crop_w})':y=0"
-    z, y = _curve(zooms), _curve([(t, cy) for t, _, cy, _ in keys])
-    return (f"scale=w='trunc(iw*({z})/2)*2':h='trunc(ih*({z})/2)*2':eval=frame:flags=bicubic,"
-            f"crop={crop_w}:{height}:x='clip(({x})*iw-{crop_w / 2:.1f},0,iw-{crop_w})'"
-            f":y='clip(({y})*ih-{height / 2:.1f},0,ih-{height})'")
+def graph(keys: list[tuple[float, float, float, float]], width: int, out_w: int, out_h: int) -> str:
+    """Filtro completo ([0:v] -> [v]): o jogo, do tamanho que a câmera pede a cada instante, sobre o próprio vídeo
+    desfocado. Mostrando a cena inteira vira uma faixa no meio; aproximado, enche a tela."""
+    scale = _curve([(t, out_w / (shown * width)) for t, _, _, shown in keys])
+    x, y = _curve([(t, cx) for t, cx, _, _ in keys]), _curve([(t, cy) for t, _, cy, _ in keys])
+    return (f"[0:v]split=2[a][b];[b]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,"
+            f"boxblur=8:4,scale={out_w}:{out_h},eq=brightness=-0.12,setsar=1[bg];"
+            f"[a]scale=w='trunc((iw*({scale})+1)/2)*2':h='trunc((ih*({scale})+1)/2)*2':eval=frame:flags=bicubic,setsar=1[fg];"
+            # clip() com o mínimo acima do máximo some com o jogo: menor que a tela, centraliza.
+            f"[bg][fg]overlay=x='if(gte(w,W),clip(W/2-({x})*w,W-w,0),(W-w)/2)'"
+            f":y='if(gte(h,H),clip(H/2-({y})*h,H-h,0),(H-h)/2)'"
+            f":eval=frame:shortest=1[v]")

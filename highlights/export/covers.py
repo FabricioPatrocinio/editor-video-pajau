@@ -26,6 +26,16 @@ WHITE, BLACK = (255, 255, 255), (0, 0, 0)
 STYLE_DEFAULTS = {"font": "anton", "color": "amarelo", "side": "direita", "focus": 0.5}
 
 
+# Japonês: as fontes do jogo não têm, então usa a do sistema (Yu Gothic no Windows, Noto no Linux).
+JAPANESE_FONTS = [Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / name for name in ("YuGothB.ttc", "meiryob.ttc", "msgothic.ttc")] + \
+    [Path("/usr/share/fonts/opentype/noto") / name for name in ("NotoSansCJK-Bold.ttc", "NotoSerifCJK-Bold.ttc")]
+
+
+def japanese_font(size: int) -> ImageFont.FreeTypeFont | None:
+    found = next((path for path in JAPANESE_FONTS if path.exists()), None)
+    return ImageFont.truetype(str(found), size) if found else None
+
+
 def _font(size: int, name: str = "anton") -> ImageFont.FreeTypeFont:
     path = FONTS_DIR / FONTS.get(name, FONTS["anton"])
     return ImageFont.truetype(str(path), size) if path.exists() else ImageFont.load_default(size)
@@ -127,8 +137,23 @@ def _game_tag(image: Image.Image, game: str, accent) -> None:
     draw.text((left, top), name, font=fnt, fill=WHITE)
 
 
+def _badge(image: Image.Image, text: str, side: str, accent) -> None:
+    """Etiqueta da série no topo, do lado do texto: quem acompanha acha a próxima parte de olho."""
+    width, height = image.size
+    fnt = _font(int(height * 0.075))
+    draw = ImageDraw.Draw(image)
+    length, pad = draw.textlength(text, font=fnt), height * 0.018
+    left = {"esquerda": width * 0.05, "direita": width * 0.95 - length - 2 * pad}.get(side, (width - length) / 2 - pad)
+    top = height * 0.06
+    draw.rounded_rectangle((left, top, left + length + 2 * pad, top + fnt.size * 1.2 + pad), radius=int(pad),
+                           fill=accent, outline=BLACK, width=max(3, int(pad / 3)))
+    draw.text((left + pad, top + pad * 0.35), text, font=fnt, fill=BLACK)
+
+
 def render_cover(frame: Path, text: str, output: Path, aspect: str = "16:9", font: str = "anton",
-                 color: str = "amarelo", side: str = "direita", focus: float = 0.5, game: str = "") -> Path:
+                 color: str = "amarelo", side: str = "direita", focus: float = 0.5, game: str = "",
+                 sub: list[tuple[str, str]] = (), badge: str = "") -> Path:
+    """`sub`: linhas menores embaixo do texto, [(texto, "pt", "en" ou "ja")]. `badge`: etiqueta no topo (a parte da série)."""
     width, height = SIZES.get(aspect, SIZES["16:9"])
     side = side if side in SIDES else "direita"
     if aspect == "9:16":
@@ -152,15 +177,19 @@ def render_cover(frame: Path, text: str, output: Path, aspect: str = "16:9", fon
         box_w = width * {"baixo": 0.9, "meio": 0.8}.get(side, 0.5)
         box_h = height * (0.24 if aspect == "9:16" else 0.62)
         size = int(height * (0.1 if aspect == "9:16" else 0.24))
+        subs = lambda big: [(t, japanese_font(int(big * 0.34)) if kind == "ja" else _font(int(big * 0.34), font), kind)
+                            for t, kind in sub if t and (kind != "ja" or japanese_font(10))]
+        sub_h = lambda big: int(big * 0.34 * 1.3) * len(subs(big))
         while size > 40:
             fnt = _font(size, font)
-            if max(draw.textlength(l, font=fnt) for l in lines) <= box_w and size * 1.05 * len(lines) <= box_h:
+            wide = max([draw.textlength(l, font=fnt) for l in lines] + [draw.textlength(t, font=f) for t, f, _ in subs(size)])
+            if wide <= box_w and size * 1.05 * len(lines) + sub_h(size) <= box_h:
                 break
             size = int(size * 0.94)
         fnt = _font(size, font)
         line_h = int(size * 1.04)
-        top = {"baixo": height * 0.86 - line_h * len(lines), "meio": height * 0.49 - line_h * len(lines) / 2}.get(
-            side, (height - line_h * len(lines)) / 2)
+        block = line_h * len(lines) + sub_h(size)
+        top = {"baixo": height * 0.86 - block, "meio": height * 0.49 - block / 2}.get(side, (height - block) / 2)
         stroke = max(4, size // 9)
         lefts = [{"esquerda": width * 0.05, "direita": width * 0.95 - draw.textlength(l, font=fnt)}.get(
             side, (width - draw.textlength(l, font=fnt)) / 2) for l in lines]
@@ -176,10 +205,19 @@ def render_cover(frame: Path, text: str, output: Path, aspect: str = "16:9", fon
                           stroke_fill=BLACK)
                 draw.text((left, y), word, font=fnt, fill=fill, stroke_width=stroke, stroke_fill=BLACK)
                 left += draw.textlength(word, font=fnt) + space
+        y = top + len(lines) * line_h + size * 0.08
+        for line, small, kind in subs(size):
+            length = draw.textlength(line, font=small)
+            left = {"esquerda": width * 0.05, "direita": width * 0.95 - length}.get(side, (width - length) / 2)
+            draw.text((left, y), line, font=small, fill=accent if kind == "pt" else WHITE,  # o modo ganha a cor
+                      stroke_width=max(3, small.size // 8), stroke_fill=BLACK)
+            y += int(size * 0.34 * 1.3)
         tilt = {"esquerda": 3, "direita": -3}.get(side, 2)
         center = {"esquerda": (width * 0.28, height / 2), "direita": (width * 0.72, height / 2)}.get(side, None)
         layer = layer.rotate(tilt, resample=Image.BICUBIC, center=center)
         image.paste(layer, (0, 0), layer)
+    if badge:
+        _badge(image, badge, side, accent if lines and lines[0] else COLORS.get(color, COLORS["amarelo"]))
     if aspect == "9:16" and game.strip():
         _game_tag(image, game.strip(), COLORS[readable(color, image.crop((0, 0, width, int(height * 0.14))))])
 
@@ -236,8 +274,17 @@ def _style(idea: dict) -> dict:
     return style
 
 
+def series_extras(serie: dict | None) -> dict:
+    """O que a capa de live de zeramento leva além do texto (export/series.py guarda em "serie")."""
+    if not serie:
+        return {}
+    mode = re.sub(r"^modo\s+", "", str(serie.get("modo", "")).strip(), flags=re.I)
+    sub = [(f"MODO {mode.upper()}" if mode else "", "pt"), (serie.get("ingles", ""), "en"), (serie.get("japones", ""), "ja")]
+    return {"sub": [line for line in sub if line[0]], "badge": serie.get("etiqueta", "")}
+
+
 def make_covers(video: str | Path, ideas: list[dict], items: list[dict], folder: Path, aspect: str,
-                game: str = "") -> list[dict]:
+                game: str = "", serie: dict | None = None) -> list[dict]:
     """Gera até 3 capas. Sem ideias da IA, usa o meio dos primeiros trechos com o nome do capítulo."""
     if not ideas:
         ideas = [{"time": (i["start"] + i["end"]) / 2, "text": i.get("chapter", ""), "why": i.get("reason", "")}
@@ -248,10 +295,11 @@ def make_covers(video: str | Path, ideas: list[dict], items: list[dict], folder:
         seconds = sharpest_near(video, _scene_time(idea.get("time"), items), items, 0.3 if idea.get("seen") else 1.5)
         frame = grab_frame(video, seconds, folder / f"cena-{number}.jpg")
         style = _style(idea)
-        path = render_cover(frame, str(idea.get("text", "")), folder / f"capa-{number}.jpg", aspect, game=game, **style)
+        path = render_cover(frame, str(idea.get("text", "")), folder / f"capa-{number}.jpg", aspect, game=game,
+                            **series_extras(serie), **style)
         covers.append({"path": str(path), "frame": str(frame), "time": seconds, "text": str(idea.get("text", "")),
                        "why": str(idea.get("why", "")), **style})
-    _save(folder, {"aspect": aspect, "jogo": game.strip(), "covers": covers})
+    _save(folder, {"aspect": aspect, "jogo": game.strip(), "covers": covers, **({"serie": serie} if serie else {})})
     return covers
 
 
@@ -339,7 +387,8 @@ def _restyle(folder: Path, number: int, **changes) -> list[dict]:
     cover.update({k: v for k, v in changes.items() if v is not None})
     style = _style(cover)
     cover.update(style)
-    render_cover(Path(cover["frame"]), cover["text"], Path(cover["path"]), data["aspect"], game=data.get("jogo", ""), **style)
+    render_cover(Path(cover["frame"]), cover["text"], Path(cover["path"]), data["aspect"], game=data.get("jogo", ""),
+                 **series_extras(data.get("serie")), **style)
     _save(folder, data)
     return data["covers"]
 

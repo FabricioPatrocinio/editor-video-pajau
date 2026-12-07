@@ -32,7 +32,8 @@
   </div>
   <textarea class="form-control mb-2" name="pedido" rows="3" placeholder="Ex.: só as vitórias contra os bosses, sem as mortes"></textarea>
   <script type="application/json" id="pedidos-json" data-repetir="{{ 1 if repeat else 0 }}">{{ past|tojson }}</script>
-  <div class="form-check form-switch mb-4"><input class="form-check-input" type="checkbox" name="inteiro" id="inteiro"><label class="form-check-label" for="inteiro">🎵 Sem cortes no meio <small class="muted d-block">Só apara o começo e o fim. Para vídeo já editado ou com música de fundo.</small></label></div>
+  <div class="form-check form-switch mb-2"><input class="form-check-input" type="checkbox" name="inteiro" id="inteiro"><label class="form-check-label" for="inteiro">🎵 Sem cortes no meio <small class="muted d-block">Só apara o começo e o fim. Para vídeo já editado ou com música de fundo.</small></label></div>
+  <div class="form-check form-switch mb-4 only-video"><input class="form-check-input" type="checkbox" name="qualidade" id="qualidade" checked><label class="form-check-label" for="qualidade">📺 "1440p 60FPS" no título <small class="muted d-block">Só no vídeo longo e só se a gravação for mesmo 1440p a 60 fps. Também vai na descrição e nas tags.</small></label></div>
 
   <div class="label">Formato</div>
   <div class="seg mb-3">
@@ -94,6 +95,7 @@
         <div class="form-check form-switch mt-2"><input class="form-check-input" type="checkbox" name="seguir" id="seguir" {% if short.follow %}checked{% endif %}><label class="form-check-label" for="seguir">🎯 Seguir a ação</label></div>
         <div class="form-check form-switch"><input class="form-check-input" type="checkbox" name="legenda" id="legenda" {% if short.subtitles %}checked{% endif %}><label class="form-check-label" for="legenda">💬 Legenda na tela</label></div>
         <div class="form-check form-switch"><input class="form-check-input" type="checkbox" name="reacoes" id="reacoes" {% if short.punch %}checked{% endif %}><label class="form-check-label" for="reacoes">💥 Zoom nas reações</label></div>
+        <div class="form-check form-switch"><input class="form-check-input" type="checkbox" name="camera_ia" id="camera_ia" {% if short.smart %}checked{% endif %}><label class="form-check-label" for="camera_ia">🎥 Câmera inteligente <small class="muted d-block">A IA acha você e o inimigo: a câmera aproxima e abre para não perder o golpe. Uma chamada de IA a mais por Short.</small></label></div>
       </div>
     </div>
   </div>

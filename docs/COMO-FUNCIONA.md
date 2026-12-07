@@ -40,7 +40,7 @@ O que o pedido proíbe vira intervalo proibido: a IA é avisada antes, e o que a
 Você vê os trechos, troca por uma reserva, ajusta o começo e o fim, muda efeito ou transição. O vídeo só é gerado quando você clica em **Gerar**. Com **Publicar sozinho** ligado, ele já vai para o YouTube logo depois.
 
 ### 6. Gerar vídeo
-O FFmpeg corta e monta tudo em **1440p a 60 fps** (Short em 1440×2560). No Short, o recorte vertical segue a ação (em teste: a IA marca o jogador e o alvo e o PC aproxima com suavidade, ligado com `PAJAU_ENQUADRAR=1`). A legenda usa um modelo de fala maior e só mostra o que ouviu com segurança. O gancho entra por cima. A IA sugere títulos, descrição, hashtags e 3 capas, que você pode trocar na hora.
+O FFmpeg corta e monta tudo em **1440p a 60 fps** (Short em 1440×2560). No Short, o recorte vertical segue a ação (com a opção "🎥 Câmera inteligente", desligada por padrão: a IA marca o jogador e o alvo; o PC aproxima quando estão perto e abre até a cena inteira quando o golpe não cabe, sem o zoom de reação por cima). Na capa do Short o texto fica no meio, longe do título que o YouTube escreve embaixo, com o nome do jogo no topo. A legenda usa um modelo de fala maior e só mostra o que ouviu com segurança. O gancho entra por cima. A IA sugere títulos, descrição, hashtags e 3 capas, que você pode trocar na hora.
 
 ### 7. Publicar
 - **YouTube:** envia com título, descrição e capa. Escolhe o horário respeitando o ritmo do canal (Shorts com 3 h de folga, vídeos longos com 20 h) e estreia só quando o HD já está pronto.
@@ -62,6 +62,7 @@ A IA pode ser a sua assinatura do Claude (sem custo extra) ou uma chave de API (
 
 ## Onde ficam as coisas
 
+- **Capa de live** (menu 🖼️): para lives de zeramento. Você escolhe o vídeo, o jogo e a parte; saem 3 capas com "ZERANDO" grande, "FULL GAME PLAYTHROUGH", a etiqueta "PART 3" e, se quiser, o nome do jogo em japonês (a IA traduz uma vez e guarda). Ficam em `output/capas-de-live/`.
 - **`output/`**: uma pasta por gravação analisada, com o mapa, as medições e uma pasta por corte em `cortes/` (plano, vídeo final, capas, números do YouTube).
 - **`data/`**: o que é seu e não vai para o GitHub: chaves e acessos do YouTube e do TikTok, canais, histórico de pedidos e o registro de erros em `data/logs/erros.jsonl`.
 

@@ -17,8 +17,8 @@ def _ffmpeg() -> str:
 def _smart_marks(video: Path, cuts: list[Cut], folder: Path, shorts: dict, notes: list[str] | None) -> dict:
     """Câmera inteligente (ai/framing.py): a IA marca jogador e alvo. Desligada, ou se falhar, fica o enquadramento de sempre."""
     from ..ai.config import env_flag
-    # Em teste: liga com PAJAU_ENQUADRAR=1.
-    if not (shorts["follow"] and shorts["layout"] == "jogo" and env_flag("PAJAU_ENQUADRAR", False)):
+    # Desligada por padrão: liga na tela ("Câmera inteligente") ou com PAJAU_ENQUADRAR=1.
+    if not (shorts["follow"] and shorts["layout"] == "jogo" and (shorts.get("smart") or env_flag("PAJAU_ENQUADRAR", False))):
         return {}
     try:
         from ..ai.framing import mark
@@ -44,6 +44,14 @@ def _smart_path(smart: dict, cut: Cut, width: int, height: int, shorts: dict):
         return None
     aspect, _ = game_box(width, height, float(shorts["zoom"]))
     return path(marks, min(width, _even(height * aspect)) / width)
+
+
+def _opened(keys, moment: float, width: int, height: int, shorts: dict) -> bool:
+    """A câmera inteligente abriu neste segundo? Aí o zoom de reação ficaria por cima do golpe largo."""
+    from .framing import opened
+    from .shorts import _even, game_box
+    aspect, _ = game_box(width, height, float(shorts["zoom"]))
+    return opened(keys, min(width, _even(height * aspect)) / width, moment)
 
 
 def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspect: str = "16:9", mode: str = "precise",
@@ -96,8 +104,10 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
                 track = _smart_path(smart, cut, width, height, shorts) or track_action(video, cut.start, cut.end, focus)
             graph = vertical_graph(width, height, shorts, focus, track, camera_timeline(video, cut.start, cut.end, shorts))
             if shorts.get("punch"):
+                wide = track if track and len(track[0]) == 4 else None
                 punch = punch_filter([p for p in reaction_peaks(video, cut.start, cut.end)
-                                      if impact is None or abs(p - impact) > 2])  # o golpe já tem o zoom dele
+                                      if (impact is None or abs(p - impact) > 2)  # o golpe já tem o zoom dele
+                                      and not (wide and _opened(wide, p, width, height, shorts))])  # câmera aberta: golpe largo
                 if punch:
                     graph = graph[:-3] + f"[pre];[pre]{punch}[v]"
         else:

@@ -399,11 +399,11 @@ def _inspect(output: Path, clean: list[dict], spare: list[dict], avoid: str, bri
 
 def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid: str, target_duration: float,
                  aspect: str = "16:9", progress: Progress = _no_progress, sheet: dict | None = None,
-                 channel: str = "", used: list[tuple[float, float]] = ()) -> ReviewPlan:
+                 channel: str = "", used: list[tuple[float, float]] = (), quality: bool = True) -> ReviewPlan:
     """Plano da IA com as regras do pedido valendo à força (ver analysis/rules.py): o que é proibido é medido
     antes, vai para a IA evitar, e o que ainda sobrar é cortado do plano. `sheet` é a ficha do pedido (ai/intent.py);
     sem ela (linha de comando), as regras saem das palavras do texto. `channel` é o canal em texto (channel_prompt).
-    `used`: o que já está em outro Short do mesmo pedido."""
+    `used`: o que já está em outro Short do mesmo pedido. `quality`: "1440p 60FPS" no título do vídeo longo."""
     from . import montage
     from .ai import intent
     from .ai.config import env_flag
@@ -507,6 +507,9 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
         plan.publication["hook"] = ""
     elif sheet and sheet["gancho_texto"]:
         plan.publication["hook"] = sheet["gancho_texto"]
+    if quality and aspect != "9:16":
+        from .export.quality import source_label
+        plan.publication = quality_tag(plan.publication, source_label(video_path(output)))
     write_publication(output, plan.publication, [asdict(item) for item in plan.items], aspect)
     log_run(output, candidates, plan, briefing, avoid, target_duration, time.monotonic() - started)
     (output / "ia-plan.json").write_text(json.dumps({
@@ -620,6 +623,20 @@ def chapters(items: list[dict]) -> list[tuple[float, str]]:
             result.append((max(0.0, position), name))
         position += float(item["end"]) - float(item["start"]) + extra({"impact": 0, "effect": "", **item})
     return result
+
+
+def quality_tag(publication: dict, label: str) -> dict:
+    """Põe "1440p 60FPS" no fim dos títulos (se couber nos 100 caracteres do YouTube), na descrição e nas hashtags
+    (que viram as tags do vídeo). Só no vídeo longo: no Short ninguém escolhe pela resolução."""
+    if not label or not publication:
+        return publication
+    pub = dict(publication)
+    pub["titles"] = [t if label.lower() in t.lower() or len(t) + len(label) + 1 > 100 else f"{t} {label}"
+                     for t in pub.get("titles", [])]
+    if label.lower() not in pub.get("description", "").lower():
+        pub["description"] = f"{pub.get('description', '').rstrip()}\n\n🎮 Gameplay em {label}.".lstrip()
+    pub["hashtags"] = list(pub.get("hashtags", [])) + [t for t in ("#1440p", "#60fps") if t not in pub.get("hashtags", [])]
+    return pub
 
 
 def publication_text(publication: dict, items: list[dict], aspect: str) -> str:

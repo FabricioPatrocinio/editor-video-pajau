@@ -15,22 +15,32 @@ def test_segue_jogador_e_alvo_sem_tremer():
     assert len({k[1] for k in framing.path(shaky, 0.42)}) == 1  # oscilação pequena: a câmera fica parada
     moved = shaky[:3] + [{"t": t * 1.5, "jogador": box(0.70, 0.6), "alvo": box(0.80, 0.5, 0.15, 0.3)} for t in range(3, 6)]
     keys = framing.path(moved, 0.42)
-    assert keys[0][1] < 0.5 and keys[-1][1] > 0.7 and all(1.0 <= k[3] <= framing.MAX_ZOOM for k in keys)
+    assert keys[0][1] < 0.5 and keys[-1][1] > 0.7
+    assert all(0.42 / framing.MAX_ZOOM - 1e-3 <= k[3] <= 0.42 + 1e-3 for k in keys)  # cabem: no máximo o de sempre
 
 
-def test_longe_demais_fica_o_jogador_inteiro_e_sem_jogador_volta_ao_de_sempre():
-    far = {"t": 0, "jogador": box(0.2, 0.6), "alvo": box(0.9, 0.5, 0.15, 0.3)}
-    x, _, zoom = framing._target(far, 0.42)
-    assert zoom == 1.0 and x - 0.21 <= 0.2 - 0.03 and x > 0.2  # o jogador cabe e o recorte puxa para o alvo
+def test_golpe_largo_abre_a_camera_antes_e_fecha_depois():
+    close = lambda t: {"t": t, "jogador": box(0.45, 0.6), "alvo": box(0.55, 0.5, 0.15, 0.3)}
+    far = {"t": 4.5, "jogador": box(0.15, 0.6), "alvo": box(0.85, 0.5, 0.2, 0.4)}
+    x, _, shown = framing._target(far, 0.42)
+    assert shown > 0.8 and abs(x - 0.5) < 0.05  # mostra os dois, longe um do outro
+    keys = framing.path([close(0), close(1.5), close(3.0), far, close(6.0), close(7.5), close(9.0)], 0.42)
+    widths = {t: w for t, _, _, w in keys}
+    assert widths[3.0] > 0.5 and widths[4.5] > 0.5  # já abre na foto de antes do golpe
+    assert widths[0] <= 0.42 and widths[9.0] <= 0.42  # e volta ao recorte de sempre
+    assert framing.opened(keys, 0.42, 4.5) and not framing.opened(keys, 0.42, 0.0)
     assert framing.path([{"t": t, "jogador": None, "alvo": None} for t in range(4)], 0.42) is None
 
 
 def test_filtro_da_camera_inteligente_roda_no_ffmpeg(tmp_path):
-    keys = [(0.0, 0.3, 0.5, 1.0), (1.0, 0.6, 0.55, 1.2), (2.0, 0.6, 0.55, 1.2)]
+    keys = [(0.0, 0.3, 0.5, 0.42), (1.0, 0.5, 0.5, 1.0), (2.0, 0.6, 0.55, 0.35)]
     graph = vertical_graph(640, 360, {**DEFAULTS, "zoom": 85}, 0.5, keys)
     assert "eval=frame" in graph
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=10", "-t", "2.5",
                     "-filter_complex", graph, "-map", "[v]", str(tmp_path / "s.mp4")], check=True)
+    size = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0",
+                           str(tmp_path / "s.mp4")], capture_output=True, text=True).stdout.strip()
+    assert size == "1440,2560"
 
 
 def test_ia_marca_uma_vez_e_guarda(tmp_path, monkeypatch):
