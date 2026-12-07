@@ -5,8 +5,11 @@ Tudo é desenhado no seu PC. A IA só diz qual cena usar, o texto, o lado do tex
 from __future__ import annotations
 
 import json
+import os
+import re
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -227,19 +230,85 @@ def make_covers(video: str | Path, ideas: list[dict], items: list[dict], folder:
     return covers
 
 
+LOCK = threading.RLock()  # cliques seguidos na tela (cor, fonte, texto) mexem nas capas um de cada vez
+BACKUP = "capas-anterior.json"
+
+
 def _save(folder: Path, data: dict) -> None:
-    (folder / "capas.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    """Grava inteiro ou nada (arquivo novo trocado de uma vez) e guarda a versão boa anterior."""
+    with LOCK:
+        path, temporary = folder / "capas.json", folder / "capas.json.novo"
+        try:
+            json.loads(path.read_text(encoding="utf-8"))
+            shutil.copyfile(path, folder / BACKUP)
+        except (OSError, ValueError):
+            pass
+        temporary.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(temporary, path)
+
+
+def _salvage(text: str, folder: Path) -> dict:
+    """Remonta as capas de um capas.json estragado (duas gravações misturadas): cada capa começa no "frame" da cena-N."""
+    covers = {}
+    for part in re.split(r'"frame":\s*', text)[1:]:
+        found = re.match(r'"[^"]*cena-(\d)\.jpg"', part)
+        if not found:
+            continue
+        number = int(found[1])
+        fields = {}
+        for key, value in re.findall(r'"(\w+)":\s*("(?:[^"\\]|\\.)*"|-?[\d.]+|true|false|null)', part):
+            if key == "path":  # começo da próxima capa
+                break
+            if key in fields:
+                continue
+            try:
+                fields[key] = json.loads(value)
+            except ValueError:
+                pass
+        covers[number] = fields
+    aspect = re.search(r'"aspect":\s*"([^"]+)"', text)
+    found = []
+    for number in range(1, 4):
+        frame, path = folder / f"cena-{number}.jpg", folder / f"capa-{number}.jpg"
+        if frame.exists() and path.exists():
+            idea = covers.get(number, {})
+            found.append({"path": str(path), "frame": str(frame), "time": idea.get("time", 0.0),
+                          "text": str(idea.get("text", "")), "why": str(idea.get("why", "")), **_style(idea)})
+    return {"aspect": aspect[1] if aspect else "16:9", "covers": found, "selected": 1}
 
 
 def load_covers(folder: Path) -> dict:
-    try:
-        return json.loads((folder / "capas.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {"aspect": "16:9", "covers": []}
+    """As capas do corte. Se o arquivo estragou, usa a versão anterior ou remonta pelo que sobrou, e conserta."""
+    with LOCK:
+        try:
+            return json.loads((folder / "capas.json").read_text(encoding="utf-8"))
+        except OSError:
+            return {"aspect": "16:9", "covers": []}
+        except ValueError:
+            pass
+        try:
+            data = json.loads((folder / BACKUP).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = _salvage((folder / "capas.json").read_text(encoding="utf-8", errors="replace"), folder)
+        if data["covers"]:
+            _save(folder, data)
+        return data
+
+
+def select_cover(folder: Path, number: int) -> None:
+    with LOCK:
+        data = load_covers(folder)
+        if data["covers"]:
+            _save(folder, {**data, "selected": number})
 
 
 def restyle_cover(folder: Path, number: int, **changes) -> list[dict]:
     """Muda texto, fonte, cor ou lado de uma capa já feita. Sem IA, na hora."""
+    with LOCK:
+        return _restyle(folder, number, **changes)
+
+
+def _restyle(folder: Path, number: int, **changes) -> list[dict]:
     data = load_covers(folder)
     cover = data["covers"][number - 1]
     cover.update({k: v for k, v in changes.items() if v is not None})
@@ -319,9 +388,10 @@ def scene_candidates(video: str | Path, items: list[dict], folder: Path, count: 
 
 def use_scene(folder: Path, number: int, video: str | Path, seconds: float) -> list[dict]:
     """Troca a foto de uma capa por outra cena, mantendo o texto. Sem IA."""
-    data = json.loads((folder / "capas.json").read_text(encoding="utf-8"))
-    cover = data["covers"][number - 1]
-    grab_frame(video, seconds, Path(cover["frame"]))
-    cover["time"] = seconds
-    _save(folder, data)
-    return restyle_cover(folder, number)
+    with LOCK:
+        data = load_covers(folder)
+        cover = data["covers"][number - 1]
+        grab_frame(video, seconds, Path(cover["frame"]))
+        cover["time"] = seconds
+        _save(folder, data)
+        return restyle_cover(folder, number)

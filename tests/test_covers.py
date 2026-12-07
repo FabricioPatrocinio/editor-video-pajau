@@ -69,3 +69,40 @@ def test_so_a_palavra_que_pesa_ganha_a_cor():
     fire, night = Image.new("RGB", (100, 50), (230, 40, 20)), Image.new("RGB", (100, 50), (10, 10, 20))
     assert readable("vermelho", night) == "vermelho" and readable("vermelho", fire) != "vermelho"
     assert readable("ciano", fire) == "ciano"
+
+
+def _covers(tmp_path, count=2):
+    video = tmp_path / "live.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=10",
+                    "-t", "6", str(video)], check=True)
+    ideas = [{"time": 1 + n, "text": f"CAPA *{n}*", "why": "x", "color": "laranja"} for n in range(count)]
+    make_covers(video, ideas, ITEMS, tmp_path / "capas", "16:9")
+    return tmp_path / "capas"
+
+
+def test_cliques_seguidos_nao_estragam_as_capas(tmp_path):
+    """06/12: trocar cor e fonte rápido gravou o capas.json duas vezes ao mesmo tempo e ele estragou."""
+    from concurrent.futures import ThreadPoolExecutor
+    from highlights.export.covers import load_covers, restyle_cover
+    folder = _covers(tmp_path)
+    colors = ["ciano", "vermelho", "amarelo", "branco"] * 3
+    with ThreadPoolExecutor(6) as pool:
+        list(pool.map(lambda c: restyle_cover(folder, 1, color=c), colors))
+    data = json.loads((folder / "capas.json").read_text())
+    assert len(data["covers"]) == 2 and data["covers"][0]["color"] in colors
+    assert load_covers(folder)["covers"][1]["text"] == "CAPA *1*"
+
+
+def test_capas_json_estragado_volta_sozinho(tmp_path):
+    from highlights.export.covers import BACKUP, load_covers, restyle_cover
+    folder = _covers(tmp_path)
+    good = (folder / "capas.json").read_text()
+    # Como no Windows: uma gravação curta (lista vazia) por cima do começo de uma longa.
+    broken = '{\n "aspect": "16:9",\n "covers": [],\n "selected": 1\n}' + good[60:]
+    (folder / "capas.json").write_text(broken)
+    data = load_covers(folder)
+    assert [c["text"] for c in data["covers"]] == ["CAPA *0*", "CAPA *1*"] and data["covers"][1]["color"] == "laranja"
+    assert json.loads((folder / "capas.json").read_text())["covers"]  # e o arquivo já foi consertado
+    restyle_cover(folder, 1, color="ciano")
+    (folder / "capas.json").write_text("{quebrado")
+    assert (folder / BACKUP).exists() and load_covers(folder)["covers"][0]["color"] == "laranja"  # volta à anterior boa
