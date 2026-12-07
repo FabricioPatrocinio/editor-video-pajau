@@ -2,7 +2,7 @@
 
 - Golpes sofridos e mortes: pela barra de vida do jogador (analysis/health.py), se o pedido proibir.
 - Surra (vários golpes seguidos ou muita vida perdida de uma vez): sempre, menos se a pessoa quer mostrar derrotas.
-- Telas pretas (loading, transição): sempre.
+- Telas pretas: só carregamento (tela preta longa). Escuro no meio da luta é o golpe especial e fica inteiro.
 - Imagem parada (ponto de save, menu, personagem esperando): sempre, menos quando alguém está falando.
 O que é proibido vai para a IA escolher melhor e, depois dela, é cortado do plano de qualquer jeito.
 O vídeo pode ficar mais curto, mas não desobedece.
@@ -22,9 +22,11 @@ import numpy as np
 from . import health
 
 # Quanto tirar em volta de cada evento, em segundos (antes, depois).
-# Escuro curto no meio da ação é o efeito do golpe especial (o issen escurece ~0,6 s antes do corte): fica.
-# Tela de carregamento e fade entre cenas passam de 1 s.
-BLACK_MIN = 1.0
+# Tela preta NÃO é parte morta por padrão: no meio da luta é o golpe especial (o issen escurece de 0,5 a 2 s, com o brilho
+# no peito do personagem) e é o momento mais bonito. Só sai a de carregamento, que é longa.
+LOADING = 4.0
+RESPAWN = 15.0  # escuro até 15 s depois de uma morte é a volta ao ponto de partida: sai como carregamento
+LEAD, AFTER = 1.0, 3.0  # em volta do escuro: a tela cinza que anuncia o golpe e, depois, o corte e o resultado
 MARGIN = {"golpe sofrido": (0.8, 1.2), "morte": (5.0, 12.0), "tela preta": (0.15, 0.15), "parado": (0.0, 0.0)}
 # Quanto a imagem muda em 0,25 s, em relação ao brilho dela. Medido: save 0,01 a 0,03; andar ou lutar, de 0,08 para cima.
 STILL, STILL_SECONDS, STILL_FPS = 0.04, 2.5, 4
@@ -200,7 +202,7 @@ def measure(output: Path, video: str | Path, windows: list[tuple[float, float]],
     usual = sum(e["ate"] - e["em"] for e in quiet) > 0.35 * sum(b - a for a, b in windows)
     events = [e for e in events if e["tipo"] != "parado" or
               not (usual or any(e["em"] - 3 <= t <= e["ate"] for t in speech))]
-    return forbidden(events, rules), notes
+    return forbidden(events, rules, _deaths(known)), notes
 
 
 def feats(output: Path, windows: list[tuple[float, float]]) -> dict[str, bool | None]:
@@ -233,13 +235,24 @@ def beatings(events: list[dict]) -> list[tuple[float, float, str]]:
     return found
 
 
-def forbidden(events: list[dict], rules: set[str]) -> list[tuple[float, float, str]]:
+def in_action(black: dict, deaths: list[float]) -> bool:
+    """Escuro no meio da luta (golpe especial), e não carregamento nem a volta depois de morrer."""
+    return black["ate"] - black["em"] < LOADING and not any(0 <= black["em"] - d <= RESPAWN for d in deaths)
+
+
+def _deaths(known: dict) -> list[float]:
+    """As mortes medidas em qualquer pedaço da live (o escuro da volta pode cair noutro pedaço)."""
+    return sorted({e["em"] for events in known.values() for e in events if e["tipo"] == "morte"})
+
+
+def forbidden(events: list[dict], rules: set[str], deaths: list[float] | None = None) -> list[tuple[float, float, str]]:
     """Intervalos proibidos (com folga em volta), já juntando os que se encostam."""
+    deaths = [e["em"] for e in events if e["tipo"] == "morte"] if deaths is None else deaths
     ranges = []
     for event in events:
         if event["tipo"] not in ("tela preta", "parado") and event["tipo"] not in rules:
             continue
-        if event["tipo"] == "tela preta" and event["ate"] - event["em"] < BLACK_MIN:
+        if event["tipo"] == "tela preta" and in_action(event, deaths):
             continue
         before, after = MARGIN[event["tipo"]]
         ranges.append((event["em"] - before, event.get("ate", event["em"]) + after, event["tipo"]))
@@ -252,6 +265,56 @@ def forbidden(events: list[dict], rules: set[str]) -> list[tuple[float, float, s
         else:
             merged.append((low, high, kind))
     return merged
+
+
+def blacks(output: Path) -> list[tuple[float, float]]:
+    """Os escuros no meio da luta medidos na live (golpe especial, flash): os que ficam no vídeo."""
+    try:
+        known = json.loads((live_folder(output) / "eventos.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    deaths = _deaths(known)
+    return sorted({(e["em"], e["ate"]) for events in known.values() for e in events
+                   if e["tipo"] == "tela preta" and in_action(e, deaths)})
+
+
+def whole_blacks(items: list[dict], dark: list[tuple[float, float]], ranges: list[tuple[float, float, str]],
+                 removed: list[dict] = ()) -> list[dict]:
+    """Nenhum trecho começa ou acaba no meio (ou perto) de um escuro: o golpe especial entra inteiro, com a tela que o
+    anuncia e o resultado depois. Sem invadir o que foi proibido ou tirado, nem repetir imagem de outro trecho. Se um
+    corte (menu aberto, por exemplo) fica entre o trecho e o golpe, o golpe entra num pedaço logo depois do corte."""
+    walls = [(a, b) for a, b, _ in ranges] + [(float(r["de"]), float(r["ate"])) for r in removed]
+    out, extra = [dict(item) for item in items], []
+    for index, item in enumerate(out):
+        start, end, wanted = item["start"], item["end"], None
+        for low, high in dark:
+            if low - 0.3 < start < high + 2.0:
+                start = min(start, low - LEAD)
+            if low - 2.0 < end < high + 0.3:
+                end, wanted = max(end, high + AFTER), (low, high)
+        others = [(o["start"], o["end"]) for i, o in enumerate(out) if i != index] + [(e["start"], e["end"]) for _, e in extra]
+        for a, b in walls + others:
+            if a < item["start"] and b > start:
+                start = max(start, min(b, item["start"]))
+            if b > item["end"] and a < end:
+                end = min(end, max(a, item["end"]))
+        if wanted and end < wanted[1]:  # parou num corte antes do golpe: o golpe vem num pedaço depois dele
+            after = max([b for a, b in walls if a <= end + 0.05 and b > end] or [end])
+            piece = (after, wanted[1] + AFTER)
+            if piece[1] - piece[0] >= 1.5 and not any(a < piece[1] and b > piece[0] for a, b in walls + others):
+                extra.append((index, {**item, "start": round(piece[0], 2), "end": round(piece[1], 2), "transition": "corte"}))
+        item["start"], item["end"] = round(max(0.0, start), 2), round(end, 2)
+    for at, piece in sorted(extra, key=lambda e: -e[0]):  # cada pedaço novo entra logo depois do trecho de onde saiu
+        out.insert(at + 1, piece)
+    return out
+
+
+def spare_blacks(dead: list[tuple[float, float]], dark: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Tira das partes mortas o escuro do golpe (com um pouco antes e o golpe depois). O resto continua saindo."""
+    for low, high in dark:
+        keep = (low - LEAD, high + AFTER)
+        dead = [part for a, b in dead for part in ((a, min(b, keep[0])), (max(a, keep[1]), b)) if part[1] - part[0] >= 1.5]
+    return dead
 
 
 def enforce(items: list[dict], ranges: list[tuple[float, float, str]]) -> tuple[list[dict], list[dict]]:

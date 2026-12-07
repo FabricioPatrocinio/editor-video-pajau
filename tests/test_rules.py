@@ -53,7 +53,7 @@ def live(tmp_path):
 
 
 def test_plano_da_ia_que_desobedece_e_corrigido(live, monkeypatch):
-    """A IA aprova o trecho inteiro, com golpe e tela preta: o plano final sai sem os dois."""
+    """A IA aprova o trecho inteiro, com golpe e um escuro no meio da luta: sai o golpe, o escuro fica."""
     from highlights import pipeline
     seen = []
 
@@ -65,16 +65,17 @@ def test_plano_da_ia_que_desobedece_e_corrigido(live, monkeypatch):
     monkeypatch.setattr(pipeline, "log_run", lambda *a, **k: None)
     monkeypatch.setenv("PAJAU_FISCAL", "false")
     plan = pipeline.plan_with_ai(live, [Candidate("a", 0.0, 20.0, 1.0, [])], "lutas sem tomar dano", "", 45, "9:16")
-    assert {e["motivo"] for e in seen} == {"golpe sofrido", "tela preta"}  # a IA foi avisada antes
+    assert {e["motivo"] for e in seen} == {"golpe sofrido"}  # a IA foi avisada antes; o escuro não é proibido
     for item in plan.items:
         assert item.end <= 8.0 or item.start >= 8.0            # nada atravessa o golpe
-        assert item.end <= 14.0 or item.start >= 15.0          # nem a tela preta
-    assert {r["tipo"] for r in plan.removed} == {"golpe sofrido", "tela preta"}
+        assert not (13.0 < item.start < 16.0 or 13.0 < item.end < 16.0)  # nem começa ou acaba no escuro
+    assert any(item.start <= 14.0 and item.end >= 15.0 for item in plan.items)  # o escuro está inteiro no vídeo
+    assert {r["tipo"] for r in plan.removed} == {"golpe sofrido"}
 
 
-def test_sem_proibicao_de_dano_so_tira_tela_preta(live):
+def test_sem_proibicao_nada_sai_nem_o_escuro_do_golpe(live):
     ranges, notes = rules.measure(live, live / "live.mp4", [(0.0, 20.0)], set())
-    assert [kind for *_, kind in ranges] == ["tela preta"] and not notes
+    assert ranges == [] and not notes
 
 
 def test_caixa_curta_ainda_ve_golpe_com_a_vida_alta(live):
@@ -100,12 +101,12 @@ def test_fiscal_corta_o_que_a_barra_nao_mostra_e_reserva_repoe(live, monkeypatch
     monkeypatch.setattr(check, "inspect", lambda video, windows, *a: ({"abertura": None, "final": None, "achados": [
         {"tipo": "golpe sofrido", "de": 3.0, "ate": 6.8, "o_que": "arremessado"}]}, "uso"))
     plan = pipeline.plan_with_ai(live, [Candidate("a", 0.0, 20.0, 1.0, [])], "luta", "golpes sofridos", 20, "9:16")
-    # 0–7 foi todo cortado (sobra curta); a reserva entra antes do final, que fica no lugar e com transição viva.
-    assert [(i.start, i.end) for i in plan.items] == [(10, 13.5), (16, 20)] and not plan.reserves
-    assert plan.items[1].transition == "zoom" and plan.removed[0]["tipo"] == "golpe sofrido"
+    # 0–7 foi todo cortado (sobra curta); a luta corre do fim do golpe até o final, passando pelo escuro dos 14 s.
+    assert [(i.start, i.end) for i in plan.items] == [(9.14, 20)] and not plan.reserves
+    assert [r["tipo"] for r in plan.removed] == ["golpe sofrido"]
     # Sem proibir nada, apanhar faz parte da história: o mesmo achado não corta.
     plan = pipeline.plan_with_ai(live, [Candidate("a", 0.0, 20.0, 1.0, [])], "luta", "", 20, "9:16")
-    assert [(i.start, i.end) for i in plan.items] == [(0, 13.85), (16, 20)] and not plan.removed  # a cena corre até a tela preta
+    assert [(i.start, i.end) for i in plan.items] == [(0, 20)] and not plan.removed  # a cena corre inteira, com o escuro
 
 
 def test_relogio_das_fotos(tmp_path):
@@ -196,7 +197,43 @@ def test_sobra_de_cena_sai_e_reserva_nao_parte_a_luta():
 
 def test_escuro_curto_do_golpe_especial_fica_e_carregamento_sai():
     from highlights.analysis.rules import forbidden
-    issen = {"tipo": "tela preta", "em": 1409.5, "ate": 1410.1}
-    loading = {"tipo": "tela preta", "em": 2360.0, "ate": 2361.6}
-    assert [kind for *_, kind in forbidden([issen, loading], set())] == ["tela preta"]
-    assert forbidden([issen], set()) == []
+    # Medidos na luta contra o Yoshitsune (06/12): issens de 0,4 a 1 s; depois de morrer, 2 s até voltar.
+    issen = {"tipo": "tela preta", "em": 10692.9, "ate": 10693.9}
+    death = {"tipo": "morte", "em": 10528.25}
+    respawn = {"tipo": "tela preta", "em": 10535.9, "ate": 10537.9}
+    loading = {"tipo": "tela preta", "em": 2360.0, "ate": 2366.0}
+    assert [(a, b) for a, b, _ in forbidden([issen, death, respawn, loading], set())] == \
+        [(2359.85, 2366.15), (10535.75, 10538.05)]
+    assert forbidden([issen, respawn], set()) == []  # sem a morte antes, 2 s de escuro é golpe e fica
+
+
+def test_trecho_que_comeca_ou_acaba_no_escuro_pega_o_golpe_inteiro():
+    """Trecho que começa logo depois do escuro do golpe, ou acaba dentro dele, perdia o golpe."""
+    dark = [(10535.9, 10537.9), (10692.9, 10693.9)]
+    items = [{"start": 10539.0, "end": 10567.1}, {"start": 10600.0, "end": 10693.2}, {"start": 10800.0, "end": 10810.0}]
+    out = rules.whole_blacks(items, dark, [])
+    assert out[0]["start"] == round(10535.9 - rules.LEAD, 2) and out[1]["end"] == round(10693.9 + rules.AFTER, 2)
+    assert out[2] == items[2]
+    # Sem invadir o que foi proibido nem outro trecho.
+    out = rules.whole_blacks(items, dark, [(10530.0, 10535.7, "golpe sofrido")])
+    assert out[0]["start"] == 10535.7
+    out = rules.whole_blacks([items[0], {"start": 10520.0, "end": 10535.6}], dark, [])
+    assert out[0]["start"] == 10535.6
+
+
+def test_parte_morta_do_diretor_nao_leva_o_escuro_do_golpe():
+    """Vídeo de 06/12: o diretor chamou de morto 10737–10741,5, que era o issen (escuro 10737,3–10737,9)."""
+    assert rules.spare_blacks([(10737.0, 10741.5)], [(10737.3, 10737.9)]) == []  # o que sobra em volta tem menos de 1,5 s
+    assert rules.spare_blacks([(15.0, 25.0)], [(18.0, 18.5)]) == [(15.0, 17.0), (21.5, 25.0)]  # só o longe do escuro sai
+    assert rules.spare_blacks([(5.0, 9.0)], [(18.0, 18.5)]) == [(5.0, 9.0)]
+
+
+def test_trechos_colados_no_escuro_nao_repetem_imagem_e_menu_cortado_nao_leva_o_golpe():
+    # Benkei (04/12): dois trechos dos dois lados do escuro do issen.
+    out = rules.whole_blacks([{"start": 3721.0, "end": 3842.6}, {"start": 3843.65, "end": 3915.0}], [(3842.9, 3843.5)], [])
+    assert [(o["start"], o["end"]) for o in out] == [(3721.0, 3843.65), (3843.65, 3915.0)]
+    # Yoshitsune (06/12): a roda de itens aberta foi tirada logo antes do issen; o golpe vem num pedaço depois dela.
+    items = [{"start": 10733.0, "end": 10736.35, "chapter": "x"}, {"start": 10800.0, "end": 10810.0}]
+    out = rules.whole_blacks(items, [(10737.3, 10737.9)], [], [{"tipo": "roda de itens aberta", "de": 10736.35, "ate": 10737.55}])
+    assert [(o["start"], o["end"]) for o in out] == [(10733.0, 10736.35), (10737.55, 10740.9), (10800.0, 10810.0)]
+    assert out[1]["transition"] == "corte"

@@ -27,9 +27,11 @@ Como decidir:
   lá deixando as cenas boas CORREREM, não juntando mais pedacinhos. Só ultrapasse se o pedido disser claramente que pode
   ("a luta inteira, mesmo que passe"), e só fique abaixo se os candidatos não tiverem mais nada que sirva.
 - Nunca inclua algo que o pedido manda ignorar só para chegar na duração.
-- "proibido_pelo_pedido" são intervalos MEDIDOS no vídeo (golpe sofrido, surra, morte, tela preta, imagem parada). Fora
+- "proibido_pelo_pedido" são intervalos MEDIDOS no vídeo (golpe sofrido, surra, morte, carregamento, imagem parada). Fora
   deles o jogador NÃO perdeu vida: é ali que estão as boas defesas e os bons ataques. Escolha os espaços longos entre eles.
   Se um estiver no meio de uma cena boa, aprove antes e depois dele.
+- Tela que escurece no meio da luta (golpe especial, câmera lenta, golpe finalizador) é o próprio golpe e costuma ser o
+  momento mais bonito: nunca corte nem comece ou termine um trecho dentro dela. Pegue um pouco antes e o resultado depois.
 - Se o pedido diz como o vídeo começa ou termina, isso é obrigatório: o primeiro ou o último trecho tem que ser
   exatamente essa cena, inteira, até ela acabar. Encurte os outros trechos para caber.
 - Faça exatamente o que o pedido descreve. Se ele cita um tipo de cena (ex.: inimigos comuns), não troque por outro

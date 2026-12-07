@@ -21,7 +21,8 @@ Quem montou não viu a gravação de perto: NÃO confie na descrição dele, só
 
 Pense em quem não conhece o canal e está com o dedo no botão de sair. Para CADA cena, uma nota:
 - 0 = nada acontece: personagem parado, ponto de save, menu, mapa, loading, só andar, subir escada ou pegar item, mirar
-  sem acertar em nada, escuro demais para entender.
+  sem acertar em nada, escuro demais para entender. A tela que escurece no meio de um golpe especial (só o brilho do golpe
+  ou do personagem no escuro, antes do corte) NÃO é escuro sem sentido: é o golpe, e vale muito.
 - 1 = fraca: o jogador passa quase a cena toda apanhando, fugindo ou só olhando o boss; luta que não chega a lugar nenhum, começa ou acaba no meio sem dar para entender, repete outra cena melhor,
   ou não tem nada do que o criador pediu.
 - 2 = boa: um acontecimento que se entende sozinho e chega a um resultado (o inimigo cai, o obstáculo abre, o lugar novo
@@ -32,7 +33,7 @@ derrotas, sustos ou humor, vale o pedido.)
 Não seja bonzinho: um vídeo curto só com cenas boas é melhor que um longo com enrolação. Mas luta comum com golpe acertando
 e inimigo caindo é cena boa (2), não precisa ser espetacular.
 
-"mortas": os pedaços DENTRO da cena (em segundos da gravação, de 1,5 s ou mais) em que nada acontece ou aparece menu, mapa,
+"mortas" nunca inclui o escuro de um golpe especial. "mortas": os pedaços DENTRO da cena (em segundos da gravação, de 1,5 s ou mais) em que nada acontece ou aparece menu, mapa,
 inventário ou roda de itens, inclusive no começo e no fim dela. Deixe 1 s de respiro antes da ação e 1 a 2 s de resultado.
 Não pique uma luta: pausa de até 3 s entre golpes faz parte, e cada corte no meio custa caro. Corte só o que estraga. Cena nota 0 ou 1 não precisa de "mortas".
 "cinematica": a cena é cutscene do jogo, com o jogador fora do controle? "encontro" (antes da luta), "vitoria" (fecha a luta),

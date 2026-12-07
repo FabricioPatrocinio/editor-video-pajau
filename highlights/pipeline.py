@@ -330,6 +330,9 @@ def _direct(output: Path, clean: list[dict], spare: list[dict], avoid: str, brie
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     warnings.append(f"Diretor: {usage}")
+    dark = guard.blacks(output)  # o escuro de um golpe especial nunca é parte morta, diga o diretor o que disser
+    for verdict in verdicts.values():
+        verdict["mortas"] = guard.spare_blacks(verdict.get("mortas", []), dark)
     pool = [{**item, "cinematic": verdicts.get(n, {}).get("cinematica", item.get("cinematic", ""))}
             for n, item in enumerate(clean + spare)]  # ele viu a cena segundo a segundo: sabe melhor se é cutscene
     clean, spare = pool[:len(clean)], pool[len(clean):]
@@ -473,6 +476,8 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
     if plan.items and not clean:
         plan.summary = ("Nenhuma cena escolhida passou na conferência (parada, sem sentido ou com algo que você mandou "
                         "ignorar), e vídeo ruim não vale a pena gerar. Tente outro pedido ou outra live. ") + plan.summary
+    if clean and not whole:  # o escuro do golpe especial nunca fica pela metade na borda de um trecho
+        clean = guard.whole_blacks(clean, guard.blacks(output), ranges, plan.removed)
     from .export.transitions import lively, only_allowed
     if sheet and sheet["transicoes"]:
         clean = only_allowed(clean, sheet["transicoes"])

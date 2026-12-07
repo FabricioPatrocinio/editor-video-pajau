@@ -26,7 +26,7 @@ O PC tira uma foto pequena a cada 4 a 20 segundos da gravação inteira, junta e
 Sem IA, o Pajau mede o que dá para medir com precisão:
 - **Fala:** transcreve o áudio, para legenda e para entender o contexto.
 - **Barra de vida:** acha a barra do jogador e marca cada golpe sofrido e cada morte.
-- **Telas pretas e imagem parada:** marca o que é carregamento ou tempo morto.
+- **Telas pretas e imagem parada:** tira só o carregamento, a volta depois de morrer e o tempo morto. O escuro de um golpe especial no meio da luta (como o issen) fica inteiro, com o que vem antes e o golpe depois.
 
 O que o pedido proíbe vira intervalo proibido: a IA é avisada antes, e o que ainda sobrar é cortado à força.
 
