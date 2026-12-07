@@ -177,13 +177,14 @@ def finish_login(code: str, state: str, handle: str = "", client: httpx.Client |
     return {"nome": name, "arroba": at}
 
 
-def _headers(http: httpx.Client, channel: str) -> dict:
+def _headers(http: httpx.Client, channel: str, force: bool = False) -> dict:
+    """O acesso do canal. Renova quando chega a hora ou quando `force` (o Google recusou antes da hora)."""
     with _LOCK:
         data, key = _load(), options(channel)["conta"]
         found = data["contas"].get(key)
         if not found:
             raise RuntimeError("Este canal não está conectado ao YouTube.")
-        if time.time() >= found["vence"]:
+        if force or time.time() >= found["vence"]:
             answer = http.post(TOKEN_URL, data={"client_id": data["chave"]["id"], "client_secret": data["chave"]["segredo"],
                                                 "refresh_token": found["renovar"], "grant_type": "refresh_token"})
             if answer.status_code in (400, 401):
@@ -195,6 +196,16 @@ def _headers(http: httpx.Client, channel: str) -> dict:
             found.update(acesso=fresh["access_token"], vence=time.time() + int(fresh.get("expires_in", 3600)) - 60)
             _save(data)
         return {"Authorization": f"Bearer {found['acesso']}"}
+
+
+def _send(http: httpx.Client, channel: str, method: str, url: str, headers: dict | None = None, **options) -> httpx.Response:
+    """Um pedido ao Google com o acesso do canal. Se ele recusar o acesso (401), renova na hora e tenta de novo uma vez.
+    Não dá para confiar só na hora guardada: com Windows e Linux no mesmo PC, o relógio pode subir horas adiantado e o
+    Pajau acharia que o acesso ainda vale."""
+    answer = http.request(method, url, headers={**_headers(http, channel), **(headers or {})}, **options)
+    if answer.status_code == 401:
+        answer = http.request(method, url, headers={**_headers(http, channel, force=True), **(headers or {})}, **options)
+    return answer
 
 
 # ---------------- Envio ----------------
@@ -227,9 +238,8 @@ def upload(video: Path, metadata: dict, channel: str, progress=lambda fraction, 
     zero poderia publicar o mesmo vídeo duas vezes."""
     size = video.stat().st_size
     with client or httpx.Client(timeout=120) as http:
-        start = http.post(f"{UPLOAD}/videos", params={"uploadType": "resumable", "part": "snippet,status"}, json=metadata,
-                          headers={**_headers(http, channel), "X-Upload-Content-Type": "video/mp4",
-                                   "X-Upload-Content-Length": str(size)})
+        start = _send(http, channel, "POST", f"{UPLOAD}/videos", params={"uploadType": "resumable", "part": "snippet,status"},
+                      json=metadata, headers={"X-Upload-Content-Type": "video/mp4", "X-Upload-Content-Length": str(size)})
         if start.status_code != 200:
             raise RuntimeError(f"O YouTube recusou o envio: {_error(start)}")
         place, sent, failures = start.headers["location"], 0, 0
@@ -239,7 +249,7 @@ def upload(video: Path, metadata: dict, channel: str, progress=lambda fraction, 
                 chunk = b"" if failures else data.read(CHUNK)
                 span = f"bytes {sent}-{sent + len(chunk) - 1}/{size}" if chunk else f"bytes */{size}"
                 try:
-                    answer = http.put(place, content=chunk, headers={**_headers(http, channel), "Content-Range": span})
+                    answer = _send(http, channel, "PUT", place, content=chunk, headers={"Content-Range": span})
                     broken = answer.status_code >= 500 or answer.status_code == 429
                 except httpx.TransportError:
                     answer, broken = None, True
@@ -278,8 +288,8 @@ def set_thumbnail(video_id: str, image: Path, channel: str, client: httpx.Client
     """Põe a capa. Devolve um aviso se o YouTube não deixar."""
     try:
         with client or httpx.Client(timeout=60) as http:
-            answer = http.post(f"{UPLOAD}/thumbnails/set", params={"videoId": video_id, "uploadType": "media"},
-                               content=_small(image), headers={**_headers(http, channel), "Content-Type": "image/jpeg"})
+            answer = _send(http, channel, "POST", f"{UPLOAD}/thumbnails/set", params={"videoId": video_id, "uploadType": "media"},
+                           content=_small(image), headers={"Content-Type": "image/jpeg"})
     except (httpx.HTTPError, OSError, RuntimeError) as error:
         return f"O vídeo foi enviado, mas a capa não: {error}"
     if answer.status_code == 200:
@@ -291,7 +301,7 @@ def set_thumbnail(video_id: str, image: Path, channel: str, client: httpx.Client
 def processed(video_id: str, channel: str, client: httpx.Client | None = None) -> bool:
     """O YouTube já terminou de processar? Antes disso ele não aceita capa de Short."""
     with client or httpx.Client(timeout=30) as http:
-        answer = http.get(f"{API}/videos", params={"part": "status", "id": video_id}, headers=_headers(http, channel))
+        answer = _send(http, channel, "GET", f"{API}/videos", params={"part": "status", "id": video_id})
     items = answer.json().get("items") or [] if answer.status_code == 200 else []
     return bool(items) and items[0]["status"].get("uploadStatus") == "processed"
 
@@ -324,8 +334,7 @@ def _when(text: str) -> datetime:
 def _channel_videos(channel: str, client: httpx.Client | None = None) -> list[dict]:
     """Os 50 últimos envios do canal conectado, inclusive os agendados (3 unidades da cota)."""
     with client or httpx.Client(timeout=30) as http:
-        headers = _headers(http, channel)
-        get = lambda path, **params: http.get(f"{API}/{path}", params=params, headers=headers).raise_for_status().json()
+        get = lambda path, **params: _send(http, channel, "GET", f"{API}/{path}", params=params).raise_for_status().json()
         mine = get("channels", part="contentDetails", mine="true")["items"][0]
         uploads = mine["contentDetails"]["relatedPlaylists"]["uploads"]
         ids = [i["contentDetails"]["videoId"] for i in get("playlistItems", part="contentDetails", playlistId=uploads,

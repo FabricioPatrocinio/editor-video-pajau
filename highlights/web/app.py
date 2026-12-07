@@ -754,16 +754,16 @@ def done_page(request: Request, name: str):
 def cover_action(request: Request, name: str, n: int = Form(1), texto: str | None = Form(None),
                  fonte: str | None = Form(None), cor: str | None = Form(None), lado: str | None = Form(None),
                  cena: float | None = Form(None)):
+    from ..export.covers import LOCK, select_cover
     folder = folder_of(name)
     covers_dir = folder / "capas"
-    data = load_covers(covers_dir)
-    data["selected"] = n
-    (covers_dir / "capas.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    if cena is not None:
-        from ..pipeline import video_path
-        use_scene(covers_dir, n, video_path(folder), cena)
-    if any(v is not None for v in (texto, fonte, cor, lado)):
-        restyle_cover(covers_dir, n, text=texto, font=fonte, color=cor, side=lado)
+    with LOCK:  # cliques seguidos: um de cada vez, senão dois gravam o capas.json juntos e ele estraga
+        select_cover(covers_dir, n)
+        if cena is not None:
+            from ..pipeline import video_path
+            use_scene(covers_dir, n, video_path(folder), cena)
+        if any(v is not None for v in (texto, fonte, cor, lado)):
+            restyle_cover(covers_dir, n, text=texto, font=fonte, color=cor, side=lado)
     return templates.TemplateResponse(request, "_capas.html", _covers_context(folder, n))
 
 

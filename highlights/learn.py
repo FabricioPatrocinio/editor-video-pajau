@@ -52,8 +52,7 @@ def _rows(answer: httpx.Response) -> list[dict]:
 def fetch(video_id: str, channel: str, client: httpx.Client | None = None) -> dict:
     """Totais, curva de retenção e de onde vieram as visualizações de um vídeo (3 consultas)."""
     with client or httpx.Client(timeout=30) as http:
-        headers = youtube._headers(http, channel)
-        ask = lambda **params: _rows(http.get(ANALYTICS, headers=headers, params={
+        ask = lambda **params: _rows(youtube._send(http, channel, "GET", ANALYTICS, params={
             "ids": "channel==MINE", "startDate": "2020-01-01", "endDate": date.today().isoformat(),
             "filters": f"video=={video_id}", **params}))
         totals = (ask(metrics=TOTALS) or [{}])[0]

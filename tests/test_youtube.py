@@ -312,3 +312,25 @@ def test_agenda_de_verdade_le_o_canal_sem_abrir_a_conexao_duas_vezes():
     found = real_channel_agenda("", fake(api))
     assert len(found) == 1 and found[0][1] is True  # o Short agendado no Studio entrou na agenda
     assert youtube._AGENDA[""][1] == found
+
+
+def test_google_recusa_antes_da_hora_renova_e_tenta_de_novo():
+    """Windows e Linux no mesmo PC: o relógio sobe adiantado e o acesso guardado parece valer por horas (06/12)."""
+    connect(vence=3 * 3600)
+    seen = []
+
+    def google(request):
+        seen.append((request.url.path, request.headers.get("authorization")))
+        if request.url.path.endswith("/token"):
+            return httpx.Response(200, json={"access_token": "novo", "expires_in": 3600})
+        if request.headers.get("authorization") != "Bearer novo":
+            return httpx.Response(401, json={"error": {"message": "Request had invalid authentication credentials."}})
+        return httpx.Response(200, json={"items": [{"status": {"uploadStatus": "processed"}}]})
+
+    assert youtube.processed("v1", "", fake(google))
+    assert [path.rsplit("/", 1)[-1] for path, _ in seen] == ["videos", "token", "videos"]
+    assert youtube._load()["contas"]["UC1"]["acesso"] == "novo"
+    # Se nem renovando o Google aceita, o aviso manda conectar de novo (e não fica tentando para sempre).
+    connect(vence=3 * 3600)
+    with pytest.raises(RuntimeError, match="conecte de novo"):
+        youtube.processed("v1", "", fake(lambda r: httpx.Response(401, json={})))
