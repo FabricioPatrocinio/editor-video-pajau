@@ -47,3 +47,22 @@ def test_nome_curto_e_pasta():
     assert series.short_name("Onimusha: Way of the Sword") == "Onimusha"
     assert series.short_name("Elden Ring - Nightreign") == "Elden Ring"
     assert series.slug("Ōkami HD", 2) == "okami-hd-parte-2"
+
+
+def test_estilo_da_serie_vale_para_a_proxima_parte_e_aparece_o_historico(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PAJAU_CAPA_IA", "false")
+    monkeypatch.setattr(logic, "OUTPUT_DIR", tmp_path / "output")
+    video = _live(tmp_path)
+    client = TestClient(web.app)
+    form = {"caminho": str(video), "jogo": "Onimusha", "parte": "1"}
+    client.post("/capa-live", data=form)
+    client.post("/capa-live/onimusha-parte-1/capa", data={"n": "2", "fonte": "bangers"})
+    client.post("/capa-live/onimusha-parte-1/capa", data={"n": "2", "cor": "verde"})
+    assert series.remembered("Onimusha")["estilo"] == {"font": "bangers", "color": "verde"}
+    page = client.post("/capa-live", data={**form, "parte": "2"}).text
+    data = json.loads((tmp_path / "output/capas-de-live/onimusha-parte-2/capas/capas.json").read_text())
+    assert {(c["font"], c["color"]) for c in data["covers"]} == {("bangers", "verde")}  # as 3 no estilo da série
+    assert "Part 1" in page and "Part 2" in page and "/capa-live/onimusha-parte-1" in page
+    old = client.get("/capa-live/onimusha-parte-1").text
+    assert "/capa-live/onimusha-parte-1/capa" in old and "Part 2" in old

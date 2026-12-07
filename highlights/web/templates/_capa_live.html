@@ -1,0 +1,14 @@
+{% include "_capas.html" %}
+{% if parts %}
+<div class="pj-card mt-3">
+  <div class="label">Partes de {{ series_game }}</div>
+  <small class="muted d-block mb-2">A fonte e a cor que você escolher aqui valem para as próximas partes.</small>
+  <div class="row g-2">
+    {% for p in parts %}
+    <div class="col-4 col-md-3"><a href="/capa-live/{{ quote(p.pasta) }}" class="d-block text-decoration-none{% if p.atual %} fw-bold{% endif %}">
+      <img src="{{ p.url }}" class="w-100 rounded{% if p.atual %} border border-2 border-warning{% endif %}" alt="Part {{ p.parte }}">
+      <small class="muted">Part {{ p.parte }}</small></a></div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}

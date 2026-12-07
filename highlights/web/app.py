@@ -788,16 +788,29 @@ def _live_cover_context(folder: Path, selected: int | None = None) -> dict:
         path = Path(path)
         relative = path.resolve().relative_to(folder.resolve()).as_posix()
         return f"/capa-live/{quote(folder.name)}/arquivo/{quote(relative)}?v={int(path.stat().st_mtime)}"
-    return _covers_context(folder, selected, link, f"/capa-live/{quote(folder.name)}/capa")
+    from ..export import series
+    context = _covers_context(folder, selected, link, f"/capa-live/{quote(folder.name)}/capa")
+    game = (load_covers(folder / "capas").get("serie") or {}).get("jogo", "")
+    found = [p for p in series.parts(logic.OUTPUT_DIR, game) if Path(p["capa"]).exists()] if game else []
+    context["parts"] = [{"parte": p["parte"], "pasta": p["pasta"].name, "atual": p["pasta"].name == folder.name,
+                         "url": f"/capa-live/{quote(p['pasta'].name)}/arquivo/capas/{quote(Path(p['capa']).name)}"
+                                f"?v={int(Path(p['capa']).stat().st_mtime)}"} for p in found]
+    context["series_game"] = game
+    return context
+
+
+def _live_cover_screen(request: Request, folder: Path | None):
+    from ..export import series
+    last = series.last_game()
+    return page(request, "capa_live.html", game=last.get("jogo", ""), part=int(last.get("parte", 0)) + 1,
+                japanese=last.get("japones", ""), mode=last.get("modo", ""),
+                **(_live_cover_context(folder) if folder else {"covers": []}))
 
 
 @app.get("/capa-live", response_class=HTMLResponse)
 def live_cover_page(request: Request):
     from ..export import series
-    last = series.last_game()
-    latest = series.latest(logic.OUTPUT_DIR)
-    return page(request, "capa_live.html", game=last.get("jogo", ""), part=int(last.get("parte", 0)) + 1,
-                japanese=last.get("japones", ""), mode=last.get("modo", ""), **(_live_cover_context(latest) if latest else {"covers": []}))
+    return _live_cover_screen(request, series.latest(logic.OUTPUT_DIR))
 
 
 @app.get("/capa-live/japones", response_class=HTMLResponse)
@@ -829,7 +842,13 @@ def live_cover_make(request: Request, caminho: str = Form(""), jogo: str = Form(
         problem("capa-live", error)
         return HTMLResponse(f'<div class="alert alert-warning">Não deu para fazer as capas: {html.escape(str(error))}</div>')
     context = _live_cover_context(folder)
-    return templates.TemplateResponse(request, "_capas.html", {**context, "notes": notes})
+    return templates.TemplateResponse(request, "_capa_live.html", {**context, "notes": notes})
+
+
+@app.get("/capa-live/{slug}", response_class=HTMLResponse)
+def live_cover_part(request: Request, slug: str):
+    """Uma parte já feita, para rever, trocar ou baixar a capa."""
+    return _live_cover_screen(request, _live_cover_dir(slug))
 
 
 @app.post("/capa-live/{slug}/capa", response_class=HTMLResponse)
@@ -844,8 +863,13 @@ def live_cover_action(request: Request, slug: str, n: int = Form(1), texto: str 
         if cena is not None:
             use_scene(folder / "capas", n, video_of(folder), cena)
         if any(v is not None for v in (texto, fonte, cor, lado)):
-            restyle_cover(folder / "capas", n, text=texto, font=fonte, color=cor, side=lado)
-    return templates.TemplateResponse(request, "_capas.html", _live_cover_context(folder, n))
+            covers = restyle_cover(folder / "capas", n, text=texto, font=fonte, color=cor, side=lado)
+            if fonte or cor:  # vira o estilo da série: as próximas partes já saem assim
+                from ..export.series import remember_style
+                game = (load_covers(folder / "capas").get("serie") or {}).get("jogo", "")
+                if game:
+                    remember_style(game, covers[n - 1]["font"], covers[n - 1]["color"])
+    return templates.TemplateResponse(request, "_capa_live.html", _live_cover_context(folder, n))
 
 
 @app.get("/capa-live/{slug}/arquivo/{path:path}")
