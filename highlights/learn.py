@@ -28,8 +28,9 @@ SOURCES = {"SHORTS": "feed de Shorts", "YT_SEARCH": "busca", "RELATED_VIDEO": "s
            "YT_CHANNEL": "página do canal", "EXT_URL": "links de fora", "HASHTAGS": "hashtags", "PLAYLIST": "playlists",
            "NOTIFICATION": "notificações", "END_SCREEN": "tela final", "YT_OTHER_PAGE": "outras páginas do YouTube",
            "NO_LINK_OTHER": "direto", "SOUND_PAGE": "página do som"}
-RECONNECT = ("Para ler as estatísticas, o Pajau precisa de uma permissão nova (só leitura). No painel do YouTube, "
-             "clique em \"sair\" e conecte de novo, marcando tudo.")
+RECONNECT = ("Falta a permissão de estatísticas (só leitura). Clique em \"Dar permissão de estatísticas\" aqui em cima "
+             "e marque tudo na tela do Google.")
+ENABLE_API = "https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com"
 
 
 # ---------------- Ler os números ----------------
@@ -38,7 +39,8 @@ def _rows(answer: httpx.Response) -> list[dict]:
     if answer.status_code == 403:
         text = answer.text
         if "accessNotConfigured" in text or "has not been used" in text or "is disabled" in text:
-            raise RuntimeError("Falta ativar a \"YouTube Analytics API\" no Google (docs/YOUTUBE.md, passo 2).")
+            raise RuntimeError("Falta ligar a \"YouTube Analytics API\" no Google: abra o link \"Ligar a API\" aqui em cima, "
+                               "clique em Ativar e depois em \"Ler os números agora\".")
         raise RuntimeError(RECONNECT)
     if answer.status_code == 401:
         raise RuntimeError(RECONNECT)

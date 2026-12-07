@@ -106,3 +106,19 @@ def test_capas_json_estragado_volta_sozinho(tmp_path):
     restyle_cover(folder, 1, color="ciano")
     (folder / "capas.json").write_text("{quebrado")
     assert (folder / BACKUP).exists() and load_covers(folder)["covers"][0]["color"] == "laranja"  # volta à anterior boa
+
+
+def test_capa_do_short_deixa_o_rodape_livre_para_o_titulo_do_youtube(tmp_path):
+    import numpy as np
+    from PIL import Image
+    from highlights.export.covers import render_cover
+    frame = tmp_path / "cena.jpg"
+    Image.new("RGB", (1920, 1080), (90, 110, 130)).save(frame)
+    plain = np.asarray(Image.open(render_cover(frame, "", tmp_path / "a.jpg", "9:16")), dtype=float)
+    full = np.asarray(Image.open(render_cover(frame, "ENCAREI *SEM MORRER*", tmp_path / "b.jpg", "9:16",
+                                              game="Onimusha: Way of the Sword")), dtype=float)
+    diff = np.abs(full - plain).mean(axis=(1, 2))
+    height = len(diff)
+    assert diff[int(height * 0.78):].max() < 3  # título e views do feed ficam ali
+    assert diff[int(height * 0.4):int(height * 0.6)].max() > 20  # o texto da capa, no meio
+    assert diff[int(height * 0.05):int(height * 0.1)].max() > 5  # o nome do jogo, no topo

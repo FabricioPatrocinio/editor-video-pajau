@@ -141,6 +141,11 @@ def login_back(state: str) -> str:
     return _PENDING[state][2] if state in _PENDING else "/"
 
 
+def login_channel(state: str) -> str:
+    """O canal do Pajau que pediu este login."""
+    return _PENDING[state][1] if state in _PENDING else ""
+
+
 def finish_login(code: str, state: str, handle: str = "", client: httpx.Client | None = None) -> dict:
     """Guarda o acesso. `handle`: o @ do canal do Pajau, que tem que ser o mesmo da conta escolhida no Google."""
     pending = _PENDING.pop(state, None)
