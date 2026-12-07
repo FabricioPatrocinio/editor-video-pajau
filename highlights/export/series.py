@@ -52,12 +52,24 @@ def last_game() -> dict:
     return games[-1] if games else {}
 
 
-def remember(game: str, part: int, japanese: str, mode: str = "") -> None:
-    data = _memory()
-    data.pop(game.strip().lower(), None)  # o último usado fica no fim
-    data[game.strip().lower()] = {"jogo": game.strip(), "parte": part, "japones": japanese, "modo": mode}
+def _write(data: dict) -> None:
     MEMORY.parent.mkdir(parents=True, exist_ok=True)
     MEMORY.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def remember(game: str, part: int, japanese: str, mode: str = "") -> None:
+    data = _memory()
+    old = data.pop(game.strip().lower(), {})  # o último usado fica no fim
+    data[game.strip().lower()] = {**old, "jogo": game.strip(), "parte": part, "japones": japanese, "modo": mode}
+    _write(data)
+
+
+def remember_style(game: str, font: str, color: str) -> None:
+    """Fonte e cor escolhidas numa capa viram o estilo da série: as próximas partes já saem assim."""
+    data = _memory()
+    entry = data.setdefault(game.strip().lower(), {"jogo": game.strip()})
+    entry["estilo"] = {"font": font, "color": color}
+    _write(data)
 
 
 def japanese_name(game: str) -> tuple[str, str]:
@@ -122,11 +134,14 @@ def make(video: str | Path, game: str, part: int, japanese: str, output: Path, n
         picked = [spread[i * (len(spread) - 1) // 2] for i in range(3)] if len(spread) >= 3 else spread
         ideas = [{"time": s["time"], "side": side, "why": "uma das cenas mais nítidas e coloridas"}
                  for s, side in zip(picked, ("direita", "esquerda", "direita"))]
-    used: set[str] = set()
+    style, used = remembered(game).get("estilo"), set()
     for idea in ideas:
         idea["text"] = main_text(game)
         if idea.get("side") not in ("esquerda", "direita"):  # embaixo não cabe a linha em inglês e o japonês
             idea["side"] = "direita" if float(idea.get("focus") or 0.5) < 0.5 else "esquerda"
+        if style:  # a série já tem estilo: as 3 opções com a mesma fonte e cor, só a cena muda
+            idea.update(font=style["font"], color=style["color"])
+            continue
         if idea.get("color") not in COLORS or idea["color"] in used:  # cada opção com uma cor
             idea["color"] = next(c for c in COLORS if c not in used)
         used.add(idea["color"])
@@ -142,6 +157,21 @@ def video_of(folder: Path) -> str:
         return json.loads((folder / "capas" / "capas.json").read_text(encoding="utf-8"))["serie"]["video"]
     except (OSError, ValueError, KeyError) as error:
         raise FileNotFoundError(folder) from error
+
+
+def parts(output: Path, game: str) -> list[dict]:
+    """As partes já feitas deste jogo, em ordem: [{"parte", "pasta", "capa"}] (capa = a escolhida)."""
+    found = []
+    for path in (output / "capas-de-live").glob("*/capas/capas.json"):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if data["serie"]["jogo"].strip().lower() != game.strip().lower():
+                continue
+            cover = data["covers"][int(data.get("selected", 1)) - 1]["path"]
+        except (OSError, ValueError, KeyError, IndexError, TypeError):
+            continue
+        found.append({"parte": int(data["serie"]["parte"]), "pasta": path.parent.parent, "capa": cover})
+    return sorted(found, key=lambda p: p["parte"])
 
 
 def latest(output: Path) -> Path | None:
