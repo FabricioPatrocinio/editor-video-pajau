@@ -267,6 +267,7 @@ async def analyze(request: Request):
              "request": form.get("pedido", "").strip(), "game": form.get("jogo", ""), "avoid": form.get("ignorar", ""),
              "skip": parse_intervals(form.get("pular", "")), "shorts": shorts,
              "whole": form.get("inteiro") == "on", "reuse_map": form.get("refazer_mapa") != "on",
+             "quality": form.get("qualidade") == "on",
              "channel": get_channel(form.get("canal", ""))}
     remember(draft["channel"]["id"])
 
@@ -387,6 +388,7 @@ def _start_analysis(draft: dict) -> str:
         live = Path(output).resolve()
         info = {"pedido": request_text, "jogo": game, "aspect": aspect, "duracao": duration, "canal": channel["id"]}
         extra = {"aspect": aspect, "duration": duration, "shorts": shorts, "sheet": sheet, "chips": tags,
+                 "quality": draft.get("quality", True),
                  "channel": channel_prompt(channel, aspect),
                  "warning": " ".join(w for w in (sheet.get("aviso", "").replace("⚠️ ", ""), muted_warning(live)) if w)}
         if count == 1:
@@ -428,7 +430,7 @@ def _make_cut(live: Path, candidates: list, brief: str, avoid: str, target: floa
     (folder / "candidates.json").write_text(json.dumps([asdict(c) for c in candidates], ensure_ascii=False),
                                             encoding="utf-8")
     plan = plan_with_ai(folder, candidates, brief, avoid, target, info["aspect"], progress=progress,
-                        sheet=extra["sheet"], channel=extra["channel"], used=list(used))
+                        sheet=extra["sheet"], channel=extra["channel"], used=list(used), quality=extra.get("quality", True))
     if not plan.items:
         shutil.rmtree(folder, ignore_errors=True)
         raise RuntimeError(f"A IA não escolheu nenhum trecho. {plan.summary}")

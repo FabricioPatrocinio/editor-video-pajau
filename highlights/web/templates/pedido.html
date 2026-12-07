@@ -32,7 +32,8 @@
   </div>
   <textarea class="form-control mb-2" name="pedido" rows="3" placeholder="Ex.: só as vitórias contra os bosses, sem as mortes"></textarea>
   <script type="application/json" id="pedidos-json" data-repetir="{{ 1 if repeat else 0 }}">{{ past|tojson }}</script>
-  <div class="form-check form-switch mb-4"><input class="form-check-input" type="checkbox" name="inteiro" id="inteiro"><label class="form-check-label" for="inteiro">🎵 Sem cortes no meio <small class="muted d-block">Só apara o começo e o fim. Para vídeo já editado ou com música de fundo.</small></label></div>
+  <div class="form-check form-switch mb-2"><input class="form-check-input" type="checkbox" name="inteiro" id="inteiro"><label class="form-check-label" for="inteiro">🎵 Sem cortes no meio <small class="muted d-block">Só apara o começo e o fim. Para vídeo já editado ou com música de fundo.</small></label></div>
+  <div class="form-check form-switch mb-4 only-video"><input class="form-check-input" type="checkbox" name="qualidade" id="qualidade" checked><label class="form-check-label" for="qualidade">📺 "1440p 60FPS" no título <small class="muted d-block">Só no vídeo longo e só se a gravação for mesmo 1440p a 60 fps. Também vai na descrição e nas tags.</small></label></div>
 
   <div class="label">Formato</div>
   <div class="seg mb-3">
