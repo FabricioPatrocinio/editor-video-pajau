@@ -123,6 +123,31 @@ def analysis_mode() -> str:
     return "picos" if os.getenv("PAJAU_MODO", "mapa").strip().lower() == "picos" else "mapa"
 
 
+def _loud_photos(path: Path, output: Path, duration: float, interval: float,
+                 progress: Progress = _no_progress) -> list[tuple[float, Path, str]]:
+    """Fotos extras nos picos de som, marcadas "SOM ALTO" no mapa: o golpe, a morte ou o grito que caía entre duas
+    fotos do mapa. Só acrescenta; o resto da live continua no mapa normal. Fica em cache (picos.json)."""
+    from .analysis.audio import audio_energy, extract_mono_audio, loud_moments
+
+    index = output / "picos.json"
+    if index.exists():
+        return [(t, Path(p), "SOM ALTO") for t, p in json.loads(index.read_text(encoding="utf-8"))]
+    try:
+        progress(0.03, "Medindo o som da live para achar os momentos de som alto...")
+        wav = Path("cache") / output.name / "mono.wav"
+        if not wav.exists():
+            extract_mono_audio(path, wav)
+        moments = loud_moments(*audio_energy(wav, duration), most=min(150, int(duration / 60)))
+        moments = [t for t in moments if abs(t - interval * round(t / interval)) > 3]  # o mapa já tem foto ali
+        from .analysis.frames import grab_frame
+        photos = [(t, grab_frame(path, t, output / "picos" / f"{t:.0f}.jpg")) for t in sorted(moments)]
+    except Exception as error:  # sem os picos o mapa ainda funciona, como antes
+        problem("picos de som", error)
+        return []
+    index.write_text(json.dumps([(t, str(p)) for t, p in photos]), encoding="utf-8")
+    return [(t, p, "SOM ALTO") for t, p in photos]
+
+
 def find_segments_with_map(
     source: str,
     briefing: str,
@@ -188,6 +213,7 @@ def find_segments_with_map(
     if live_map is None:
         progress(0.05, "Tirando fotos da live inteira para o mapa...")
         frames = sample_frames(path, output / f"mapa-{interval:g}", interval, fast=True)
+        frames = sorted(frames + _loud_photos(path, output, duration, interval, progress), key=lambda f: f[0])
         for start, end in ignore_intervals or []:
             frames = [(t, f) for t, f in frames if not start <= t <= end]
         progress(0.15, f"IA olhando o mapa da live ({len(frames)} fotos)...")

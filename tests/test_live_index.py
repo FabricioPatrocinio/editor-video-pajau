@@ -11,6 +11,7 @@ def _setup(tmp_path, monkeypatch, index):
     monkeypatch.setattr("highlights.download.youtube.probe_video", lambda path: {"duration": 600.0})
     monkeypatch.setattr(pipeline, "_fingerprint", lambda path: "abc123abc123")
     monkeypatch.setattr(pipeline, "transcription_enabled", lambda: False)
+    monkeypatch.setattr(pipeline, "_loud_photos", lambda *a, **k: [])
     monkeypatch.setattr("highlights.analysis.frames.sample_frames", lambda *a, **k: [])
     output = Path("output") / "live-abc123abc1"
     output.mkdir(parents=True)

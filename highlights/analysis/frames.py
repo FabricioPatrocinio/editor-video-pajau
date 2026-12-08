@@ -52,3 +52,11 @@ def sample_frames(
     frames = [(round(start + i * interval, 1), path) for i, path in enumerate(files)]
     index_file.write_text(json.dumps([(t, str(p)) for t, p in frames]), encoding="utf-8")
     return frames
+
+
+def grab_frame(video: str | Path, second: float, path: Path, width: int = 256) -> Path:
+    """Uma foto só, no segundo pedido."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run([_ffmpeg(), "-y", "-v", "error", "-ss", f"{second:.2f}", "-i", str(video), "-frames:v", "1",
+                    "-vf", f"scale={width}:-2", "-q:v", "5", str(path)], check=True)
+    return path
