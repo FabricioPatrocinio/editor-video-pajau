@@ -31,8 +31,9 @@ def sections(item: dict) -> list[tuple[float, float, float]]:
 
 
 def extra(item: dict) -> float:
-    """Quanto a câmera lenta deixa o trecho mais longo."""
-    return sum((b - a) * (1 / speed - 1) for a, b, speed in sections(item))
+    """Quanto a câmera lenta (e a imagem congelada do tutorial) deixam o trecho mais longo."""
+    from .tutorial import extra as frozen
+    return sum((b - a) * (1 / speed - 1) for a, b, speed in sections(item)) + frozen(item)
 
 
 def moved(t: float, slow: list[tuple[float, float, float]]) -> float:

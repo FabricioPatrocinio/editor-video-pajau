@@ -62,7 +62,7 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
     from .shorts import (_clean, camera_timeline, caption_top, copy_fonts, punch_filter, reaction_peaks, subtitles_ass, track_action,
                          vertical_graph, video_size)
 
-    from . import effects, quality
+    from . import effects, quality, tutorial
 
     output_dir = Path(output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -118,12 +118,33 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
             graph = graph[:-3] + f"[near];[near]{zoom}[v]"
         if slow:
             graph = graph[:-3] + f"[real];[real]{effects.slow_video(slow, rate)}[v]"
+        # Tutorial: imagem congelada nos passos que pedem, e o texto de cada passo (export/tutorial.py).
+        frozen = [effects.moved(t, slow) for t in tutorial.freezes(look)]
+        if frozen:
+            graph = graph[:-3] + f"[moving];[moving]{tutorial.freeze_video(frozen, rate)}[v]"
+        tips = tutorial.timed(look, slow)
+        if vertical and index == 1 and (hook or "").strip():  # o gancho ocupa o topo no começo: o passo espera ele sair
+            from .shorts import HOOK_SECONDS
+            moved_tips = []
+            for number, (a, b, text, still) in enumerate(tips):
+                if a < HOOK_SECONDS:
+                    nxt = tips[number + 1][0] - 0.05 if number + 1 < len(tips) else b + tutorial.SHOW
+                    a, b = HOOK_SECONDS, min(nxt, max(b, HOOK_SECONDS + tutorial.SHOW))
+                if b - a >= 1.0:  # sem tempo para ler, não entra
+                    moved_tips.append((a, b, text, still))
+            tips = moved_tips
+        if tips:
+            tutorial.tips_ass(tips, output_dir / f"clip_{index:02d}_dica.ass", vertical)
+            copy_fonts(output_dir)
+            graph = graph[:-3] + f"[plain];[plain]ass=clip_{index:02d}_dica.ass:fontsdir=.[v]"
 
         words = []
         if want_subtitles:
             if progress:
                 progress(index, len(cuts), "Escrevendo a legenda")
             words = [(effects.moved(a, slow), effects.moved(b, slow), text) for a, b, text in _words(video, cut, notes)]
+            for point in sorted(frozen, reverse=True):  # a fala depois da imagem parada vem mais tarde
+                words = [(a + tutorial.FREEZE * (a >= point), b + tutorial.FREEZE * (b > point), text) for a, b, text in words]
         elif progress:
             progress(index, len(cuts), "Cortando")
         # O gancho vai no topo dos 3 primeiros segundos do Short (só no primeiro trecho).
@@ -137,7 +158,12 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
         sound = "loudnorm=I=-14:TP=-1.5:LRA=11"
         if fade_out and index == len(cuts):  # música cortada seco no fim fica estranha: some devagar
             sound += f",afade=t=out:st={max(0.0, cut.duration + effects.extra(look) - fade_out):.2f}:d={fade_out:.2f}"
-        if slow and has_audio:
+        if frozen and has_audio:
+            source = f"{effects.slow_audio(slow, cut.duration)};" if slow else \
+                "[0:a]aresample=48000,aformat=channel_layouts=stereo[slow];"
+            graph += f";{source}{tutorial.freeze_audio(frozen, '[slow]', '[still]')};[still]{sound}[a]"
+            command += ["-filter_complex", graph, "-map", "[v]", "-map", "[a]"]
+        elif slow and has_audio:
             graph += f";{effects.slow_audio(slow, cut.duration)};[slow]{sound}[a]"
             command += ["-filter_complex", graph, "-map", "[v]", "-map", "[a]"]
         else:

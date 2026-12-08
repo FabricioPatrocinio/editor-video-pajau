@@ -314,6 +314,24 @@ def muted_warning(output: Path) -> str:
     return f"⚠️ A live original não tem áudio em: {ranges}. Os cortes nesses trechos sairão mudos. "
 
 
+def _teach(output: Path, clean: list[dict], sheet: dict, briefing: str, plan: ReviewPlan, warnings: list[str]) -> list[dict]:
+    """Modo tutorial (ai/tutorial.py): a IA escreve os passos nas cenas já escolhidas e os títulos de dica."""
+    from .ai import tutorial
+    try:
+        clean, titles, usage = tutorial.teach(video_path(output), clean, sheet.get("mecanica", ""), briefing,
+                                              output / "tutorial")
+    except Exception as error:
+        problem("ia.tutorial", error, pasta=output.name)
+        warnings.append(f"⚠️ Não consegui escrever os passos do tutorial ({error}): o vídeo sai sem os textos.")
+        return clean
+    if titles:
+        plan.publication = {**(plan.publication or {}), "titles": titles}
+    plan.usage = f"{plan.usage} · tutorial: {usage}" if plan.usage else usage
+    if not any(item.get("steps") for item in clean):
+        warnings.append("⚠️ A IA não achou nas cenas um momento claro para ensinar: confira os trechos.")
+    return clean
+
+
 def _direct(output: Path, clean: list[dict], spare: list[dict], avoid: str, briefing: str, plan: ReviewPlan,
             warnings: list[str], target: float, hits: list[dict]) -> tuple[list[dict], list[dict]]:
     """O diretor (ai/director.py) vê a montagem inteira; as cenas fracas e as partes mortas saem (montage.polish)."""
@@ -489,6 +507,8 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
         hits = [{**hit, "em": snap(source, hit["em"], hit["folga"])} for hit in hits]
         clean = montage.effects(clean, hits, aspect, sheet["camera_lenta"] if sheet else "",
                                 not (sheet and sheet["zoom_reacoes"] == "nao"))
+    if clean and sheet and sheet.get("tutorial"):
+        clean = _teach(output, clean, sheet, briefing, plan, warnings)
     total = sum(item["end"] - item["start"] for item in clean)
     if clean and sheet and not whole and total < 0.85 * target_duration:
         warnings.append(f"⚠️ Ficou com {intent.length_text(total)} dos {intent.length_text(target_duration)} pedidos: não havia "
