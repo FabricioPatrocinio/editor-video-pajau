@@ -60,3 +60,17 @@ def grab_frame(video: str | Path, second: float, path: Path, width: int = 256) -
     subprocess.run([_ffmpeg(), "-y", "-v", "error", "-ss", f"{second:.2f}", "-i", str(video), "-frames:v", "1",
                     "-vf", f"scale={width}:-2", "-q:v", "5", str(path)], check=True)
     return path
+
+
+def keyframe_gap(video: str | Path) -> float:
+    """De quantos em quantos segundos a gravação tem quadro-chave (o OBS costuma usar 2 s; vídeo baixado do YouTube, 5 s).
+    As fotos rápidas do mapa só saem nos quadros-chave: mais perto que isso, a foto se repete."""
+    try:
+        run = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-skip_frame", "nokey", "-show_entries",
+                              "frame=pts_time", "-read_intervals", "60%+60", "-of", "csv=p=0", str(video)],
+                             capture_output=True, text=True, timeout=60)
+        times = [float(x) for x in run.stdout.split() if x.strip()]
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return 2.0
+    gaps = sorted(b - a for a, b in zip(times, times[1:]) if b > a)
+    return round(gaps[len(gaps) // 2], 1) if gaps else 2.0

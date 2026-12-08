@@ -123,29 +123,76 @@ def analysis_mode() -> str:
     return "picos" if os.getenv("PAJAU_MODO", "mapa").strip().lower() == "picos" else "mapa"
 
 
-def _loud_photos(path: Path, output: Path, duration: float, interval: float,
+def _sound(path: Path, output: Path, duration: float):
+    """O volume da live, segundo a segundo (o áudio fica em cache e a transcrição reaproveita)."""
+    from .analysis.audio import audio_energy, extract_mono_audio
+    wav = Path("cache") / output.name / "mono.wav"
+    if not wav.exists():
+        extract_mono_audio(path, wav)
+    return audio_energy(wav, duration)
+
+
+def _loud_photos(path: Path, output: Path, duration: float, near: list[float], sound=None,
                  progress: Progress = _no_progress) -> list[tuple[float, Path, str]]:
     """Fotos extras nos picos de som, marcadas "SOM ALTO" no mapa: o golpe, a morte ou o grito que caía entre duas
-    fotos do mapa. Só acrescenta; o resto da live continua no mapa normal. Fica em cache (picos.json)."""
-    from .analysis.audio import audio_energy, extract_mono_audio, loud_moments
+    fotos do mapa. Só acrescenta. `near`: os segundos que o mapa já tem foto. Fica em cache (picos.json)."""
+    from .analysis.audio import loud_moments
 
     index = output / "picos.json"
     if index.exists():
         return [(t, Path(p), "SOM ALTO") for t, p in json.loads(index.read_text(encoding="utf-8"))]
     try:
         progress(0.03, "Medindo o som da live para achar os momentos de som alto...")
-        wav = Path("cache") / output.name / "mono.wav"
-        if not wav.exists():
-            extract_mono_audio(path, wav)
-        moments = loud_moments(*audio_energy(wav, duration), most=min(150, int(duration / 60)))
-        moments = [t for t in moments if abs(t - interval * round(t / interval)) > 3]  # o mapa já tem foto ali
+        moments = loud_moments(*(sound or _sound(path, output, duration)), most=min(150, int(duration / 60)))
+        taken = sorted(near)
+        import bisect
+        def close(t):  # o mapa já tem foto ali
+            i = bisect.bisect_left(taken, t)
+            return any(abs(t - taken[j]) <= 1 for j in (i - 1, i) if 0 <= j < len(taken))
         from .analysis.frames import grab_frame
-        photos = [(t, grab_frame(path, t, output / "picos" / f"{t:.0f}.jpg")) for t in sorted(moments)]
+        photos = [(t, grab_frame(path, t, output / "picos" / f"{t:.0f}.jpg")) for t in sorted(moments) if not close(t)]
     except Exception as error:  # sem os picos o mapa ainda funciona, como antes
         problem("picos de som", error)
         return []
     index.write_text(json.dumps([(t, str(p)) for t, p in photos]), encoding="utf-8")
     return [(t, p, "SOM ALTO") for t, p in photos]
+
+
+def _map_frames(path: Path, output: Path, duration: float, interval: float,
+                progress: Progress = _no_progress) -> list[tuple]:
+    """As fotos do mapa, como uma árvore: o som (de graça) é a raiz. Onde o som é mais forte (40% da live), fotos
+    próximas; no resto, poucas fotos, para conferir se tem algo que o som não mostra. Nenhum trecho fica sem foto.
+    No total sai uns 15% a menos de fotos que o mapa de foto em foto. PAJAU_ARVORE=0 volta ao mapa de antes.
+    Sem som (ou se a medição falhar), o mapa é o de antes."""
+    from .analysis.audio import hot_blocks
+    from .analysis.frames import keyframe_gap, sample_frames
+
+    def even() -> list[tuple]:
+        frames = sample_frames(path, output / f"mapa-{interval:g}", interval, fast=True)
+        return frames + _loud_photos(path, output, duration, [t for t, _ in frames], progress=progress)
+
+    if os.getenv("PAJAU_ARVORE", "1").strip() == "0":
+        return even()
+    try:
+        progress(0.03, "Medindo o som da live para saber onde olhar de perto...")
+        sound = _sound(path, output, duration)
+        hot = hot_blocks(sound[0])
+    except Exception as error:
+        problem("árvore do mapa", error)
+        return even()
+    if not hot.any() or hot.all():
+        return even()
+    calm = min(30.0, 3 * interval)
+    hot_seconds = float(hot.sum()) * 10
+    budget = 0.85 * duration / interval - (duration - hot_seconds) / calm  # fotos que sobram para a parte quente
+    fine = round(min(interval, max(keyframe_gap(path), hot_seconds / max(budget, 1.0), 1.0)), 1)
+    progress(0.05, "Tirando fotos da live: de perto onde o som é forte, de longe no resto...")
+    kept, last = [], -calm
+    for t, photo in sample_frames(path, output / f"mapa-arvore-{fine:g}", fine, fast=True):
+        if hot[min(int(t // 10), len(hot) - 1)] or t - last >= calm - 0.05:
+            kept.append((t, photo))
+            last = t
+    return kept + _loud_photos(path, output, duration, [t for t, _ in kept], sound, progress)
 
 
 def find_segments_with_map(
@@ -212,10 +259,9 @@ def find_segments_with_map(
 
     if live_map is None:
         progress(0.05, "Tirando fotos da live inteira para o mapa...")
-        frames = sample_frames(path, output / f"mapa-{interval:g}", interval, fast=True)
-        frames = sorted(frames + _loud_photos(path, output, duration, interval, progress), key=lambda f: f[0])
+        frames = sorted(_map_frames(path, output, duration, interval, progress), key=lambda f: f[0])
         for start, end in ignore_intervals or []:
-            frames = [(t, f) for t, f in frames if not start <= t <= end]
+            frames = [f for f in frames if not start <= f[0] <= end]
         progress(0.15, f"IA olhando o mapa da live ({len(frames)} fotos)...")
         live_map, usage_text = build_live_map(frames, output / f"mapa-{interval:g}-folhas", briefing, avoid, target_duration)
         index_file.write_text(json.dumps(live_map, ensure_ascii=False, indent=2), encoding="utf-8")
