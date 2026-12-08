@@ -20,7 +20,7 @@ flowchart LR
 Você escolhe a gravação e escreve o que quer, do seu jeito. A IA transforma o texto numa ficha: formato (horizontal ou Short), duração, o que mostrar, o que evitar (golpes sofridos, mortes, cutscenes) e se quer câmera lenta.
 
 ### 2. Mapa da live
-O PC tira uma foto pequena a cada 4 a 20 segundos da gravação inteira, e mede o som: nos picos (golpe forte, explosão, você gritando ou rindo) entra uma foto extra marcada "SOM ALTO". Nada sai do mapa por falta de som. O PC junta tudo em folhas e a IA olha essas folhas uma vez só. O resultado é um índice da live: o que acontece em cada parte. Na próxima vez que você pedir algo da mesma live, a IA usa o índice e não olha as fotos de novo.
+O PC mede o som da gravação inteira (de graça) e usa como raiz, como uma árvore: onde o som é mais forte, tira fotos pequenas bem próximas; no resto, fotos mais espaçadas, só para conferir se tem algo que o som não mostra. Nos picos (golpe forte, explosão, você gritando ou rindo) entra uma foto extra marcada "SOM ALTO". Nenhum trecho fica sem foto, e no total são uns 15% a menos de fotos que tirar uma a cada poucos segundos. `PAJAU_ARVORE=0` volta ao mapa de antes. O PC junta tudo em folhas e a IA olha essas folhas uma vez só. O resultado é um índice da live: o que acontece em cada parte. Na próxima vez que você pedir algo da mesma live, a IA usa o índice e não olha as fotos de novo.
 
 ### 3. Medições no PC
 Sem IA, o Pajau mede o que dá para medir com precisão:
