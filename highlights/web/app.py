@@ -389,7 +389,7 @@ def _start_analysis(draft: dict) -> str:
         info = {"pedido": request_text, "jogo": game, "aspect": aspect, "duracao": duration, "canal": channel["id"]}
         extra = {"aspect": aspect, "duration": duration, "shorts": shorts, "sheet": sheet, "chips": tags,
                  "quality": draft.get("quality", True),
-                 "channel": channel_prompt(channel, aspect),
+                 "channel": "\n".join(t for t in (channel_prompt(channel, aspect), learned(aspect, channel["id"])) if t),
                  "warning": " ".join(w for w in (sheet.get("aviso", "").replace("⚠️ ", ""), muted_warning(live)) if w)}
         if count == 1:
             folder = _make_cut(live, candidates, brief, avoid, target, info, extra,
@@ -437,7 +437,7 @@ def _make_cut(live: Path, candidates: list, brief: str, avoid: str, target: floa
     review = load_review(folder)
     warning = extra.get("warning")
     review.update(aspect=extra["aspect"], duration=extra["duration"], shorts=extra["shorts"], usage=plan.usage,
-                  chips=extra["chips"], whole=extra["sheet"]["inteiro"],
+                  chips=extra["chips"], whole=extra["sheet"]["inteiro"], tutorial=bool(extra["sheet"].get("tutorial")),
                   summary=(f"⚠️ {warning} " if warning else "") + plan.summary)
     save_review(folder, review)
     return folder
@@ -521,8 +521,11 @@ def _player(request: Request, folder: Path, review: dict, index: int) -> HTMLRes
     else:
         preview = make_preview(video_path(folder), item["start"], item["end"],
                                folder / "previas" / f"{stem}{effect and '-' + effect}.mp4", item)
+    from ..export.effects import moved, sections
+    slow = sections({"effect": "", "impact": 0, **item})
     context = {**_review_context(folder, review, index), "item": item, "index": index,
-               "preview_url": file_url(folder, preview)}
+               "preview_url": file_url(folder, preview),  # a prévia tem a câmera lenta: o passo cai mais tarde nela
+               "seeks": [round(moved(float(s["em"]) - item["start"], slow), 2) for s in item.get("steps") or []]}
     return templates.TemplateResponse(request, "_player.html", context)
 
 
@@ -587,6 +590,40 @@ def adjust_clip(request: Request, name: str, index: int, campo: str = Form(""), 
             from ..pipeline import video_path
             loud = reaction_peaks(video_path(folder), item["start"], item["end"], 1)
             item["impact"] = round(item["start"] + (loud[0] if loud else (item["end"] - item["start"]) / 2), 2)
+    save_review(folder, review)
+    return _player(request, folder, review, index)
+
+
+@app.post("/conferir/{name}/trecho/{index}/passo", response_class=HTMLResponse)
+def edit_step(request: Request, name: str, index: int, n: int = Form(-1), texto: str | None = Form(None),
+              efeito: str | None = Form(None), delta: float = Form(0), remover: str = Form(""),
+              forma: str | None = Form(None)):
+    """Modo tutorial: muda, tira ou acrescenta um passo (texto, hora, se a imagem congela e o círculo ou a seta).
+    n = -1 acrescenta."""
+    folder = folder_of(name)
+    review = load_review(folder)
+    item = review["items"][index]
+    steps = [dict(s) for s in item.get("steps") or []]
+    low, high = item["start"] + 0.2, item["end"] - 0.2
+    if n == -1:
+        steps.append({"em": round((item["start"] + item["end"]) / 2, 2), "texto": " ".join((texto or "").split())[:60]
+                      or "Novo passo", "efeito": "congelar" if efeito == "congelar" else ""})
+    elif 0 <= n < len(steps):
+        if remover:
+            steps.pop(n)
+        else:
+            step = steps[n]
+            if texto is not None and texto.strip():
+                step["texto"] = " ".join(texto.split())[:60]
+            if efeito in ("", "congelar"):
+                step["efeito"] = efeito
+            if forma == "nenhuma":
+                for key in ("forma", "x", "y"):
+                    step.pop(key, None)
+            elif forma in ("circulo", "seta"):  # sem ponto da IA, aponta o centro, onde o jogador costuma estar
+                step.update(forma=forma, x=step.get("x") or 0.5, y=step.get("y") or 0.5)
+            step["em"] = round(max(low, min(high, float(step["em"]) + delta)), 2)
+    review["items"][index] = {**item, "steps": sorted(steps, key=lambda s: float(s["em"]))}
     save_review(folder, review)
     return _player(request, folder, review, index)
 
@@ -1072,6 +1109,16 @@ def _chart(analysis: dict, width: int = 600, height: int = 90) -> dict:
             "dots": [{"x": x(r["em"]), "y": y(min(top, 1.0))} for r in analysis.get("revistos", [])]}
 
 
+def learned(aspect: str, channel: str) -> str:
+    """O que o Aprendizado já sabe deste canal, para a IA (vazio se ainda não tem números)."""
+    from .. import learn
+    try:
+        return learn.context(aspect, channel)
+    except (KeyError, TypeError, ValueError) as error:
+        problem("aprendizado.contexto", error)
+        return ""
+
+
 @app.get("/aprendizado", response_class=HTMLResponse)
 def learning_page(request: Request):
     from .. import learn
@@ -1081,7 +1128,12 @@ def learning_page(request: Request):
         video["origem"] = [(learn.SOURCES.get(k, k.lower()), v) for k, v in list(video["analise"].get("origens", {}).items())[:3]]
     missing = sorted({(_cut_channel(f), youtube.account(_cut_channel(f))["nome"]) for f in published
                       if youtube.account(_cut_channel(f)) and not youtube.reads_stats(_cut_channel(f))})
+    resumo = learn.summary(data) if data else {}
+    for_ai = {name: learn.context(aspect, data=data) for name, aspect in (("Shorts", "9:16"), ("vídeos longos", "16:9"))} if data else {}
+    waiting = [v for v in data.get("videos", []) if not int((v["analise"].get("totais") or {}).get("views") or 0)]
+    data = {**data, "videos": [v for v in data.get("videos", []) if v not in waiting]} if data else data
     return page(request, "aprendizado.html", data=data, published=len(published), missing=missing, enable_api=learn.ENABLE_API,
+                resumo=resumo, for_ai=for_ai, waiting=waiting,
                 notice=_NOTICE.pop("aprendizado", ""), when=_day_hour_ts(data.get("lido_em")))
 
 

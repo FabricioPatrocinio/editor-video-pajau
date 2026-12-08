@@ -224,7 +224,8 @@ Responda somente com um objeto JSON válido, sem texto antes ou depois, neste fo
 
 MAP_PROMPT = """\
 Você é o editor de vídeo de um criador de conteúdo e vai olhar o MAPA de uma live longa: fotos pequenas
-tiradas a cada poucos segundos, em ordem, cada uma com o segundo exato escrito em amarelo (ex.: t=5020).
+tiradas a cada poucos segundos, em ordem, cada uma com o segundo exato escrito em amarelo (ex.: t=5020), e fotos
+extras nos picos de som, marcadas "SOM ALTO".
 
 Sua tarefa é localizar na live os trechos que atendem ao pedido do criador, antes da edição fina.
 
@@ -241,8 +242,11 @@ Se algo bom ficou de fora só por causa do item 1, cite no resumo como "ficou de
 - Um trecho usar=true é um ACONTECIMENTO (luta, finalização, boss, descoberta, obstáculo resolvido, conversa boa), do começo
   ao resultado. Andar, subir, pegar item, ponto de save, mapa, menu e ficar parado são usar=false, mesmo em lugar bonito.
 - "forca": 3 = um dos melhores da live para este pedido; 2 = bom; 1 = só se faltar coisa melhor. Seja exigente.
-- O que importa é o JOGADOR jogando bem. Nas lutas, "forca" 3 é ele dominando, defendendo e acertando, com o resultado na
-  tela; tentativa em que ele só apanha é 1, mesmo com o boss bonito. Cutscene é um segmento separado da luta, e só é
+- O que importa é o JOGADOR na luta. "forca" 3 é ele dominando, defendendo e acertando, com o resultado na tela, OU se
+  dando mal de um jeito engraçado ou épico (a morte absurda, o susto, o golpe que vira o jogo). Tentativa em que ele só
+  apanha, sem graça nenhuma, é 1, mesmo com o boss bonito.
+- Fotos marcadas "SOM ALTO" são picos de som da live (golpe forte, explosão, o criador gritando ou rindo): olhe com
+  atenção, costumam ser o momento cômico ou épico. Não é regra: som alto em menu, loading ou música de fundo não vale nada. Cutscene é um segmento separado da luta, e só é
   usar=true a do encontro com o boss e a da vitória (ou se o pedido quiser mais).
 - Marque a luta INTEIRA num segmento só (ou um por fase), e não só o melhor instante: quem monta precisa de espaço.
 - "short": 0, menos quando o pedido é de vários Shorts (o briefing explica).

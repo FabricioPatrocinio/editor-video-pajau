@@ -93,3 +93,20 @@ def find_muted_ranges(video: str | Path, min_seconds: float = 20.0) -> list[tupl
         total = int(duration[1]) * 3600 + int(duration[2]) * 60 + float(duration[3]) if duration else starts[-1]
         ends.append(total)
     return list(zip(starts, ends))
+
+
+def loud_moments(rms: np.ndarray, zscore: np.ndarray, most: int, gap: float = 20.0) -> list[float]:
+    """Os segundos em que o som sobe de repente (golpe forte, explosão, o criador gritando ou rindo), do mais forte ao
+    mais fraco, com `gap` segundos entre eles. Só soma fotos ao mapa: trecho quieto continua no mapa normal."""
+    if rms.size == 0 or most <= 0:
+        return []
+    floor = float(np.median(rms))
+    order = np.argsort(-zscore)
+    chosen: list[float] = []
+    for second in order:
+        if zscore[second] < 2.0 or len(chosen) >= most:
+            break
+        if rms[second] <= floor or any(abs(second - c) < gap for c in chosen):
+            continue
+        chosen.append(float(second))
+    return chosen

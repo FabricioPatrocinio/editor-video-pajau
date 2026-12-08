@@ -45,6 +45,9 @@ Preencha SÓ o que ele disse. O que ele não disse fica vazio ("", 0, false ou l
   Jogar ou lutar "de forma cinematográfica" não é pedir cutscene.
 - "mostrar_derrotas": true se ele QUER ver o próprio personagem apanhando, morrendo, falhando, passando susto ou raiva.
 - "camera_lenta": "sim" se pede câmera lenta em algum golpe ou cena, "nao" se não quer; senão "".
+- "tutorial": true se ele quer um vídeo que ENSINA uma mecânica, dica ou técnica ("ensinando", "tutorial", "como fazer",
+  "dica de timing"). Só mostrar um golpe bonito não é tutorial. "mecanica": o que ensinar, em poucas palavras
+  ("o timing do Issen", "o parry"); "" se não é tutorial.
 - "legenda", "zoom_reacoes", "gancho": "sim" ou "nao" se ele pediu ou dispensou; senão "".
   gancho = o texto grande no topo no começo do Short. "gancho_texto": as palavras exatas, se ele deu.
 
@@ -73,6 +76,8 @@ INTENT_SCHEMA: dict = {
         "zoom_reacoes": {"type": "string", "enum": YES_NO},
         "gancho": {"type": "string", "enum": YES_NO},
         "gancho_texto": _TEXT,
+        "tutorial": {"type": "boolean"},
+        "mecanica": _TEXT,
     },
     "additionalProperties": False,
 }
@@ -81,7 +86,7 @@ INTENT_SCHEMA["required"] = list(INTENT_SCHEMA["properties"])
 EMPTY: dict = {"formato": "", "duracao_segundos": 0, "inteiro": False, "quantidade": 0, "proibir": [], "proibir_outros": [],
                "manter_tela_preta": False, "comeco": "", "fim": "", "ordem_da_live": False, "transicoes": [],
                "cinematicas": [], "mostrar_derrotas": False, "camera_lenta": "",
-               "legenda": "", "zoom_reacoes": "", "gancho": "", "gancho_texto": ""}
+               "legenda": "", "zoom_reacoes": "", "gancho": "", "gancho_texto": "", "tutorial": False, "mecanica": ""}
 INTENT_JSON = "Responda só com JSON, com todos estes campos: " + json.dumps(EMPTY, ensure_ascii=False)
 
 
@@ -105,6 +110,10 @@ def clean(raw: dict) -> dict:
     for name in ("legenda", "zoom_reacoes", "gancho", "camera_lenta"):
         if sheet[name] not in YES_NO:
             sheet[name] = ""
+    if sheet["tutorial"]:  # ensinar pede mostrar o erro (cedo demais, apanhou): não corta derrota
+        sheet["mostrar_derrotas"] = True
+    else:
+        sheet["mecanica"] = ""
     return sheet
 
 
@@ -199,6 +208,8 @@ def chips(sheet: dict, aspect: str, seconds: float, count: int = 1) -> list[str]
     names = {"encontro": "ao encontrar o boss", "vitoria": "na vitória", "todas": "à vontade", "nenhuma": "nenhuma"}
     if sheet["cinematicas"]:
         result.append("🎬 cenas do jogo: " + ", ".join(names[c] for c in sheet["cinematicas"]))
+    if sheet.get("tutorial"):
+        result.append("🎓 tutorial" + (f": {sheet['mecanica']}" if sheet.get("mecanica") else ""))
     if sheet["mostrar_derrotas"]:
         result.append("mostra derrotas")
     if sheet["transicoes"]:
@@ -228,6 +239,10 @@ def for_planner(sheet: dict) -> str:
         wants = {"encontro": "a do encontro com o boss (até 30 s)", "vitoria": "a da vitória (até 20 s)",
                  "todas": "as que contam a história, à vontade", "nenhuma": "nenhuma"}
         lines.append(f"Cenas do jogo (cutscenes) que ele quer: {', '.join(wants[c] for c in sheet['cinematicas'])}.")
+    if sheet.get("tutorial"):
+        lines.append(f"MODO TUTORIAL: o vídeo ENSINA {sheet.get('mecanica') or 'a mecânica do pedido'}. Escolha cenas em que "
+                     "a mecânica aparece com clareza, de preferência um erro (cedo ou tarde demais) e depois o acerto, "
+                     "na ordem que ensina. Cada cena com o lance inteiro: o sinal, a ação e o resultado.")
     if sheet.get("mostrar_derrotas"):
         lines.append("Ele QUER mostrar as próprias derrotas, sustos ou falhas: aqui elas são boas cenas.")
     if sheet.get("transicoes"):

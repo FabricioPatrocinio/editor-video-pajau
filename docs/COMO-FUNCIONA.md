@@ -20,7 +20,7 @@ flowchart LR
 Você escolhe a gravação e escreve o que quer, do seu jeito. A IA transforma o texto numa ficha: formato (horizontal ou Short), duração, o que mostrar, o que evitar (golpes sofridos, mortes, cutscenes) e se quer câmera lenta.
 
 ### 2. Mapa da live
-O PC tira uma foto pequena a cada 4 a 20 segundos da gravação inteira, junta em folhas e a IA olha essas folhas uma vez só. O resultado é um índice da live: o que acontece em cada parte. Na próxima vez que você pedir algo da mesma live, a IA usa o índice e não olha as fotos de novo.
+O PC tira uma foto pequena a cada 4 a 20 segundos da gravação inteira, e mede o som: nos picos (golpe forte, explosão, você gritando ou rindo) entra uma foto extra marcada "SOM ALTO". Nada sai do mapa por falta de som. O PC junta tudo em folhas e a IA olha essas folhas uma vez só. O resultado é um índice da live: o que acontece em cada parte. Na próxima vez que você pedir algo da mesma live, a IA usa o índice e não olha as fotos de novo.
 
 ### 3. Medições no PC
 Sem IA, o Pajau mede o que dá para medir com precisão:
@@ -53,7 +53,7 @@ Na tela **📈 Aprendizado**, o Pajau lê a curva de retenção de cada vídeo p
 
 | Roda no PC (de graça) | Usa IA |
 |---|---|
-| Fotos do mapa, transcrição, barra de vida, telas pretas | Entender o pedido |
+| Fotos do mapa, picos de som, transcrição, barra de vida, telas pretas | Entender o pedido |
 | Cortes, efeitos, transições, recorte vertical, legenda | Ler o mapa da live |
 | Capas (montagem), envio ao YouTube e ao TikTok | Escolher trechos, diretor e fiscal |
 | Retenção × edição | Títulos, descrição e ideias de capa |
@@ -62,6 +62,7 @@ A IA pode ser a sua assinatura do Claude (sem custo extra) ou uma chave de API (
 
 ## Onde ficam as coisas
 
+- **Tutorial:** escreva no pedido o que quer ensinar ("Short ensinando o timing do Issen…"). A IA escolhe cenas com o erro e o acerto, e uma chamada a mais escreve os passos: o texto aparece na hora certa e a imagem congela no momento de apertar. Em Conferir dá para mudar o texto, a hora e o congelamento de cada passo, e pôr um círculo ou uma seta (vai no centro da tela). Os títulos saem no formato de dica.
 - **Capa de live** (menu 🖼️): para lives de zeramento. Você escolhe o vídeo, o jogo e a parte; saem 3 capas com "ZERANDO" grande, "FULL GAME PLAYTHROUGH", a etiqueta "PART 3" e, se quiser, o nome do jogo em japonês (a IA traduz uma vez e guarda). A fonte e a cor que você escolher viram o estilo da série: as próximas partes já saem assim, e a tela mostra as partes já feitas do jogo. Ficam em `output/capas-de-live/`.
 - **`output/`**: uma pasta por gravação analisada, com o mapa, as medições e uma pasta por corte em `cortes/` (plano, vídeo final, capas, números do YouTube).
 - **`data/`**: o que é seu e não vai para o GitHub: chaves e acessos do YouTube e do TikTok, canais, histórico de pedidos e o registro de erros em `data/logs/erros.jsonl`.

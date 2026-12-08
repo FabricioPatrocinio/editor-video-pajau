@@ -23,6 +23,38 @@
        hx-post="/conferir/{{ quote(name) }}/trecho/{{ index }}/camera" hx-trigger="change" hx-target="#player" hx-indicator="#cam-wait" aria-label="Tamanho da câmera">
 <small class="muted d-block mb-2">Vale para o Short todo. <span id="cam-wait" class="htmx-indicator">Um instante…</span></small>
 {% endif %}
+{% if review.tutorial or item.steps %}
+{% set url = "/conferir/" ~ quote(name) ~ "/trecho/" ~ index ~ "/passo" %}
+<details class="pj-details mb-2" open>
+  <summary>🎓 Passos do tutorial ({{ (item.steps or [])|length }})</summary>
+  <small class="muted d-block mt-2">O texto aparece na hora do passo; "congelar" para a imagem ali por quase 2 s; o círculo e a seta apontam o detalhe. Clique na hora para ver o ponto na prévia.</small>
+  {% for s in item.steps or [] %}
+  <div class="d-flex flex-wrap gap-2 mt-2 align-items-center step">
+    <button type="button" class="btn btn-link link p-0 text-nowrap" style="width: 4.5rem" title="Ver na prévia"
+            onclick="const v = document.querySelector('#player video'); if (v) { v.currentTime = {{ seeks[loop.index0] }}; v.play(); }">aos {{ "%.1f"|format(s.em - item.start)|replace(".", ",") }} s</button>
+    <input class="form-control form-control-sm flex-grow-1" style="min-width: 12rem" name="texto" value="{{ s.texto }}" maxlength="60"
+           hx-post="{{ url }}" hx-vals='{"n": {{ loop.index0 }}}' hx-trigger="change" hx-target="#player" aria-label="Texto do passo">
+    <select class="form-select form-select-sm" style="width: auto" name="efeito" hx-post="{{ url }}" hx-vals='{"n": {{ loop.index0 }}}' hx-target="#player" aria-label="Efeito do passo">
+      <option value="" {% if not s.efeito %}selected{% endif %}>Só o texto</option>
+      <option value="congelar" {% if s.efeito == "congelar" %}selected{% endif %}>⏸ Congelar</option>
+    </select>
+    <select class="form-select form-select-sm" style="width: auto" name="forma" hx-post="{{ url }}" hx-vals='{"n": {{ loop.index0 }}}' hx-target="#player" aria-label="Marcação na tela">
+      <option value="nenhuma" {% if not s.forma %}selected{% endif %}>Sem marcação</option>
+      <option value="circulo" {% if s.forma == "circulo" %}selected{% endif %}>⭕ Círculo</option>
+      <option value="seta" {% if s.forma == "seta" %}selected{% endif %}>↙ Seta</option>
+    </select>
+    <button class="btn btn-ghost btn-sm" hx-post="{{ url }}" hx-vals='{"n": {{ loop.index0 }}, "delta": -0.5}' hx-target="#player">−0,5 s</button>
+    <button class="btn btn-ghost btn-sm" hx-post="{{ url }}" hx-vals='{"n": {{ loop.index0 }}, "delta": 0.5}' hx-target="#player">+0,5 s</button>
+    <button class="btn btn-ghost btn-sm" hx-post="{{ url }}" hx-vals='{"n": {{ loop.index0 }}, "remover": "1"}' hx-target="#player" title="Tirar este passo">✕</button>
+  </div>
+  {% endfor %}
+  <form class="input-group input-group-sm mt-2" hx-post="{{ url }}" hx-target="#player">
+    <input type="hidden" name="n" value="-1">
+    <input class="form-control" name="texto" maxlength="60" placeholder="Novo passo (entra no meio do trecho; ajuste a hora depois)">
+    <button class="btn btn-ghost">+ Adicionar passo</button>
+  </form>
+</details>
+{% endif %}
 <details class="pj-details">
   <summary>✂️ Ajustar início, fim, transição e efeito</summary>
   {% for campo, texto in [("start", "Começar"), ("end", "Terminar")] %}

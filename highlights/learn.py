@@ -185,6 +185,8 @@ def lessons(videos: list[dict]) -> list[dict]:
             seen: dict[str, list[float]] = {}
             for row in video["analise"]["trechos"]:
                 for mark in row["marcas"]:
+                    if mark.startswith("gancho"):  # o começo sempre perde mais (quem passa reto sai ali): não é lição
+                        continue
                     seen.setdefault(mark, []).append(row["perda"])
             for mark, values in seen.items():  # cada vídeo vale um voto, por mais trechos que tenha
                 by_mark.setdefault(mark, []).append(sum(values) / len(values))
@@ -206,10 +208,14 @@ def lessons(videos: list[dict]) -> list[dict]:
             found.append({"formato": name, "texto": f"Dos {len(hits)} momentos que o público voltou para rever, {on_blow} "
                                                     "eram bem no golpe com efeito.", "videos": len({v["id"] for v in ready}),
                           "forca": round(on_blow / len(hits), 2)})
-        start = sorted(v["analise"]["inicio"] for v in ready)[len(ready) // 2]
-        found.append({"formato": name, "texto": f"Nos {name}, metade passa de {round(start * 100)}% do público ainda "
-                                                f"assistindo aos {ready[0]['analise']['segundos_gancho']:g} s.",
-                      "videos": len(ready), "forca": 0})
+        chose = sorted(v["analise"]["escolheram"] for v in ready if v["analise"].get("escolheram") is not None)
+        if short and chose:  # a medida do YouTube para o gancho do Short: quem parou para assistir em vez de passar
+            found.append({"formato": name, "texto": f"Nos Shorts, em média {round(chose[len(chose) // 2] * 100)}% escolheram "
+                                                    "assistir em vez de passar direto.", "videos": len(chose), "forca": 0})
+        elif not short:
+            start = sorted(min(1.0, v["analise"]["inicio"]) for v in ready)[len(ready) // 2]
+            found.append({"formato": name, "texto": f"Nos {name}, metade ainda tem {round(start * 100)}% do público aos "
+                                                    f"{ready[0]['analise']['segundos_gancho']:g} s.", "videos": len(ready), "forca": 0})
     return sorted(found, key=lambda l: (l["formato"], -l["forca"]))
 
 
@@ -229,7 +235,7 @@ def gather(folders: list[Path], channel_of, load_review, kept_items, progress=la
         review = load_review(folder)
         short = review.get("aspect") == "9:16"
         videos.append({"id": sent.get("id"), "titulo": sent.get("titulo", ""), "url": sent.get("url", ""), "short": short,
-                       "pasta": str(folder), "analise": analyze(performance, kept_items(review), short)})
+                       "pasta": str(folder), "canal": channel_of(folder), "analise": analyze(performance, kept_items(review), short)})
     data = {"lido_em": time.time(), "videos": videos, "licoes": lessons(videos), "problemas": problems}
     SUMMARY.parent.mkdir(parents=True, exist_ok=True)
     SUMMARY.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
@@ -241,3 +247,46 @@ def load() -> dict:
         return json.loads(SUMMARY.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+
+
+# ---------------- Para a IA e para a tela ----------------
+
+def _numbers(video: dict) -> dict:
+    analysis = video["analise"]
+    totals = analysis.get("totais") or {}
+    return {"titulo": video.get("titulo", ""), "url": video.get("url", ""), "views": int(totals.get("views") or 0),
+            "assistem": round(float(totals.get("averageViewPercentage") or 0)),
+            "escolheram": round(analysis["escolheram"] * 100) if analysis.get("escolheram") is not None else None}
+
+
+def summary(data: dict, channel: str = "") -> dict:
+    """Por formato: os que foram melhor e pior (pelo quanto assistem, que não depende da idade do vídeo), as lições e
+    quantos ainda esperam números. Só conta vídeo com views bastante para a porcentagem querer dizer algo."""
+    found = {}
+    videos = [v for v in data.get("videos", []) if not channel or v.get("canal", channel) == channel]
+    for short, name in ((True, "Shorts"), (False, "vídeos longos")):
+        mine = [_numbers(v) for v in videos if v["short"] == short]
+        enough = sorted((m for m in mine if m["views"] >= (100 if short else 10)), key=lambda m: -m["assistem"])
+        found[name] = {"melhores": enough[:3], "piores": enough[3:][-2:] if len(enough) >= 4 else [],
+                       "licoes": [l["texto"] for l in data.get("licoes", []) if l["formato"] == name and l.get("videos", 0) >= MIN_VIDEOS],
+                       "esperando": sum(1 for m in mine if not m["views"])}
+    return found
+
+
+def context(aspect: str, channel: str = "", data: dict | None = None) -> str:
+    """O que o público já mostrou, em poucas linhas, para a IA montar o próximo vídeo sem repetir o que fez sair."""
+    name = "Shorts" if aspect == "9:16" else "vídeos longos"
+    part = summary(load() if data is None else data, channel)[name]
+    if not part["melhores"]:
+        return ""
+    show = lambda items: " | ".join(
+        f"\"{m['titulo']}\" ({m['views']} views, assistem {m['assistem']}%"
+        + (f", {m['escolheram']}% escolheram assistir" if m["escolheram"] is not None else "") + ")" for m in items)
+    lines = [f"O que o público deste canal mostrou nos {name} já publicados (números do YouTube; é pista, o pedido vence):",
+             f"- Seguraram mais o público: {show(part['melhores'])}"]
+    if part["piores"]:
+        lines.append(f"- Seguraram menos: {show(part['piores'])}")
+    lines += [f"- {text}" for text in part["licoes"]]
+    lines.append("- Use isso para escolher os trechos, a ordem, o gancho e o título: repita o tipo de momento que segurou o "
+                 "público e evite o que fez sair. Não copie títulos.")
+    return "\n".join(lines)

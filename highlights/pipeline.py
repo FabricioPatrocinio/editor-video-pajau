@@ -123,6 +123,31 @@ def analysis_mode() -> str:
     return "picos" if os.getenv("PAJAU_MODO", "mapa").strip().lower() == "picos" else "mapa"
 
 
+def _loud_photos(path: Path, output: Path, duration: float, interval: float,
+                 progress: Progress = _no_progress) -> list[tuple[float, Path, str]]:
+    """Fotos extras nos picos de som, marcadas "SOM ALTO" no mapa: o golpe, a morte ou o grito que caía entre duas
+    fotos do mapa. Só acrescenta; o resto da live continua no mapa normal. Fica em cache (picos.json)."""
+    from .analysis.audio import audio_energy, extract_mono_audio, loud_moments
+
+    index = output / "picos.json"
+    if index.exists():
+        return [(t, Path(p), "SOM ALTO") for t, p in json.loads(index.read_text(encoding="utf-8"))]
+    try:
+        progress(0.03, "Medindo o som da live para achar os momentos de som alto...")
+        wav = Path("cache") / output.name / "mono.wav"
+        if not wav.exists():
+            extract_mono_audio(path, wav)
+        moments = loud_moments(*audio_energy(wav, duration), most=min(150, int(duration / 60)))
+        moments = [t for t in moments if abs(t - interval * round(t / interval)) > 3]  # o mapa já tem foto ali
+        from .analysis.frames import grab_frame
+        photos = [(t, grab_frame(path, t, output / "picos" / f"{t:.0f}.jpg")) for t in sorted(moments)]
+    except Exception as error:  # sem os picos o mapa ainda funciona, como antes
+        problem("picos de som", error)
+        return []
+    index.write_text(json.dumps([(t, str(p)) for t, p in photos]), encoding="utf-8")
+    return [(t, p, "SOM ALTO") for t, p in photos]
+
+
 def find_segments_with_map(
     source: str,
     briefing: str,
@@ -188,6 +213,7 @@ def find_segments_with_map(
     if live_map is None:
         progress(0.05, "Tirando fotos da live inteira para o mapa...")
         frames = sample_frames(path, output / f"mapa-{interval:g}", interval, fast=True)
+        frames = sorted(frames + _loud_photos(path, output, duration, interval, progress), key=lambda f: f[0])
         for start, end in ignore_intervals or []:
             frames = [(t, f) for t, f in frames if not start <= t <= end]
         progress(0.15, f"IA olhando o mapa da live ({len(frames)} fotos)...")
@@ -312,6 +338,24 @@ def muted_warning(output: Path) -> str:
     clock = lambda s: f"{int(s // 3600)}:{int(s % 3600 // 60):02d}:{int(s % 60):02d}"
     ranges = ", ".join(f"{clock(a)}–{clock(b)}" for a, b in muted)
     return f"⚠️ A live original não tem áudio em: {ranges}. Os cortes nesses trechos sairão mudos. "
+
+
+def _teach(output: Path, clean: list[dict], sheet: dict, briefing: str, plan: ReviewPlan, warnings: list[str]) -> list[dict]:
+    """Modo tutorial (ai/tutorial.py): a IA escreve os passos nas cenas já escolhidas e os títulos de dica."""
+    from .ai import tutorial
+    try:
+        clean, titles, usage = tutorial.teach(video_path(output), clean, sheet.get("mecanica", ""), briefing,
+                                              output / "tutorial")
+    except Exception as error:
+        problem("ia.tutorial", error, pasta=output.name)
+        warnings.append(f"⚠️ Não consegui escrever os passos do tutorial ({error}): o vídeo sai sem os textos.")
+        return clean
+    if titles:
+        plan.publication = {**(plan.publication or {}), "titles": titles}
+    plan.usage = f"{plan.usage} · tutorial: {usage}" if plan.usage else usage
+    if not any(item.get("steps") for item in clean):
+        warnings.append("⚠️ A IA não achou nas cenas um momento claro para ensinar: confira os trechos.")
+    return clean
 
 
 def _direct(output: Path, clean: list[dict], spare: list[dict], avoid: str, briefing: str, plan: ReviewPlan,
@@ -489,6 +533,8 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
         hits = [{**hit, "em": snap(source, hit["em"], hit["folga"])} for hit in hits]
         clean = montage.effects(clean, hits, aspect, sheet["camera_lenta"] if sheet else "",
                                 not (sheet and sheet["zoom_reacoes"] == "nao"))
+    if clean and sheet and sheet.get("tutorial"):
+        clean = _teach(output, clean, sheet, briefing, plan, warnings)
     total = sum(item["end"] - item["start"] for item in clean)
     if clean and sheet and not whole and total < 0.85 * target_duration:
         warnings.append(f"⚠️ Ficou com {intent.length_text(total)} dos {intent.length_text(target_duration)} pedidos: não havia "
