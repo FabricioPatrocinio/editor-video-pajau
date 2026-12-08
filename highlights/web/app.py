@@ -389,7 +389,7 @@ def _start_analysis(draft: dict) -> str:
         info = {"pedido": request_text, "jogo": game, "aspect": aspect, "duracao": duration, "canal": channel["id"]}
         extra = {"aspect": aspect, "duration": duration, "shorts": shorts, "sheet": sheet, "chips": tags,
                  "quality": draft.get("quality", True),
-                 "channel": channel_prompt(channel, aspect),
+                 "channel": "\n".join(t for t in (channel_prompt(channel, aspect), learned(aspect, channel["id"])) if t),
                  "warning": " ".join(w for w in (sheet.get("aviso", "").replace("⚠️ ", ""), muted_warning(live)) if w)}
         if count == 1:
             folder = _make_cut(live, candidates, brief, avoid, target, info, extra,
@@ -1072,6 +1072,16 @@ def _chart(analysis: dict, width: int = 600, height: int = 90) -> dict:
             "dots": [{"x": x(r["em"]), "y": y(min(top, 1.0))} for r in analysis.get("revistos", [])]}
 
 
+def learned(aspect: str, channel: str) -> str:
+    """O que o Aprendizado já sabe deste canal, para a IA (vazio se ainda não tem números)."""
+    from .. import learn
+    try:
+        return learn.context(aspect, channel)
+    except (KeyError, TypeError, ValueError) as error:
+        problem("aprendizado.contexto", error)
+        return ""
+
+
 @app.get("/aprendizado", response_class=HTMLResponse)
 def learning_page(request: Request):
     from .. import learn
@@ -1081,7 +1091,12 @@ def learning_page(request: Request):
         video["origem"] = [(learn.SOURCES.get(k, k.lower()), v) for k, v in list(video["analise"].get("origens", {}).items())[:3]]
     missing = sorted({(_cut_channel(f), youtube.account(_cut_channel(f))["nome"]) for f in published
                       if youtube.account(_cut_channel(f)) and not youtube.reads_stats(_cut_channel(f))})
+    resumo = learn.summary(data) if data else {}
+    for_ai = {name: learn.context(aspect, data=data) for name, aspect in (("Shorts", "9:16"), ("vídeos longos", "16:9"))} if data else {}
+    waiting = [v for v in data.get("videos", []) if not int((v["analise"].get("totais") or {}).get("views") or 0)]
+    data = {**data, "videos": [v for v in data.get("videos", []) if v not in waiting]} if data else data
     return page(request, "aprendizado.html", data=data, published=len(published), missing=missing, enable_api=learn.ENABLE_API,
+                resumo=resumo, for_ai=for_ai, waiting=waiting,
                 notice=_NOTICE.pop("aprendizado", ""), when=_day_hour_ts(data.get("lido_em")))
 
 

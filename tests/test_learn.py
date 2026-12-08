@@ -71,6 +71,29 @@ def test_licao_so_com_tres_videos_ou_mais():
     assert "sai" in cutscene["texto"] and "mais" in cutscene["texto"] and cutscene["videos"] == 3
 
 
+def test_gancho_nao_vira_licao_e_short_mede_quem_escolheu_assistir():
+    line = learn.timeline(ITEMS)
+    perf = {"totais": {"views": 100, "engagedViews": 60}, "retencao": curve(drop_at=(0.0, 0.05))}
+    found = learn.lessons([{"id": str(n), "short": True, "analise": learn.analyze(perf, ITEMS, True)} for n in range(3)])
+    assert not any(l.get("marca", "").startswith("gancho") for l in found)  # o começo sempre perde mais: não é lição
+    assert any("60% escolheram assistir" in l["texto"] for l in found)
+    assert not any("%" in l["texto"] and "passa de 1" in l["texto"] for l in found) and line
+
+
+def test_ia_recebe_o_resumo_do_canal_certo():
+    def video(title, views, watched, channel="UC1", short=True):
+        return {"titulo": title, "url": "u", "short": short, "canal": channel,
+                "analise": {"totais": {"views": views, "averageViewPercentage": watched}, "escolheram": 0.5}}
+    data = {"videos": [video("Issen Oni", 1225, 52), video("Dokyo", 1348, 49), video("Daidara", 1186, 32),
+                       video("Nue", 994, 30), video("Grande Nue", 731, 28), video("Novo", 0, 0),
+                       video("De outro canal", 5000, 90, "UC2")],
+            "licoes": [{"formato": "Shorts", "texto": "Câmera lenta: o público sai 77% menos.", "videos": 5}]}
+    text = learn.context("9:16", "UC1", data)
+    assert text.index("Issen Oni") < text.index("Dokyo") < text.index("Seguraram menos") < text.index("Grande Nue")
+    assert "Câmera lenta" in text and "De outro canal" not in text and "Novo" not in text
+    assert learn.context("16:9", "UC1", data) == ""  # sem vídeo longo com números: a IA não recebe nada
+
+
 def test_le_tres_relatorios_e_explica_permissao(tmp_path):
     connect()
     asked = []
