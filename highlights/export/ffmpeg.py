@@ -113,6 +113,14 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
         else:
             size = quality.wide_size(width, height)
             graph = f"[0:v]scale={size[0]}:{size[1]}:flags=lanczos,setsar=1[v]"
+        # Tutorial: círculo ou seta desenhados na gravação, antes do recorte (andam junto com a câmera do Short).
+        drawn = tutorial.marks(look)
+        if drawn:
+            chain, names = tutorial.mark_graph(drawn, width, height, 1)
+            for name, mark in zip(names, drawn):
+                tutorial.mark_image(mark["forma"], int(height * 0.22), output_dir / name)
+            command += [arg for name in names for arg in ("-i", name)]
+            graph = f"{chain};{graph.replace('[0:v]', '[marked]')}"
         if impact is not None:
             zoom = effects.zoom_filter(look, *(quality.SHORT_SIZE if vertical else size), focus=0.5 if vertical else focus)
             graph = graph[:-3] + f"[near];[near]{zoom}[v]"

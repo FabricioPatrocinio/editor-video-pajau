@@ -596,8 +596,10 @@ def adjust_clip(request: Request, name: str, index: int, campo: str = Form(""), 
 
 @app.post("/conferir/{name}/trecho/{index}/passo", response_class=HTMLResponse)
 def edit_step(request: Request, name: str, index: int, n: int = Form(-1), texto: str | None = Form(None),
-              efeito: str | None = Form(None), delta: float = Form(0), remover: str = Form("")):
-    """Modo tutorial: muda, tira ou acrescenta um passo (texto, hora e se a imagem congela). n = -1 acrescenta."""
+              efeito: str | None = Form(None), delta: float = Form(0), remover: str = Form(""),
+              forma: str | None = Form(None)):
+    """Modo tutorial: muda, tira ou acrescenta um passo (texto, hora, se a imagem congela e o círculo ou a seta).
+    n = -1 acrescenta."""
     folder = folder_of(name)
     review = load_review(folder)
     item = review["items"][index]
@@ -615,6 +617,11 @@ def edit_step(request: Request, name: str, index: int, n: int = Form(-1), texto:
                 step["texto"] = " ".join(texto.split())[:60]
             if efeito in ("", "congelar"):
                 step["efeito"] = efeito
+            if forma == "nenhuma":
+                for key in ("forma", "x", "y"):
+                    step.pop(key, None)
+            elif forma in ("circulo", "seta"):  # sem ponto da IA, aponta o centro, onde o jogador costuma estar
+                step.update(forma=forma, x=step.get("x") or 0.5, y=step.get("y") or 0.5)
             step["em"] = round(max(low, min(high, float(step["em"]) + delta)), 2)
     review["items"][index] = {**item, "steps": sorted(steps, key=lambda s: float(s["em"]))}
     save_review(folder, review)

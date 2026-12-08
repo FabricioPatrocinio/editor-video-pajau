@@ -106,3 +106,62 @@ def test_passo_do_comeco_espera_o_gancho_sair(tmp_path):
                 shorts={"follow": False, "punch": False, "subtitles": False}, hook="Você aperta cedo demais?")
     tips = (tmp_path / "out" / "clip_01_dica.ass").read_text(encoding="utf-8")
     assert "0:00:03.00" in tips and "0:00:01.00" not in tips  # entra quando o gancho sai
+
+
+def test_marcas_validam_o_ponto_e_seguem_o_passo():
+    look = {"start": 0.0, "end": 10.0,
+            "steps": [{"em": 2.0, "texto": "Olhe a barra", "efeito": "", "forma": "circulo", "x": 0.3, "y": 0.6},
+                      {"em": 5.0, "texto": "Fora da tela", "efeito": "", "forma": "seta", "x": 1.4, "y": 0.5},
+                      {"em": 8.0, "texto": "Forma estranha", "efeito": "", "forma": "estrela", "x": 0.5, "y": 0.5}]}
+    [mark] = tutorial.marks(look)
+    assert mark == {"forma": "circulo", "x": 0.3, "y": 0.6, "de": 2.0 - tutorial.MARK_BEFORE,
+                    "ate": 2.0 + tutorial.MARK_AFTER}
+    chain, names = tutorial.mark_graph([mark, {**mark, "forma": "seta"}], 1000, 500, 1)
+    assert names == ["marca-circulo.png", "marca-seta.png"]
+    assert chain.startswith("[0:v][1:v]overlay") and "[m0][2:v]overlay" in chain and chain.endswith("[marked]")
+    assert "x=245:y=245" in chain and "x=300:y=190" in chain  # círculo centrado no ponto; seta com a ponta nele
+
+
+def test_exporta_com_circulo_no_ponto(tmp_path):
+    video = tmp_path / "v.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:size=640x360:rate=30", "-t", "6",
+                    str(video)], check=True)
+    look = {"start": 0.0, "end": 5.0,
+            "steps": [{"em": 2.0, "texto": "Olhe aqui", "efeito": "", "forma": "circulo", "x": 0.25, "y": 0.6}]}
+    [clip] = export_cuts(video, [Cut(start=0.0, end=5.0, score=1)], tmp_path / "out", "16:9", looks=[look])
+
+    def pixel(at):  # cor no anel do círculo (lado direito), num ponto onde o texto não chega
+        frame = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{at}", "-i", str(clip), "-frames:v", "1", "-f",
+                                "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
+        width, height = 1920, 1080  # o vídeo longo sai em 1080p ou mais; lê o tamanho real
+        probe = json.loads(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries",
+                                           "stream=width,height", "-of", "json", str(clip)],
+                                          capture_output=True, text=True).stdout)["streams"][0]
+        width, height = probe["width"], probe["height"]
+        size = int(height * 0.22)
+        found = []
+        for dx in range(size // 2 - size // 6, size // 2 + 1):  # varre do centro até a borda do anel
+            x, y = int(0.25 * width) + dx, int(0.6 * height)
+            found.append(frame[(y * width + x) * 3:(y * width + x) * 3 + 3])
+        return max(sum(p) for p in found)
+
+    assert pixel(3.0) > 400  # o anel amarelo aparece
+    assert pixel(0.5) < 60 and pixel(4.5) < 60  # antes e depois do passo, nada
+
+
+def test_conferir_troca_a_marcacao(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from highlights.web import app as web
+    review = {"items": [{"start": 10.0, "end": 20.0, "steps": [{"em": 12.0, "texto": "Olhe", "efeito": ""}]}]}
+    saved = []
+    monkeypatch.setattr(web, "folder_of", lambda name: tmp_path)
+    monkeypatch.setattr(web, "load_review", lambda folder: review)
+    monkeypatch.setattr(web, "save_review", lambda folder, data: saved.append(json.loads(json.dumps(data))))
+    monkeypatch.setattr(web, "_player", lambda request, folder, data, index: web.HTMLResponse("ok"))
+    client = TestClient(web.app)
+    client.post("/conferir/x/trecho/0/passo", data={"n": "0", "forma": "seta"})
+    assert saved[-1]["items"][0]["steps"][0] == {"em": 12.0, "texto": "Olhe", "efeito": "", "forma": "seta",
+                                                 "x": 0.5, "y": 0.5}
+    review["items"][0] = saved[-1]["items"][0]
+    client.post("/conferir/x/trecho/0/passo", data={"n": "0", "forma": "nenhuma"})
+    assert saved[-1]["items"][0]["steps"][0] == {"em": 12.0, "texto": "Olhe", "efeito": ""}

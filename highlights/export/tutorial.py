@@ -3,6 +3,9 @@
 Cada trecho pode ter "steps": [{"em": segundo da gravação, "texto": "...", "efeito": "" | "congelar"}] (quem escreve é a
 IA, em ai/tutorial.py). O texto aparece no passo; "congelar" para a imagem por FREEZE segundos, com o texto em cima e o
 som em silêncio. Os tempos acompanham a câmera lenta do trecho (effects.moved).
+
+"forma" ("circulo" ou "seta") com "x" e "y" (frações da gravação) aponta o que olhar. O desenho entra na gravação ANTES
+do recorte: anda junto com a câmera do Short, o zoom e a câmera lenta, sem conta de posição.
 """
 from __future__ import annotations
 
@@ -11,6 +14,9 @@ from pathlib import Path
 FREEZE = 1.8   # segundos de imagem parada
 SHOW = 2.6     # quanto o texto fica na tela num passo sem congelar
 MOST = 4       # passos por trecho: mais que isso vira aula chata
+SHAPES = ("circulo", "seta")
+MARK_BEFORE, MARK_AFTER = 0.3, 1.7   # o desenho aparece um pouco antes do passo e some depois (tempo da gravação)
+YELLOW = (255, 214, 0, 255)
 
 
 def steps(item: dict) -> list[dict]:
@@ -23,9 +29,69 @@ def steps(item: dict) -> list[dict]:
             continue
         text = " ".join(str(step.get("texto", "")).split())[:60]
         if text and 0.2 <= at <= end - start - 0.2:
-            found.append({"t": round(at, 2), "texto": text, "efeito": "congelar" if step.get("efeito") == "congelar" else ""})
+            found.append({"t": round(at, 2), "texto": text, "efeito": "congelar" if step.get("efeito") == "congelar" else "",
+                          **_mark(step)})
     found = sorted(found, key=lambda s: s["t"])[:MOST]
     return [s for i, s in enumerate(found) if i == 0 or s["t"] - found[i - 1]["t"] >= 0.8]  # dois juntos se atropelam
+
+
+def _mark(step: dict) -> dict:
+    """{"forma", "x", "y"} se o passo aponta algo na tela, ou {}."""
+    try:
+        x, y = float(step["x"]), float(step["y"])
+    except (KeyError, TypeError, ValueError):
+        return {}
+    if step.get("forma") not in SHAPES or not (0.02 <= x <= 0.98 and 0.02 <= y <= 0.98):
+        return {}
+    return {"forma": step["forma"], "x": round(x, 3), "y": round(y, 3)}
+
+
+def marks(item: dict) -> list[dict]:
+    """Os desenhos do trecho: forma, centro (frações) e quando aparecem (segundos do trecho, antes da câmera lenta)."""
+    length = float(item["end"]) - float(item["start"])
+    return [{"forma": s["forma"], "x": s["x"], "y": s["y"], "de": max(0.0, s["t"] - MARK_BEFORE),
+             "ate": min(length, s["t"] + MARK_AFTER)} for s in steps(item) if s.get("forma")]
+
+
+def mark_image(shape: str, size: int, path: Path) -> Path:
+    """O desenho em PNG transparente, amarelo com contorno preto. Círculo: o centro é o alvo. Seta: a ponta fica no
+    canto de baixo à esquerda, e é ali que ela aponta."""
+    from PIL import Image, ImageDraw
+    image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    line = max(6, size // 14)
+    if shape == "circulo":
+        pad = line * 2
+        draw.ellipse((pad, pad, size - pad, size - pad), outline=(0, 0, 0, 255), width=line + line // 2 * 2)
+        draw.ellipse((pad, pad, size - pad, size - pad), outline=YELLOW, width=line)
+    else:
+        tip, tail = (line, size - line), (size - line * 2, line * 2)
+        head = size * 0.32
+        for color, width in (((0, 0, 0, 255), line * 2), (YELLOW, line)):
+            draw.line((tail, (tip[0] + head * 0.45, tip[1] - head * 0.45)), fill=color, width=width)
+            draw.polygon([tip, (tip[0] + head, tip[1] - head * 0.2), (tip[0] + head * 0.2, tip[1] - head)],
+                         fill=color, outline=color)
+        draw.polygon([(tip[0] + line, tip[1] - line), (tip[0] + head - line, tip[1] - head * 0.2 - line * 0.4),
+                      (tip[0] + head * 0.2 + line * 0.4, tip[1] - head + line)], fill=YELLOW)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    image.save(path)
+    return path
+
+
+def mark_graph(found: list[dict], width: int, height: int, first_input: int) -> tuple[str, list[str]]:
+    """Filtro que desenha as marcas na gravação ([0:v] -> [marked]) e os nomes dos PNGs, na ordem das entradas
+    a partir de `first_input`. Cada desenho é um PNG (uma entrada a mais no FFmpeg)."""
+    chain, current, names = [], "[0:v]", []
+    size = int(height * 0.22)
+    for number, mark in enumerate(found):
+        names.append(f"marca-{mark['forma']}.png")
+        px, py = mark["x"] * width, mark["y"] * height
+        x, y = (px - size / 2, py - size / 2) if mark["forma"] == "circulo" else (px, py - size)
+        out = "[marked]" if number == len(found) - 1 else f"[m{number}]"
+        chain.append(f"{current}[{first_input + number}:v]overlay=x={x:.0f}:y={y:.0f}:"
+                     f"enable='between(t,{mark['de']:.2f},{mark['ate']:.2f})'{out}")
+        current = out
+    return ";".join(chain), names
 
 
 def freezes(item: dict) -> list[float]:
