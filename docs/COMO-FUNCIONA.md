@@ -31,10 +31,14 @@ Sem IA, o Pajau mede o que dá para medir com precisão:
 O que o pedido proíbe vira intervalo proibido: a IA é avisada antes, e o que ainda sobrar é cortado à força.
 
 ### 4. Plano e montagem
+- **Roteiro primeiro:** antes de escolher os trechos, a IA escreve para quem é o vídeo, a ideia numa frase e as partes (gancho, apresentação, um bloco por área, encontro com o boss, luta, vitória, fechamento). Os cortes existem para cumprir o roteiro, mesmo quando o pedido é curto. Ele aparece em Conferir.
+- **A história não some:** no vídeo longo, se a luta de um boss entra, o encontro com ele (a provocação, até 30 s, cortando no fim de uma fala) e a vitória (até 20 s) também chegam como opção, a menos que o pedido proíba cutscene.
+- **Pedido com duas leituras:** a tela "Entendi" pergunta antes de gastar com a análise.
 - A IA escolhe os trechos e a ordem, dentro da duração pedida.
-- **Diretor:** a IA assiste à montagem em fotos, dá nota a cada cena e marca o golpe mais bonito.
+- **Diretor:** a IA assiste à montagem em fotos, dá nota a cada cena e marca o golpe mais bonito. Se vê um menu por cima do jogo (roda de itens, inventário, mapa), aponta um de cada tipo, e o PC procura o mesmo menu quadro a quadro e corta, mesmo onde ele passou em menos de 1 s.
 - **Fiscal:** confere quadro a quadro a abertura, o final e o que foi proibido.
 - O PC então deixa as lutas correrem sem picotar, limita as cutscenes ao encontro com o boss e à vitória, e põe câmera lenta e zoom nos golpes mais fortes. Se o começo for fraco, abre com uma prévia do melhor momento.
+- **Capítulos na tela (vídeo longo):** quando a história muda de lugar ou de boss, o nome aparece por uns segundos no canto ("TEMPLO KIYOMIZU-DERA", "SASAKI GANRYU").
 
 ### 5. Conferir
 Você vê os trechos, troca por uma reserva, ajusta o começo e o fim, muda efeito ou transição. O vídeo só é gerado quando você clica em **Gerar**. Com **Publicar sozinho** ligado, ele já vai para o YouTube logo depois.

@@ -146,6 +146,13 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
             copy_fonts(output_dir)
             graph = graph[:-3] + f"[plain];[plain]ass=clip_{index:02d}_dica.ass:fontsdir=.[v]"
 
+        card = "" if vertical else str((look or {}).get("card") or "").strip()
+        if card:  # vídeo longo: o nome do capítulo novo (export/cards.py)
+            from .cards import card_ass
+            card_ass(card, output_dir / f"clip_{index:02d}_capitulo.ass")
+            copy_fonts(output_dir)
+            graph = graph[:-3] + f"[bare];[bare]ass=clip_{index:02d}_capitulo.ass:fontsdir=.[v]"
+
         words = []
         if want_subtitles:
             if progress:

@@ -109,3 +109,28 @@ def test_plano_sem_cortes_vira_um_trecho_so(tmp_path, monkeypatch):
                                  sheet=sheet(inteiro=True, proibir=["morte"]))
     assert [(i.start, i.end, i.transition) for i in plan.items] == [(0, 141, "corte")] and not plan.reserves
     assert "sem cortes no meio" in plan.warnings[0]
+
+
+def test_frase_com_duas_leituras_vira_pergunta(tmp_path, monkeypatch):
+    assert intent.clean({"duvida": "Quer as chegadas?", "duvida_opcoes": ["Sim"]})["duvida"] == ""  # sem as 2 respostas
+    video = tmp_path / "live.mp4"
+    video.write_bytes(b"x")
+    monkeypatch.setattr("highlights.ai.config.check_ai_ready", lambda *a: "")
+    monkeypatch.setattr(web, "save_settings", lambda s: s)
+    options = ["Quero as chegadas e a cinemática", "Não quero chegadas nem cinemática"]
+    monkeypatch.setattr(intent, "read_request", lambda *a: (
+        intent.clean({"duvida": "Você quer as chegadas e a cinemática?", "duvida_opcoes": options}), ""))
+    monkeypatch.setattr("highlights.download.youtube.probe_video", lambda path: {"duration": 4000})
+    started = []
+    monkeypatch.setattr(web, "_start_analysis", lambda draft: started.append(draft) or "/progresso/x")
+    client = TestClient(web.app)
+    answer = client.post("/analisar", data={"caminho": str(video), "formato": "16:9", "duracao": "10",
+                                            "pedido": "quero algo bem montado"}, follow_redirects=False)
+    job = jobs.JOBS[answer.headers["location"].rsplit("/", 1)[1]]
+    while not (job.done or job.error):
+        time.sleep(0.02)
+    assert job.result_url.startswith("/entendi/") and not started  # nada mudou na tela, mas pergunta antes de gastar
+    assert "Você quer as chegadas e a cinemática?" in client.get(job.result_url).text
+    client.post(job.result_url.replace("entendi", "comecar"), follow_redirects=False,
+                data={"formato": "16:9", "duracao": "10", "duvida": options[0]})
+    assert started.pop()["request"].endswith("(Esclarecendo: Quero as chegadas e a cinemática.)")

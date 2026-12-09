@@ -4,6 +4,15 @@
   <h4 class="fw-bold mb-1">Entendi assim. Está certo?</h4>
   <p class="muted mb-3">O que você escreveu vale mais do que o que estava marcado. Corrija aqui se precisar: a análise ainda não começou.</p>
   <div class="reuse mb-4">{% for c in draft.changes %}<div>✏️ {{ c }}</div>{% endfor %}</div>
+  {% if sheet.duvida %}
+  <div class="pj-card mb-4" style="border-color: var(--pj-accent, #f5c518)">
+    <div class="label">❓ {{ sheet.duvida }}</div>
+    {% for option in sheet.duvida_opcoes %}
+    <div class="form-check"><input class="form-check-input" type="radio" name="duvida" value="{{ option }}" id="d{{ loop.index }}" {% if loop.first %}checked{% endif %}><label class="form-check-label" for="d{{ loop.index }}">{{ option }}</label></div>
+    {% endfor %}
+    <div class="form-check"><input class="form-check-input" type="radio" name="duvida" value="" id="d0"><label class="form-check-label" for="d0">Tanto faz, a IA decide</label></div>
+  </div>
+  {% endif %}
 
   <div class="label">Formato</div>
   <div class="seg mb-3">

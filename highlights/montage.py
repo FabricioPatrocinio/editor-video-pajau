@@ -252,12 +252,15 @@ def flow(clean: list[dict], spare: list[dict], ranges: list[tuple], limits: dict
 
 
 def cutscenes(clean: list[dict], asked: list[str], target: float, aspect: str) -> tuple[list[dict], list[dict]]:
-    """Cena do jogo (sem o jogador no controle) é tempero: uma curta no encontro e na vitória. `asked` é o que o pedido
+    """Cena do jogo (sem o jogador no controle) é tempero: no Short, uma curta no encontro e na vitória; no vídeo longo,
+    até 30 s do encontro (a provocação antes da luta) e 20 s da vitória. `asked` é o que o pedido
     quer: "encontro", "vitoria", "todas" ou "nenhuma". Do encontro fica o fim, que emenda na luta; da vitória, o começo."""
     if "todas" in asked or not any(not i.get("cinematic") for i in clean):
         return clean, []
     short = aspect == "9:16"
-    most = {"encontro": 30.0 if "encontro" in asked else 12.0, "vitoria": 20.0 if "vitoria" in asked else 10.0, "outra": 0.0}
+    # Vídeo longo conta a história: o encontro com a troca de farpas e a vitória entram inteiros até esse limite.
+    most = {"encontro": 30.0 if "encontro" in asked or not short else 12.0,
+            "vitoria": 20.0 if "vitoria" in asked or not short else 10.0, "outra": 0.0}
     if "nenhuma" in asked:
         most = dict.fromkeys(most, 0.0)
     if short:

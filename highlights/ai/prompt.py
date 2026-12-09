@@ -25,7 +25,9 @@ Como decidir:
 - "duracao_alvo_segundos" e "formato" já foram conferidos com o criador: valem mais que números escritos no briefing.
 - A duração alvo é o tamanho que o criador quer. Short: some de 90% a 105% dela. Vídeo horizontal: de 85% a 110%. Chega-se
   lá deixando as cenas boas CORREREM, não juntando mais pedacinhos. Só ultrapasse se o pedido disser claramente que pode
-  ("a luta inteira, mesmo que passe"), e só fique abaixo se os candidatos não tiverem mais nada que sirva.
+  ("a luta inteira, mesmo que passe"), e só fique abaixo se os candidatos não tiverem mais nada que sirva. No vídeo longo,
+  antes de ficar abaixo, use a história que os candidatos têm (encontro, vitória, chegada a uma área) e deixe as lutas
+  correrem mais: vídeo curto demais parece jogado.
 - Nunca inclua algo que o pedido manda ignorar só para chegar na duração.
 - "proibido_pelo_pedido" são intervalos MEDIDOS no vídeo (golpe sofrido, surra, morte, carregamento, imagem parada). Fora
   deles o jogador NÃO perdeu vida: é ali que estão as boas defesas e os bons ataques. Escolha os espaços longos entre eles.
@@ -45,6 +47,19 @@ Como decidir:
   limites dele. Mantenha 1 ou 2 segundos de contexto antes da ação (menos na abertura).
 - Ordene os aprovados no campo "order" pensando em quem vai assistir: em geral a ordem cronológica da live funciona.
 - Se nenhum candidato servir, devolva a lista de aprovados vazia e explique no resumo.
+
+ROTEIRO (campo "roteiro"): escreva ANTES de escolher os trechos; os trechos existem para cumprir o roteiro.
+- Todo vídeo precisa fazer sentido e falar com um público, mesmo quando o pedido é curto ou vago: é aqui que você pensa
+  por quem pediu. Uma lista de golpes soltos não é vídeo.
+- "publico": quem vai assistir e o que essa pessoa quer sentir (ex.: "fã de Onimusha que quer ver o modo mais difícil
+  dominado"). "ideia": a história do vídeo numa frase (ex.: "Musashi atravessa o templo no modo Carnificina até a
+  revanche contra Sasaki").
+- "partes": em ordem, cada uma com "papel" e "o_que" (o que mostra e os ids dos candidatos). Vídeo longo, em geral:
+  gancho (segundos do melhor momento), apresentação (onde estamos e o desafio), ação por área (um bloco por área, com uma
+  chegada curta), crescendo, encontro com o boss (a provocação), luta, vitória, fechamento. Short: gancho, desenvolvimento,
+  desfecho. Use só o que os candidatos têm; o pedido manda no roteiro, nunca o contrário.
+- As transições seguem o roteiro: dentro da mesma luta, corte, zoom ou flash; outro inimigo na mesma área, chicote; outra
+  área ou entrada no boss, fade_preto, com um "chapter" novo (o nome do lugar ou do boss).
 
 Como montar (vale para qualquer jogo, SEMPRE que o pedido não disser outra coisa; o que o pedido disser vence):
 - O HERÓI É O JOGADOR. Entram as melhores jogadas DELE: atacando, aparando, esquivando no último instante, finalizando,
@@ -67,12 +82,17 @@ Como montar (vale para qualquer jogo, SEMPRE que o pedido não disser outra cois
 - CENA DO JOGO (cutscene, "trailer": o jogador não está no controle, faixas pretas, câmera de cinema). Marque em "cinematica":
   "encontro" (o boss aparece ou se provocam antes da luta), "vitoria" (a cena que fecha a luta vencida), "outra", ou "" para
   jogada normal. Golpe especial com câmera de cinema, dado pelo jogador, é jogada: "". Nunca misture as duas num trecho só.
-  Sem pedido: no máximo uma curta no encontro (até 12 s, o fim dela, que emenda na luta) e uma na vitória (até 10 s).
-  Com pedido de trailer ou cutscene: até 30 s e 20 s, só daquele boss. "outra" só se ele pedir história. O resto é jogada.
+  SHORT sem pedido: no máximo uma curta no encontro (até 12 s, o fim dela, que emenda na luta) e uma na vitória (até 10 s).
+  VÍDEO LONGO: a história faz parte, mesmo sem pedido. Se a luta do boss entra, entra também o encontro com ele (até 30 s:
+  o boss aparece e os dois se provocam; comece e termine numa fala inteira, nunca no meio da frase) e a vitória (até 20 s).
+  Com pedido de trailer ou cutscene, os mesmos limites, só daquele boss. "outra" só se ele pedir história. O resto é jogada.
+- CHEGADA (vídeo longo): ao trocar de área, 3 a 6 s do lugar novo (a paisagem, o portão, o inimigo surgindo) dão respiro e
+  situam quem assiste. No máximo uma por área, e nunca caminhada longa.
 - Nada de parte morta: parado, ponto de save, menu, mapa, só andar, subir escada, pegar item, mirar sem acertar. Exploração
   só entra quando algo aparece (lugar impressionante, inimigo, obstáculo resolvido), com no máximo 4 s de caminhada antes.
   Entre caminhada bonita e luta comum, fique com a luta.
 - Só aprove o que as fotos MOSTRAM. "Deve ser", "parece" ou só a descrição não bastam: deixe de fora.
+- FINAL do vídeo longo com boss vencido: o golpe que derruba o boss e a cena da vitória, nessa ordem, fecham o vídeo.
 - FINAL: termina no ponto mais marcante: golpe decisivo, boss caindo, fuga, explosão, cena cinematográfica, diálogo ou
   frase que fecha. Deixe a cena ACABAR: o golpe acertou, a frase terminou, mais 1 a 2 s de resultado. Nunca corte no
   meio da ação nem encerre com loot, menu ou caminhada.
@@ -129,6 +149,18 @@ reacao, jogada_habilidosa, conversa, momento_interessante.
 PLAN_SCHEMA: dict = {
     "type": "object",
     "properties": {
+        "roteiro": {
+            "type": "object",
+            "properties": {
+                "publico": {"type": "string"},
+                "ideia": {"type": "string"},
+                "partes": {"type": "array", "items": {
+                    "type": "object", "properties": {"papel": {"type": "string"}, "o_que": {"type": "string"}},
+                    "required": ["papel", "o_que"], "additionalProperties": False}},
+            },
+            "required": ["publico", "ideia", "partes"],
+            "additionalProperties": False,
+        },
         "summary": {
             "type": "string",
             "description": "Duas ou três frases explicando o vídeo montado e o que ficou de fora.",
@@ -187,7 +219,7 @@ PLAN_SCHEMA: dict = {
             },
         },
     },
-    "required": ["summary", "approved", "reservas", "rejected", "publication"],
+    "required": ["roteiro", "summary", "approved", "reservas", "rejected", "publication"],
     "additionalProperties": False,
 }
 PLAN_SCHEMA["properties"]["publication"] = {
@@ -213,7 +245,8 @@ PLAN_SCHEMA["properties"]["publication"] = {
 
 JSON_INSTRUCTION = """\
 Responda somente com um objeto JSON válido, sem texto antes ou depois, neste formato:
-{"summary": "...", "approved": [{"id": "...", "start": 0, "end": 0, "order": 1, "kind": "...",
+{"roteiro": {"publico": "...", "ideia": "...", "partes": [{"papel": "gancho", "o_que": "..."}]},
+"summary": "...", "approved": [{"id": "...", "start": 0, "end": 0, "order": 1, "kind": "...",
 "reason": "...", "confidence": 0.0,
 "transition": "zoom", "chapter": "...", "focus": 0.5, "cinematica": ""}], "reservas": [{"id": "...", "start": 0, "end": 0,
 "kind": "...", "reason": "...", "chapter": "...", "focus": 0.5, "cinematica": ""}], "rejected": [{"id": "...", "reason": "..."}],
@@ -257,6 +290,10 @@ Se algo bom ficou de fora só por causa do item 1, cite no resumo como "ficou de
   Use os números t= das fotos; não invente horários fora do mapa.
 - Se o pedido disser para manter algo inteiro (ex.: "a última luta inteira"), mantenha em um único trecho.
 - descricao: o que acontece, em poucas palavras (ex.: "boss Benkei, 3ª tentativa, termina em morte").
+- "cena": a história do jogo que dá sentido ao vídeo. "encontro" = cutscene ou provocação antes de uma luta de boss (o boss
+  aparece, os dois trocam farpas); "vitoria" = cena que fecha a luta vencida; "chegada" = primeiros segundos numa área
+  nova (paisagem, portão, inimigo surgindo); "" no resto. Marque encontro e vitória como segmentos próprios, separados da
+  luta, sempre que existirem, e com usar=true quando a luta daquele boss for usada (salvo se o pedido proibir cutscene).
 - Liste também, com usar=false, os OUTROS momentos marcantes da live (outros bosses, mortes engraçadas,
   conversas, áreas novas), mesmo fora do pedido: este mapa vira o índice da live para os próximos vídeos.
 """
@@ -273,6 +310,13 @@ Sua tarefa é escolher, para o NOVO pedido, quais trechos do índice usar (usar=
 - "short": 0, menos quando o pedido é de vários Shorts (o briefing explica).
 - forca: 3 = um dos melhores para este pedido; 2 = bom; 1 = só se faltar coisa melhor. Trechos usar=true somando umas 3 vezes
   a duração alvo bastam.
+- Um trecho usar=true é um ACONTECIMENTO (luta, finalização, boss, descoberta, conversa boa), do começo ao resultado.
+  Menu, mapa, loading, ponto de save e só andar são usar=false.
+- O vídeo precisa fazer sentido para quem assiste, não ser só uma lista de golpes. "cena": "encontro" (cutscene ou
+  provocação antes da luta de um boss), "vitoria" (cena que fecha a luta vencida), "chegada" (primeiros segundos numa área
+  nova), "" no resto; deduza pela descrição. Se a luta de um boss entra, o encontro e a vitória dele também entram
+  (usar=true), mesmo que o índice tenha marcado usar=false para outro pedido, salvo se o pedido proibir cutscene.
+  Em vídeo horizontal, uma chegada por área ajuda a situar quem assiste.
 """
 
 MAP_SCHEMA: dict = {
@@ -291,8 +335,9 @@ MAP_SCHEMA: dict = {
                     "forca": {"type": "integer", "enum": [1, 2, 3]},
                     "short": {"type": "integer"},
                     "motivo": {"type": "string"},
+                    "cena": {"type": "string", "enum": ["", "encontro", "vitoria", "chegada"]},
                 },
-                "required": ["start", "end", "descricao", "usar", "forca", "short", "motivo"],
+                "required": ["start", "end", "descricao", "usar", "forca", "short", "motivo", "cena"],
                 "additionalProperties": False,
             },
         },
@@ -303,5 +348,5 @@ MAP_SCHEMA: dict = {
 
 MAP_JSON_INSTRUCTION = """\
 Responda somente com um objeto JSON válido, sem texto antes ou depois, neste formato:
-{"resumo": "...", "segmentos": [{"start": 0, "end": 0, "descricao": "...", "usar": true, "forca": 3, "short": 0, "motivo": "..."}]}
+{"resumo": "...", "segmentos": [{"start": 0, "end": 0, "descricao": "...", "usar": true, "forca": 3, "short": 0, "motivo": "...", "cena": ""}]}
 """

@@ -40,6 +40,10 @@ Não pique uma luta: pausa de até 3 s entre golpes faz parte, e cada corte no m
 "outra", ou "" se é jogada. Golpe especial do jogador com câmera de cinema é jogada. "outra" sem pedido de história é nota 1.
 "impacto": o segundo da gravação do golpe mais bonito ou decisivo DO JOGADOR na cena (a foto em que acerta); 0 se não houver.
 "o_que": o que se vê, em até 12 palavras.
+"menus" (para o vídeo todo, até 3, um de cada tipo): se alguma foto mostra menu, inventário, roda de itens, mapa ou
+loja POR CIMA do jogo, o segundo dessa foto ("em") e a caixa em volta do menu, em frações da foto de 0 a 1 ("x", "y" do
+canto de cima à esquerda, "w", "h"), só o desenho do menu, sem o texto que muda ao lado. Escolha a foto em que ele aparece
+mais nítido. O computador procura o mesmo menu quadro a quadro e corta, mesmo onde ele passou rápido. Nenhum: lista vazia.
 """
 
 DIRECTOR_SCHEMA: dict = {
@@ -52,15 +56,20 @@ DIRECTOR_SCHEMA: dict = {
             "mortas": {"type": "array", "items": {
                 "type": "object", "properties": {"de": {"type": "number"}, "ate": {"type": "number"}},
                 "required": ["de", "ate"], "additionalProperties": False}}},
-        "required": ["cena", "o_que", "nota", "cinematica", "impacto", "mortas"], "additionalProperties": False}}},
-    "required": ["cenas"], "additionalProperties": False,
+        "required": ["cena", "o_que", "nota", "cinematica", "impacto", "mortas"], "additionalProperties": False}},
+        "menus": {"type": "array", "items": {
+            "type": "object", "properties": {k: {"type": "number"} for k in ("em", "x", "y", "w", "h")},
+            "required": ["em", "x", "y", "w", "h"], "additionalProperties": False}}},
+    "required": ["cenas", "menus"], "additionalProperties": False,
 }
 DIRECTOR_JSON = ('Responda só com JSON, uma entrada para cada cena: {"cenas": [{"cena": 1, "o_que": "...", "nota": 2, '
-                 '"cinematica": "", "impacto": 12.0, "mortas": [{"de": 10.0, "ate": 13.5}]}]}')
+                 '"cinematica": "", "impacto": 12.0, "mortas": [{"de": 10.0, "ate": 13.5}]}], '
+                 '"menus": [{"em": 33.0, "x": 0.3, "y": 0.15, "w": 0.2, "h": 0.6}]}')
 
 
-def watch(video: str | Path, items: list[dict], request: str, avoid: str, folder: Path) -> tuple[dict[int, dict], str]:
-    """{posição na lista: {"nota", "mortas": [(de, ate)], "o_que"}} e o uso de tokens."""
+def watch(video: str | Path, items: list[dict], request: str, avoid: str, folder: Path) -> tuple[dict[int, dict], str, list[dict]]:
+    """{posição na lista: {"nota", "mortas": [(de, ate)], "o_que"}}, o uso de tokens e os exemplos de menu que ele viu
+    ([{"em", "x", "y", "w", "h"}]), para o PC procurar quadro a quadro (analysis/overlay.py)."""
     settings = load_ai_settings()
     usage_ledger.ensure_budget(settings.daily_limit_usd)
     step = max(1.0, round(sum(i["end"] - i["start"] for i in items) / MAX_PHOTOS, 1))
@@ -87,4 +96,5 @@ def watch(video: str | Path, items: list[dict], request: str, avoid: str, folder
                                    "mortas": [(a, b) for a, b in dead if b - a >= 1.5]}
         except (KeyError, IndexError, TypeError, ValueError):
             continue
-    return verdicts, usage.text
+    menus = [m for m in result.get("menus") or [] if isinstance(m, dict) and m.get("em")][:3]
+    return verdicts, usage.text, menus
