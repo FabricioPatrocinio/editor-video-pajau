@@ -295,7 +295,7 @@ async def analyze(request: Request):
         if length <= SHORT_SOURCE and not sheet["inteiro"]:
             changes.append(f"Este vídeo já é curto ({time_text(length)}). Se ele já está editado ou tem música de fundo, "
                            "ligue \"Sem cortes no meio\" aqui embaixo.")
-        if not changes:
+        if not changes and not sheet["duvida"]:  # pedido com duas leituras: pergunta antes de gastar
             return _start_analysis(draft)
         key = uuid.uuid4().hex[:12]
         DRAFTS[key] = {**draft, "changes": changes}
@@ -324,6 +324,9 @@ async def begin(request: Request, key: str):
     if not draft:
         return RedirectResponse("/", status_code=303)
     form = await request.form()
+    answer = str(form.get("duvida") or "").strip()
+    if answer in draft["sheet"].get("duvida_opcoes", []):  # a resposta vira parte do pedido, para todas as IAs
+        draft = {**draft, "request": f"{draft['request']}\n(Esclarecendo: {answer}.)"}
     aspect = "9:16" if form.get("formato") == "9:16" else "16:9"
     limits = DURATION[aspect]
     try:
@@ -437,6 +440,7 @@ def _make_cut(live: Path, candidates: list, brief: str, avoid: str, target: floa
     review = load_review(folder)
     warning = extra.get("warning")
     review.update(aspect=extra["aspect"], duration=extra["duration"], shorts=extra["shorts"], usage=plan.usage,
+                  roteiro=getattr(plan, "script", {}),
                   chips=extra["chips"], whole=extra["sheet"]["inteiro"], tutorial=bool(extra["sheet"].get("tutorial")),
                   summary=(f"⚠️ {warning} " if warning else "") + plan.summary)
     save_review(folder, review)

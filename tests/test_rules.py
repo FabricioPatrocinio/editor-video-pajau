@@ -156,11 +156,11 @@ def test_diretor_tira_cena_fraca_corta_parte_morta_e_chama_reserva(saving, monke
     monkeypatch.setattr(pipeline, "log_run", lambda *a, **k: None)
     monkeypatch.setenv("PAJAU_FISCAL", "false")
     grade = lambda n, *dead: {"nota": n, "mortas": list(dead), "o_que": "andando"}
-    monkeypatch.setattr(director, "watch", lambda *a: ({0: grade(0), 1: grade(3, (3.0, 4.6)), 2: grade(2)}, "uso"))
+    monkeypatch.setattr(director, "watch", lambda *a: ({0: grade(0), 1: grade(3, (3.0, 4.6)), 2: grade(2)}, "uso", []))
     plan = pipeline.plan_with_ai(saving, [Candidate("a", 0.0, 20.0, 1.0, [])], "luta", "", 14, "16:9")
     assert [(i.start, i.end) for i in plan.items] == [(4.6, 8), (14.42, 20)]  # reserva sem nota não entra sozinha
     assert "1 cena" in plan.montage[0] and any("andando" in r["tipo"] for r in plan.removed)
-    monkeypatch.setattr(director, "watch", lambda *a: ({i: grade(0) for i in range(4)}, "uso"))
+    monkeypatch.setattr(director, "watch", lambda *a: ({i: grade(0) for i in range(4)}, "uso", []))
     plan = pipeline.plan_with_ai(saving, [Candidate("a", 0.0, 20.0, 1.0, [])], "luta", "", 14, "16:9")
     assert not plan.items and "não vale a pena gerar" in plan.summary
 

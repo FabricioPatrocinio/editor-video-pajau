@@ -58,3 +58,21 @@ def test_trechos_demais_ficam_so_os_mais_fortes():
     part = lambda start, force: {"start": start, "end": start + 200, "usar": True, "forca": force}
     kept = pipeline._strongest([part(0, 1), part(300, 3), part(600, 2), part(900, 2), part(1200, 1)], 60)
     assert [s["start"] for s in kept] == [300, 600, 900]
+
+
+def test_luta_do_boss_traz_o_encontro_e_a_vitoria(tmp_path, monkeypatch):
+    index = {"resumo": "", "segmentos": [
+        {"start": 3075, "end": 3190, "descricao": "encontro com Sasaki", "usar": False, "forca": 2, "cena": "encontro"},
+        {"start": 3329, "end": 3599, "descricao": "luta com Sasaki", "usar": True, "forca": 3},
+        {"start": 3599, "end": 3748, "descricao": "vitória sobre Sasaki", "usar": False, "forca": 2, "cena": "vitoria"},
+        {"start": 100, "end": 160, "descricao": "encontro de outro boss", "usar": False, "forca": 2, "cena": "encontro"}]}
+    video, _ = _setup(tmp_path, monkeypatch, index)
+    monkeypatch.setattr("highlights.download.youtube.probe_video", lambda path: {"duration": 4000.0})
+    monkeypatch.setattr("highlights.ai.plan.build_map_from_index", lambda idx, *a: (idx, "uso"))
+    _, candidates, _ = pipeline.find_segments_with_map(str(video), "boss", "", 600)
+    texts = [c.description for c in candidates]
+    assert len(candidates) == 3 and texts[0].startswith("[CENA DO JOGO: encontro") and "vitória" in texts[2]
+    _, candidates, _ = pipeline.find_segments_with_map(str(video), "boss", "sem cutscene", 600)
+    assert [c.description for c in candidates] == ["luta com Sasaki"]  # o pedido proibiu: não entra
+    _, candidates, _ = pipeline.find_segments_with_map(str(video), "boss", "", 45, each=45)
+    assert len(candidates) == 1  # Short: a IA decide, sem forçar a história

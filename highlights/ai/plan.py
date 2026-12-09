@@ -68,6 +68,7 @@ class ReviewPlan:
     removed: list[dict] = field(default_factory=list)   # pedaços cortados à força pelas regras do pedido
     warnings: list[str] = field(default_factory=list)
     montage: list[str] = field(default_factory=list)    # o que mudou na abertura e no final
+    script: dict = field(default_factory=dict)           # o roteiro: público, ideia e partes, escrito antes dos cortes
 
 
 def _clock(seconds: float) -> str:
@@ -208,7 +209,17 @@ def plan_from_result(result: dict, ranked: list[Candidate], target_duration: flo
         provider=provider,
         usage=usage,
         publication=result.get("publication") if isinstance(result.get("publication"), dict) else {},
+        script=_script(result.get("roteiro")),
     )
+
+
+def _script(raw) -> dict:
+    """O roteiro da IA, limpo: {"publico", "ideia", "partes": [{"papel", "o_que"}]}, ou {}."""
+    if not isinstance(raw, dict):
+        return {}
+    parts = [{"papel": str(p.get("papel", ""))[:40], "o_que": str(p.get("o_que", ""))[:300]}
+             for p in raw.get("partes") or [] if isinstance(p, dict) and p.get("o_que")]
+    return {"publico": str(raw.get("publico", ""))[:200], "ideia": str(raw.get("ideia", ""))[:300], "partes": parts[:12]}
 
 
 def build_review_plan(
@@ -251,7 +262,7 @@ def build_map_from_index(
     if problem:
         raise RuntimeError(problem)
     usage_ledger.ensure_budget(settings.daily_limit_usd)
-    entries = [{"start": s["start"], "end": s["end"], "descricao": s.get("descricao", "")}
+    entries = [{"start": s["start"], "end": s["end"], "descricao": s.get("descricao", ""), "cena": s.get("cena", "")}
                for s in index.get("segmentos", [])]
     parts: list[Part] = [TextPart("Índice da live:\n" + json.dumps(
         {"resumo": index.get("resumo", ""), "trechos": entries}, ensure_ascii=False, indent=1))]

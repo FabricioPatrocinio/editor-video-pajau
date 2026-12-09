@@ -268,6 +268,8 @@ def find_segments_with_map(
 
     chosen = [(low, high, "O vídeo inteiro, já pronto", 0)] if whole and high - low >= 5 else []
     segments = _strongest(live_map.get("segmentos", []), target_duration, each)
+    if not each and not whole:
+        segments = _with_story(live_map.get("segmentos", []), segments, avoid)
     for raw in segments:
         margin = max(interval, _margin(raw, segments, each))
         start = max(0.0, float(raw["start"]) - margin)
@@ -277,7 +279,9 @@ def find_segments_with_map(
         if any(a <= start and end <= b for a, b in ignore_intervals or []):
             continue  # o pedido mandou pular esse pedaço da live
         if end - start >= 5:
-            chosen.append((start, end, str(raw.get("descricao", "")), int(raw.get("short") or 0)))
+            label = STORY.get(raw.get("cena") or "")
+            text = str(raw.get("descricao", ""))
+            chosen.append((start, end, f"[{label}] {text}" if label else text, int(raw.get("short") or 0)))
     if not chosen:
         return output, [], live_map.get("resumo", "")
 
@@ -361,6 +365,30 @@ def share(candidates: list[Candidate], count: int, target: float) -> list[list[C
     return result
 
 
+STORY = {"encontro": "CENA DO JOGO: encontro com o boss, antes da luta", "vitoria": "CENA DO JOGO: vitória, fecha a luta",
+         "chegada": "CHEGADA a uma área nova"}
+NO_STORY = re.compile(r"cutscene|cinem[aá]tic|cenas? do jogo|trailer", re.IGNORECASE)
+
+
+def _with_story(segments: list[dict], used: list[dict], avoid: str) -> list[dict]:
+    """Vídeo longo: se a luta de um boss entra, o encontro (antes dela) e a vitória (depois) também vêm como candidatos,
+    mesmo que o mapa, feito para outro pedido, não tenha marcado. Sem eles o vídeo vira uma lista de golpes.
+    A IA que monta decide quanto usar (montage.cutscenes limita). Só fica de fora se o pedido proibir cutscene."""
+    if NO_STORY.search(avoid or ""):
+        return used
+    fights = [u for u in used if not u.get("cena")]
+    extra = []
+    for scene in segments:
+        kind = scene.get("cena")
+        if kind not in ("encontro", "vitoria") or scene in used:
+            continue
+        gap = (lambda u: float(u["start"]) - float(scene["end"])) if kind == "encontro" else \
+            (lambda u: float(scene["start"]) - float(u["end"]))
+        if any(-5 <= gap(u) <= 180 for u in fights):
+            extra.append({**scene, "usar": True})
+    return sorted(used + extra, key=lambda s: float(s["start"]))
+
+
 def _strongest(segments: list[dict], target: float, each: float = 0.0) -> list[dict]:
     """Os trechos que o mapa mandou usar, em ordem. Se são muitos, só os mais fortes: assim cabem mais fotos de cada um."""
     used = [s for s in segments if s.get("usar")]
@@ -412,7 +440,7 @@ def _direct(output: Path, clean: list[dict], spare: list[dict], avoid: str, brie
     from .analysis import rules as guard
     folder = output / "diretor"
     try:
-        verdicts, usage = director.watch(video_path(output), clean + spare, briefing, avoid, folder)
+        verdicts, usage, menus = director.watch(video_path(output), clean + spare, briefing, avoid, folder)
     except Exception as error:
         problem("ia.diretor", error, pasta=output.name)
         warnings.append(f"⚠️ Não consegui assistir à montagem antes de mostrar ({error}): confira cada cena.")
@@ -428,6 +456,18 @@ def _direct(output: Path, clean: list[dict], spare: list[dict], avoid: str, brie
     clean, spare = pool[:len(clean)], pool[len(clean):]
     hits += [{"em": v["impacto"], "forca": v["nota"], "folga": 1.0} for v in verdicts.values() if v.get("impacto")]
     clean, spare, removed, notes = montage.polish(clean, spare, verdicts, target, guard.enforce)
+    if menus:  # o menu que passa em 1 ou 2 s: o diretor apontou um de cada tipo, o PC acha todos quadro a quadro
+        from .analysis import overlay
+        found = []
+        for menu in menus:
+            try:
+                found += [(a, b, "menu na tela") for a, b in
+                          overlay.find(video_path(output), menu, [(i["start"], i["end"]) for i in clean + spare])]
+            except Exception as error:
+                problem("menu quadro a quadro", error, pasta=output.name)
+        clean, gone = guard.enforce(clean, found)
+        spare = guard.enforce(spare, found)[0]
+        removed += gone
     plan.removed += removed
     plan.montage += notes
     return clean, spare
@@ -469,7 +509,7 @@ def _inspect(output: Path, clean: list[dict], spare: list[dict], avoid: str, bri
     hits += [{**hit, "folga": 0.5} for hit in seen.get("impactos") or []]
     found = [(f["de"] - 0.4, f["ate"] + 0.3, f["o_que"] if f["tipo"] == "outro" else f["tipo"]) for f in seen["achados"]
              if f["tipo"] not in allowed]
-    banned = ranges + found
+    banned = ranges + found + [(r["de"], r["ate"], r["tipo"]) for r in plan.removed]  # o que o diretor já tirou (menu)
     # O final primeiro: a abertura conta as posições da lista que o fiscal viu, então guarda o trecho antes de mudar.
     opening, ending = seen["abertura"], seen["final"]
     chosen = (clean + checked)[opening["trecho"]] if opening else None
@@ -608,6 +648,7 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
         "provider": plan.provider,
         "briefing": briefing,
         "ignorar": avoid,
+        "roteiro": plan.script,
         "summary": plan.summary,
         "usage": plan.usage,
         "approved": [asdict(item) for item in plan.items],
@@ -635,6 +676,9 @@ def export_plan(output: Path, items: list[PlanItem] | list[dict], aspect: str, s
     rows = [item if isinstance(item, dict) else asdict(item) for item in items]
     if not rows:
         raise RuntimeError("Nenhum trecho aprovado para exportar.")
+    if aspect != "9:16":
+        from .export.cards import chapter_cards
+        rows = chapter_cards(rows)
     cuts = [Cut(start=float(row["start"]), end=float(row["end"]), score=float(row.get("confidence", 1.0))) for row in rows]
 
     stamp = datetime.now().strftime("%H%M%S")

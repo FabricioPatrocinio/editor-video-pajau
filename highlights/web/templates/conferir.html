@@ -3,6 +3,12 @@
 <div class="mb-3">
   <h4 class="fw-bold mb-1">Confira os trechos</h4>
   <p class="muted mb-0">{% if review.whole %}Vídeo contínuo, sem cortes no meio. Confira onde começa e onde termina.{% else %}{{ review["items"]|length - spares|length }} trechos escolhidos pela IA. Clique para ver. Não gostou de um? Troque por outro ou desligue.{% endif %}</p>
+  {% if review.roteiro and review.roteiro.ideia %}
+  <details class="pj-details mt-2"><summary>🎬 Roteiro: {{ review.roteiro.ideia }}</summary>
+    {% if review.roteiro.publico %}<small class="muted d-block mt-2">Para quem: {{ review.roteiro.publico }}</small>{% endif %}
+    <ol class="small mt-2 mb-0">{% for p in review.roteiro.partes %}<li><b>{{ p.papel }}</b>: {{ p.o_que }}</li>{% endfor %}</ol>
+  </details>
+  {% endif %}
   {% if review.summary %}<p class="small muted mt-2 mb-0 summary clamp" title="Clique para ver tudo" onclick="this.classList.toggle('clamp')">{{ friendly_reason(review.summary) }}</p>{% endif %}
 </div>
 

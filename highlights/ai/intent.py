@@ -51,6 +51,12 @@ Preencha SÓ o que ele disse. O que ele não disse fica vazio ("", 0, false ou l
 - "legenda", "zoom_reacoes", "gancho": "sim" ou "nao" se ele pediu ou dispensou; senão "".
   gancho = o texto grande no topo no começo do Short. "gancho_texto": as palavras exatas, se ele deu.
 
+- "duvida": se uma frase do pedido pode ser lida de dois jeitos que mudam o vídeo (ex.: "não quero momentos assim apenas
+  chegando em certo lugar ou mostrando a cinemática" pode ser proibir ou pedir essas cenas), a pergunta curta, na língua
+  dele; senão "". "duvida_opcoes": as 2 leituras, curtas, na voz dele ("Quero as chegadas e a cinemática",
+  "Não quero chegadas nem cinemática"). Enquanto houver dúvida, não ponha o assunto dela em "proibir_outros" nem em
+  "cinematicas". Só pergunte o que muda o vídeo; erro de digitação ou detalhe pequeno não é dúvida.
+
 O campo "ignorar" também vale para "proibir" e "proibir_outros". O "estilo_do_canal" vale só para transições, legenda,
 zoom e gancho, e só se o pedido não disser o contrário.
 """
@@ -78,6 +84,8 @@ INTENT_SCHEMA: dict = {
         "gancho_texto": _TEXT,
         "tutorial": {"type": "boolean"},
         "mecanica": _TEXT,
+        "duvida": _TEXT,
+        "duvida_opcoes": {"type": "array", "items": _TEXT},
     },
     "additionalProperties": False,
 }
@@ -86,13 +94,14 @@ INTENT_SCHEMA["required"] = list(INTENT_SCHEMA["properties"])
 EMPTY: dict = {"formato": "", "duracao_segundos": 0, "inteiro": False, "quantidade": 0, "proibir": [], "proibir_outros": [],
                "manter_tela_preta": False, "comeco": "", "fim": "", "ordem_da_live": False, "transicoes": [],
                "cinematicas": [], "mostrar_derrotas": False, "camera_lenta": "",
-               "legenda": "", "zoom_reacoes": "", "gancho": "", "gancho_texto": "", "tutorial": False, "mecanica": ""}
+               "legenda": "", "zoom_reacoes": "", "gancho": "", "gancho_texto": "", "tutorial": False, "mecanica": "",
+               "duvida": "", "duvida_opcoes": []}
 INTENT_JSON = "Responda só com JSON, com todos estes campos: " + json.dumps(EMPTY, ensure_ascii=False)
 
 
 def clean(raw: dict) -> dict:
     """Só campos conhecidos, com valores possíveis. O que vier errado vira "não disse"."""
-    sheet = {**EMPTY, "proibir": [], "proibir_outros": [], "transicoes": [], "cinematicas": []}
+    sheet = {**EMPTY, "proibir": [], "proibir_outros": [], "transicoes": [], "cinematicas": [], "duvida_opcoes": []}
     for name, empty in EMPTY.items():
         value = raw.get(name)
         if isinstance(empty, bool):
@@ -110,6 +119,9 @@ def clean(raw: dict) -> dict:
     for name in ("legenda", "zoom_reacoes", "gancho", "camera_lenta"):
         if sheet[name] not in YES_NO:
             sheet[name] = ""
+    if not sheet["duvida"] or len(sheet["duvida_opcoes"]) < 2:  # pergunta sem as duas respostas não ajuda
+        sheet["duvida"], sheet["duvida_opcoes"] = "", []
+    sheet["duvida_opcoes"] = sheet["duvida_opcoes"][:2]
     if sheet["tutorial"]:  # ensinar pede mostrar o erro (cedo demais, apanhou): não corta derrota
         sheet["mostrar_derrotas"] = True
     else:
