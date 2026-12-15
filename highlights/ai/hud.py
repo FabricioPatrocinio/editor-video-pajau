@@ -39,3 +39,25 @@ def locate_bar(frame: Path) -> tuple[dict | None, str]:
         return None, usage.text
     box = {k: max(0.0, min(1.0, float(result.get(k, 0)))) for k in ("x", "y", "w", "h")}
     return (box if box["w"] > 0.02 and box["h"] > 0.002 else None), usage.text
+
+
+BOSS_PROMPT = """\
+Você recebe uma foto de gameplay. Encontre a barra de vida do BOSS: a barra grande e fixa da interface, normalmente no
+alto ou embaixo, no centro, com o nome do boss perto. Não é a barra do jogador (num canto) nem as pequenas sobre inimigos.
+Se houver duas barras juntas (vida e postura ou escudo), quero só a da vida, a que diminui com os golpes e não volta.
+Responda a caixa da barra inteira (cheia ou não, sem o nome nem ícones), em frações da foto de 0 a 1:
+x e y do canto superior esquerdo, w e h de largura e altura. Se não houver barra de boss na foto, existe=false.
+"""
+
+
+def locate_boss_bar(frame: Path) -> tuple[dict | None, str]:
+    """Onde fica a barra de vida do boss (#48). Uma vez por live, como a do jogador."""
+    settings = load_ai_settings()
+    usage_ledger.ensure_budget(settings.daily_limit_usd)
+    result, usage = get_provider(settings).generate_plan(
+        BOSS_PROMPT, [TextPart("Foto de gameplay:"), ImagePart(frame)], HUD_SCHEMA, HUD_JSON)
+    usage_ledger.record(usage)
+    if not result.get("existe"):
+        return None, usage.text
+    box = {k: max(0.0, min(1.0, float(result.get(k, 0)))) for k in ("x", "y", "w", "h")}
+    return (box if box["w"] > 0.05 and box["h"] > 0.002 else None), usage.text

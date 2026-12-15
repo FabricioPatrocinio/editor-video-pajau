@@ -87,6 +87,26 @@ def preview(clean: list[dict], hits: list[dict], ranges: list[tuple]) -> tuple[l
         f"Abertura: prévia do golpe de {_time(hit['em'])}, e então a luta desde o começo."
 
 
+FALL_AFTER = 2.5  # depois do golpe final do boss: o resultado na tela
+
+
+def after_fall(clean: list[dict], falls: list[float], ranges: list[tuple]) -> tuple[list[dict], list[str]]:
+    """#48: o trecho que chega perto do golpe final de um boss (até 6 s antes) não acaba antes dele: vai até 2,5 s
+    depois. Só cresce, nunca corta; e só se o pedaço a mais está livre (nada proibido, nenhum outro trecho)."""
+    clean, notes = list(clean), []
+    for fall in falls:
+        for index, item in enumerate(clean):
+            if item.get("cinematic") or item.get("kind") == "amostra" or not fall - 6 <= item["end"] < fall + FALL_AFTER \
+                    or item["start"] >= fall:
+                continue
+            others = [o for o in clean if o is not item and o.get("kind") != "amostra"]
+            end = round(fall + FALL_AFTER, 2)
+            if _free(item["end"], end, ranges, others):
+                clean[index] = {**item, "end": end}
+                notes.append(f"Final: vai até o golpe final do boss em {_time(fall)}, medido na barra de vida dele.")
+    return clean, notes
+
+
 def close_strong(clean: list[dict], spare: list[dict], verdict: dict, ranges: list[tuple], limits: dict[str, float],
                  aspect: str, target: float, keep_order: bool) -> tuple[list[dict], list[dict], str]:
     """verdict = {"forte", "trecho", "fim", "motivo"}. `limits`: até onde vai cada candidato na gravação."""
