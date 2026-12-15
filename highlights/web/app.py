@@ -844,6 +844,7 @@ def done_page(request: Request, name: str):
 @app.post("/pronto/{name}/capa", response_class=HTMLResponse)
 def cover_action(request: Request, name: str, n: int = Form(1), texto: str | None = Form(None),
                  fonte: str | None = Form(None), cor: str | None = Form(None), lado: str | None = Form(None),
+                 mover: int = Form(0), altura: str | None = Form(None),
                  cena: float | None = Form(None)):
     from ..export.covers import LOCK, select_cover
     folder = folder_of(name)
@@ -853,8 +854,8 @@ def cover_action(request: Request, name: str, n: int = Form(1), texto: str | Non
         if cena is not None:
             from ..pipeline import video_path
             use_scene(covers_dir, n, video_path(folder), cena)
-        if any(v is not None for v in (texto, fonte, cor, lado)):
-            restyle_cover(covers_dir, n, text=texto, font=fonte, color=cor, side=lado)
+        if any(v is not None for v in (texto, fonte, cor, lado, altura)) or mover:
+            restyle_cover(covers_dir, n, text=texto, font=fonte, color=cor, side=lado, level=altura, move=mover)
     return templates.TemplateResponse(request, "_capas.html", _covers_context(folder, n))
 
 
@@ -938,6 +939,7 @@ def live_cover_part(request: Request, slug: str):
 @app.post("/capa-live/{slug}/capa", response_class=HTMLResponse)
 def live_cover_action(request: Request, slug: str, n: int = Form(1), texto: str | None = Form(None),
                       fonte: str | None = Form(None), cor: str | None = Form(None), lado: str | None = Form(None),
+                 mover: int = Form(0), altura: str | None = Form(None),
                       cena: float | None = Form(None)):
     from ..export.covers import LOCK, select_cover
     from ..export.series import video_of
@@ -946,8 +948,9 @@ def live_cover_action(request: Request, slug: str, n: int = Form(1), texto: str 
         select_cover(folder / "capas", n)
         if cena is not None:
             use_scene(folder / "capas", n, video_of(folder), cena)
-        if any(v is not None for v in (texto, fonte, cor, lado)):
-            covers = restyle_cover(folder / "capas", n, text=texto, font=fonte, color=cor, side=lado)
+        if any(v is not None for v in (texto, fonte, cor, lado, altura)) or mover:
+            covers = restyle_cover(folder / "capas", n, text=texto, font=fonte, color=cor, side=lado, level=altura,
+                                   move=mover)
             if fonte or cor:  # vira o estilo da série: as próximas partes já saem assim
                 from ..export.series import remember_style
                 game = (load_covers(folder / "capas").get("serie") or {}).get("jogo", "")

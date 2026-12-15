@@ -23,7 +23,8 @@ COLORS = {"amarelo": (255, 214, 0), "laranja": (255, 122, 26), "ciano": (0, 229,
           "verde": (166, 255, 0), "rosa": (255, 64, 160)}
 SIDES = ("esquerda", "direita", "baixo")
 WHITE, BLACK = (255, 255, 255), (0, 0, 0)
-STYLE_DEFAULTS = {"font": "anton", "color": "amarelo", "side": "direita", "focus": 0.5}
+STYLE_DEFAULTS = {"font": "anton", "color": "amarelo", "side": "direita", "focus": 0.5, "level": "meio"}
+HEIGHTS = {"alto": 0.32, "meio": 0.49, "baixo": 0.62}  # Short: o centro do texto; o quarto de baixo é do título do YouTube
 
 
 # Japonês: as fontes do jogo não têm, então usa a do sistema (Yu Gothic no Windows, Noto no Linux).
@@ -104,7 +105,7 @@ def _grade(image: Image.Image) -> Image.Image:
     return image.filter(ImageFilter.UnsharpMask(radius=2, percent=90, threshold=2))
 
 
-def _shade(width: int, height: int, side: str) -> Image.Image:
+def _shade(width: int, height: int, side: str, middle: float = 0.49) -> Image.Image:
     """Máscara escura: vinheta nas bordas + degradê do lado onde vai o texto."""
     y, x = np.ogrid[:height, :width]
     distance = np.sqrt(((x - width / 2) / (width / 2)) ** 2 + ((y - height / 2) / (height / 2)) ** 2)
@@ -114,7 +115,7 @@ def _shade(width: int, height: int, side: str) -> Image.Image:
     elif side == "direita":
         mask = np.maximum(mask, np.clip((x - width * 0.38) / (width * 0.62), 0, 1) * 200)
     elif side == "meio":  # Short: faixa escura no meio, onde vai o texto
-        mask = np.maximum(mask, np.clip(1 - np.abs(y - height * 0.49) / (height * 0.2), 0, 1) * 150)
+        mask = np.maximum(mask, np.clip(1 - np.abs(y - height * middle) / (height * 0.2), 0, 1) * 150)
         mask = np.maximum(mask, np.clip(1 - y / (height * 0.14), 0, 1) * 170)  # topo, para o nome do jogo
     else:
         mask = np.maximum(mask, np.clip((y - height * 0.45) / (height * 0.55), 0, 1) * 210)
@@ -152,8 +153,9 @@ def _badge(image: Image.Image, text: str, side: str, accent) -> None:
 
 def render_cover(frame: Path, text: str, output: Path, aspect: str = "16:9", font: str = "anton",
                  color: str = "amarelo", side: str = "direita", focus: float = 0.5, game: str = "",
-                 sub: list[tuple[str, str]] = (), badge: str = "") -> Path:
+                 sub: list[tuple[str, str]] = (), badge: str = "", level: str = "meio") -> Path:
     """`sub`: linhas menores embaixo do texto, [(texto, "pt", "en" ou "ja")]. `badge`: etiqueta no topo (a parte da série)."""
+    middle = HEIGHTS.get(level, HEIGHTS["meio"])
     width, height = SIZES.get(aspect, SIZES["16:9"])
     side = side if side in SIDES else "direita"
     if aspect == "9:16":
@@ -167,7 +169,7 @@ def render_cover(frame: Path, text: str, output: Path, aspect: str = "16:9", fon
     x = max(0.0, min(photo.width - crop_w, focus * photo.width - crop_w / 2))
     y = (photo.height - crop_h) / 2
     image = _grade(photo.crop((int(x), int(y), int(x + crop_w), int(y + crop_h))).resize((width, height), Image.LANCZOS))
-    image = Image.composite(Image.new("RGB", (width, height), BLACK), image, _shade(width, height, side))
+    image = Image.composite(Image.new("RGB", (width, height), BLACK), image, _shade(width, height, side, middle))
 
     marked = _marked(text)
     lines = _lines(" ".join(text.replace("*", "").split()))
@@ -189,7 +191,7 @@ def render_cover(frame: Path, text: str, output: Path, aspect: str = "16:9", fon
         fnt = _font(size, font)
         line_h = int(size * 1.04)
         block = line_h * len(lines) + sub_h(size)
-        top = {"baixo": height * 0.86 - block, "meio": height * 0.49 - block / 2}.get(side, (height - block) / 2)
+        top = {"baixo": height * 0.86 - block, "meio": height * middle - block / 2}.get(side, (height - block) / 2)
         stroke = max(4, size // 9)
         lefts = [{"esquerda": width * 0.05, "direita": width * 0.95 - draw.textlength(l, font=fnt)}.get(
             side, (width - draw.textlength(l, font=fnt)) / 2) for l in lines]
@@ -271,7 +273,17 @@ def _style(idea: dict) -> dict:
         style["focus"] = max(0.0, min(1.0, float(style["focus"])))
     except (TypeError, ValueError):
         style["focus"] = 0.5
+    style["level"] = style["level"] if style["level"] in HEIGHTS else "meio"
     return style
+
+
+def focus_range(frame: Path, aspect: str) -> tuple[float, float]:
+    """Até onde o recorte anda para cada lado (o mesmo cálculo de render_cover): fora disso, mover não muda nada."""
+    width, height = SIZES.get(aspect, SIZES["16:9"])
+    with Image.open(frame) as photo:
+        crop_w = min(photo.width, photo.height / (1.14 if aspect == "9:16" else 1.15) * width / height)
+        half = crop_w / 2 / photo.width
+    return round(half, 3), round(1 - half, 3)
 
 
 def series_extras(serie: dict | None) -> dict:
@@ -381,10 +393,15 @@ def restyle_cover(folder: Path, number: int, **changes) -> list[dict]:
         return _restyle(folder, number, **changes)
 
 
-def _restyle(folder: Path, number: int, **changes) -> list[dict]:
+def _restyle(folder: Path, number: int, move: int = 0, **changes) -> list[dict]:
+    """`move`: -1 ou 1, anda o recorte da foto um quarto dele para a esquerda ou a direita."""
     data = load_covers(folder)
     cover = data["covers"][number - 1]
     cover.update({k: v for k, v in changes.items() if v is not None})
+    if move:
+        low, high = focus_range(Path(cover["frame"]), data["aspect"])
+        now = max(low, min(high, float(_style(cover)["focus"])))  # o foco da IA pode estar além do que o recorte alcança
+        cover["focus"] = round(max(low, min(high, now + (1 if move > 0 else -1) * (low * 2) / 4)), 3)
     style = _style(cover)
     cover.update(style)
     render_cover(Path(cover["frame"]), cover["text"], Path(cover["path"]), data["aspect"], game=data.get("jogo", ""),
