@@ -47,7 +47,7 @@ Você vê os trechos, troca por uma reserva, ajusta o começo e o fim, muda efei
 O FFmpeg corta e monta tudo em **1440p a 60 fps** (Short em 1440×2560). No Short, o recorte vertical segue a ação (com a opção "🎥 Câmera inteligente", desligada por padrão: a IA marca o jogador e o alvo; o PC aproxima quando estão perto e abre até a cena inteira quando o golpe não cabe, sem o zoom de reação por cima). Na capa do Short o texto fica no meio, longe do título que o YouTube escreve embaixo, com o nome do jogo no topo. A legenda usa um modelo de fala maior e só mostra o que ouviu com segurança. O gancho entra por cima. A IA sugere títulos, descrição, hashtags e 3 capas, que você pode trocar na hora.
 
 ### 7. Publicar
-- **YouTube:** envia com título, descrição e capa. Escolhe o horário respeitando o ritmo do canal (Shorts com 3 h de folga, vídeos longos com 20 h) e estreia só quando o HD já está pronto.
+- **YouTube:** envia com título, descrição e capa. Escolhe o horário respeitando o ritmo do canal (Shorts com 3 h de folga, vídeos longos com 20 h) e estreia só quando o HD já está pronto. A hora vem da internet, então um relógio do PC errado não atrasa nem adianta a agenda (a tela avisa quando ele está errado).
 - **TikTok:** o Short chega como rascunho na caixa de entrada do app.
 
 ### 8. Aprender

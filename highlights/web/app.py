@@ -950,6 +950,8 @@ def _youtube_context(folder: Path, pub: dict) -> dict:
     error = _NOTICE.pop(web_name(folder), "") or draft.get("erro", "")
     free, short, suggested = "", load_review(folder).get("aspect") == "9:16", []
     if youtube.account(key):
+        from ..realtime import warning
+        error = error or warning()
         try:
             free = _day_hour(youtube.next_free(key, short))
         except RuntimeError as full:
@@ -971,8 +973,9 @@ def _tiktok_context(folder: Path, pub: dict) -> dict:
 
 def _day_hour(iso: str) -> str:
     from datetime import datetime
+    from ..realtime import real_now
     when = datetime.fromisoformat(iso)
-    days = (when.date() - datetime.now().date()).days
+    days = (when.date() - real_now().date()).days
     return f"{'hoje' if days == 0 else 'amanhã' if days == 1 else when.strftime('%d/%m')} às {when:%H:%M}"
 
 
@@ -1308,7 +1311,8 @@ def youtube_publish(name: str, titulo: str = Form(""), descricao: str | None = F
             moment_ = datetime.fromisoformat(agendar).astimezone()
         except ValueError:
             moment_ = None
-        if not moment_ or moment_ <= datetime.now().astimezone():
+        from ..realtime import real_now
+        if not moment_ or moment_ <= real_now():  # a hora da internet: o relógio do PC pode estar errado
             _NOTICE[web_name(folder)] = "Escolha um dia e uma hora que ainda vão chegar."
             return RedirectResponse(_done_url(name), status_code=303)
         visibilidade, publish_at = "publico", moment_.isoformat()

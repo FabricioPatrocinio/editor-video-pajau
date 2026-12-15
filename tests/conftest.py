@@ -22,4 +22,6 @@ def own_files(tmp_path, monkeypatch):
     monkeypatch.setattr(usage, "LEDGER", tmp_path / "uso-de-teste.json")
     monkeypatch.setattr(quota, "_ask_claude_code", lambda: [])
     monkeypatch.setattr(quota, "_cache", {"em": 0.0, "barras": []})
+    from highlights import realtime
+    monkeypatch.setattr(realtime, "offset", lambda: 0.0)  # nunca pergunta a hora à internet
     monkeypatch.setenv("PAJAU_ENQUADRAR", "0")  # câmera inteligente: nunca chama a IA de verdade
