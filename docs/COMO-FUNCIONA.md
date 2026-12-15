@@ -41,7 +41,7 @@ O que o pedido proíbe vira intervalo proibido: a IA é avisada antes, e o que a
 - **Capítulos na tela (vídeo longo):** quando a história muda de lugar ou de boss, o nome aparece por uns segundos no canto ("TEMPLO KIYOMIZU-DERA", "SASAKI GANRYU").
 
 ### 5. Conferir
-Você vê os trechos, troca por uma reserva, ajusta o começo e o fim, muda efeito ou transição. O vídeo só é gerado quando você clica em **Gerar**. Com **Publicar sozinho** ligado, ele já vai para o YouTube logo depois.
+Você vê os trechos, troca por uma reserva, ajusta o começo e o fim, muda efeito ou transição. O vídeo só é gerado quando você clica em **Gerar**. Com **Publicar sozinho** ligado, ele já vai para o YouTube logo depois. Pedindo vários Shorts de uma vez, cada um tem "← Voltar aos Shorts" e "Próximo Short →"; o que você muda fica salvo, e um Short mexido depois de gerado volta para a fila do "Gerar todos".
 
 ### 6. Gerar vídeo
 O FFmpeg corta e monta tudo em **1440p a 60 fps** (Short em 1440×2560). No Short, o recorte vertical segue a ação (com a opção "🎥 Câmera inteligente", desligada por padrão: a IA marca o jogador e o alvo; o PC aproxima quando estão perto e abre até a cena inteira quando o golpe não cabe, sem o zoom de reação por cima). Na capa do Short o texto fica no meio, longe do título que o YouTube escreve embaixo, com o nome do jogo no topo. A legenda usa um modelo de fala maior e só mostra o que ouviu com segurança. O gancho entra por cima. A IA sugere títulos, descrição, hashtags e 3 capas, que você pode trocar na hora.

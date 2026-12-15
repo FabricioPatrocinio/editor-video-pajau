@@ -1,0 +1,7 @@
+{% if batch_nav %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <a class="link" href="{{ batch_nav.url }}">← Voltar aos {{ batch_nav.total }} Shorts</a>
+  <small class="muted">Short {{ batch_nav.at }} de {{ batch_nav.total }}</small>
+  {% if batch_nav.next %}<a class="link" href="{{ batch_nav.next }}">Próximo Short →</a>{% endif %}
+</div>
+{% endif %}

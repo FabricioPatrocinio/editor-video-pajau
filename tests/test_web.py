@@ -213,6 +213,22 @@ def test_varios_shorts_de_uma_vez(tmp_path, monkeypatch):
     url = finish(client.post(url + "/gerar", follow_redirects=False))
     assert client.get(url).text.count("Ver pronto") == 3
     assert all((folder / "cortes" / n / "resultado.json").exists() for n in ("01", "02", "03"))
+    # #44: dá para andar entre os Shorts e voltar ao lote; mexer depois de gerar pede para gerar de novo
+    lote = url
+    first = folder / "cortes" / "01"
+    name = web.web_name(first)
+    page = client.get(f"/pronto/{name}").text
+    assert "Voltar aos 3 Shorts" in page and "Short 1 de 3" in page and "Próximo Short" in page
+    assert "Short 2 de 3" in client.get(f"/conferir/{web.web_name(folder / 'cortes' / '02')}").text
+    assert "pronto" in client.get(lote).text and "gerar de novo" not in client.get(lote).text
+    review = logic.load_review(first)
+    review["items"][0]["end"] -= 1
+    logic.save_review(first, review)
+    page = client.get(lote).text
+    assert "mudou, gerar de novo" in page and "o que falta" in page
+    assert "/conferir/" in web._batch_nav(folder / "cortes" / "03")["next"]  # o próximo do último é o 1º, que mudou
+    finish(client.post(lote + "/gerar", follow_redirects=False))
+    assert "gerar de novo" not in client.get(lote).text
 
 
 def test_trocar_e_incluir_reserva(project):
