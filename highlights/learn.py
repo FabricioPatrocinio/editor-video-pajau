@@ -164,6 +164,7 @@ def analyze(performance: dict, items: list[dict], short: bool) -> dict:
     views, engaged = int(totals.get("views") or 0), int(totals.get("engagedViews") or 0)
     return {"pronto": True, "duracao": round(duration, 1), "totais": totals, "origens": performance.get("origens") or {},
             "inicio": round(at(hook), 3), "segundos_gancho": hook, "fim": round(end, 3),
+            "aos_25": round(_watch(curve, 0.25), 3), "previa": segments[0]["tipo"] == "amostra",
             "comparada": round(sum(c[2] for c in curve) / len(curve), 3),
             "escolheram": round(min(1.0, engaged / views), 3) if short and views and engaged else None,
             "trechos": rows, "revistos": rewatched, "curva": [[round(c[0] * duration, 1), c[1]] for c in curve]}
@@ -209,6 +210,13 @@ def lessons(videos: list[dict]) -> list[dict]:
                                                     "eram bem no golpe com efeito.", "videos": len({v["id"] for v in ready}),
                           "forca": round(on_blow / len(hits), 2)})
         chose = sorted(v["analise"]["escolheram"] for v in ready if v["analise"].get("escolheram") is not None)
+        with_, without = ([v["analise"]["aos_25"] for v in ready if "aos_25" in v["analise"] and v["analise"]["previa"] == side]
+                          for side in (True, False))
+        if short and len(with_) >= MIN_VIDEOS and len(without) >= MIN_VIDEOS:  # #49: a prévia do golpe segura o público?
+            a, b = (round(sorted(x)[len(x) // 2] * 100) for x in (with_, without))
+            found.append({"formato": name, "texto": f"Aos 25% do Short, com a prévia do golpe no começo ficam {a}% do público; "
+                                                    f"sem ela, {b}%.", "videos": len(with_) + len(without),
+                          "forca": round(abs(a - b) / 100, 2)})
         if short and chose:  # a medida do YouTube para o gancho do Short: quem parou para assistir em vez de passar
             found.append({"formato": name, "texto": f"Nos Shorts, em média {round(chose[len(chose) // 2] * 100)}% escolheram "
                                                     "assistir em vez de passar direto.", "videos": len(chose), "forca": 0})

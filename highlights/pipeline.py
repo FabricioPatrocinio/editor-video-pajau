@@ -522,6 +522,9 @@ def _inspect(output: Path, clean: list[dict], spare: list[dict], avoid: str, bri
         clean, checked, note = montage.open_strong(clean, checked, {**opening, "trecho": place}, banned, aspect, target,
                                                    keep_order or (asked_start and aspect != "9:16"))
         plan.montage += [note] * bool(note)
+    if aspect == "9:16" and not asked_start:  # #49: Short de luta abre com a prévia do golpe mais forte
+        clean, note = montage.preview(clean, seen.get("impactos") or [], banned)
+        plan.montage += [note] * bool(note)
     clean, removed = guard.enforce(clean, found)
     plan.removed += removed
     return clean, guard.enforce(checked, found)[0]

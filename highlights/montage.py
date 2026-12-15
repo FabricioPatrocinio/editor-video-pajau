@@ -63,6 +63,30 @@ def open_strong(clean: list[dict], spare: list[dict], verdict: dict, ranges: lis
     return [opening] + rest, spare, f"Abertura: entrou o momento de {_time(at)}{why}."
 
 
+def preview(clean: list[dict], hits: list[dict], ranges: list[tuple]) -> tuple[list[dict], str]:
+    """Short de luta: abre com 1,5 a 3 s do golpe mais forte, cortado logo antes do impacto, e então um corte seco para
+    o começo da luta. Não entra se a abertura já é uma amostra ou se esse golpe já aparece nos 3 primeiros segundos.
+    `hits`: [{"em", "forca"}] do fiscal; só golpes bonitos (forca 2 ou 3) dentro do que está no vídeo."""
+    if not clean or clean[0].get("kind") == "amostra":
+        return clean, ""
+    found = [(hit, item) for hit in hits if hit.get("forca", 0) >= 2
+             for item in clean if not item.get("cinematic") and item["start"] + 1.5 < hit["em"] <= item["end"]]
+    if not found:
+        return clean, ""
+    hit, item = max(found, key=lambda pair: (pair[0]["forca"], pair[0]["em"]))  # empate: o mais tarde, o golpe final
+    shown = _length(clean[:clean.index(item)]) + hit["em"] - item["start"]
+    if shown <= SHORT_TEASER:
+        return clean, ""
+    end = round(hit["em"] - 0.15, 2)
+    start = round(max(item["start"], end - 2.5), 2)
+    if end - start < 1.5 or not _free(start, end, ranges):
+        return clean, ""
+    teaser = {**item, "start": start, "end": end, "chapter": clean[0].get("chapter", ""), "transition": "corte",
+              "kind": "amostra", "effect": "", "impact": 0, "reason": "Prévia do golpe mais forte, até logo antes do impacto."}
+    return [teaser, {**clean[0], "transition": "corte"}] + clean[1:], \
+        f"Abertura: prévia do golpe de {_time(hit['em'])}, e então a luta desde o começo."
+
+
 def close_strong(clean: list[dict], spare: list[dict], verdict: dict, ranges: list[tuple], limits: dict[str, float],
                  aspect: str, target: float, keep_order: bool) -> tuple[list[dict], list[dict], str]:
     """verdict = {"forte", "trecho", "fim", "motivo"}. `limits`: até onde vai cada candidato na gravação."""

@@ -37,7 +37,7 @@ O que o pedido proíbe vira intervalo proibido: a IA é avisada antes, e o que a
 - A IA escolhe os trechos e a ordem, dentro da duração pedida.
 - **Diretor:** a IA assiste à montagem em fotos, dá nota a cada cena e marca o golpe mais bonito. Se vê um menu por cima do jogo (roda de itens, inventário, mapa), aponta um de cada tipo, e o PC procura o mesmo menu quadro a quadro e corta, mesmo onde ele passou em menos de 1 s.
 - **Fiscal:** confere quadro a quadro a abertura, o final e o que foi proibido.
-- O PC então deixa as lutas correrem sem picotar, limita as cutscenes ao encontro com o boss e à vitória, e põe câmera lenta e zoom nos golpes mais fortes. Se o começo for fraco, abre com uma prévia do melhor momento.
+- O PC então deixa as lutas correrem sem picotar, limita as cutscenes ao encontro com o boss e à vitória, e põe câmera lenta e zoom nos golpes mais fortes. Se o começo for fraco, abre com uma prévia do melhor momento. Todo Short de luta abre com 2,5 s do golpe mais forte, cortado logo antes do impacto; depois um corte seco volta ao começo da luta, com o gancho por cima. O 📈 Aprendizado compara a retenção aos 25% dos Shorts com e sem essa prévia.
 - **Capítulos na tela (vídeo longo):** quando a história muda de lugar ou de boss, o nome aparece por uns segundos no canto ("TEMPLO KIYOMIZU-DERA", "SASAKI GANRYU").
 
 ### 5. Conferir

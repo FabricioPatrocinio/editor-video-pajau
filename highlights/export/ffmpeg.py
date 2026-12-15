@@ -80,6 +80,8 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
         progress(0, len(cuts), "Câmera inteligente")
     smart = _smart_marks(video, cuts, output_dir.parent, shorts, notes) if vertical and mode != "fast" else {}
     paths: list[Path] = []
+    # O gancho vai no primeiro trecho de verdade: depois da prévia, quando a luta começa.
+    hook_at = next((n for n, row in enumerate(looks or [], 1) if row.get("kind") != "amostra"), 1)
 
     for index, cut in enumerate(cuts, 1):
         h = int(cut.start // 3600)
@@ -131,7 +133,7 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
         if frozen:
             graph = graph[:-3] + f"[moving];[moving]{tutorial.freeze_video(frozen, rate)}[v]"
         tips = tutorial.timed(look, slow)
-        if vertical and index == 1 and (hook or "").strip():  # o gancho ocupa o topo no começo: o passo espera ele sair
+        if vertical and index == hook_at and (hook or "").strip():  # o gancho ocupa o topo no começo: o passo espera ele sair
             from .shorts import HOOK_SECONDS
             moved_tips = []
             for number, (a, b, text, still) in enumerate(tips):
@@ -162,8 +164,8 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
                 words = [(a + tutorial.FREEZE * (a >= point), b + tutorial.FREEZE * (b > point), text) for a, b, text in words]
         elif progress:
             progress(index, len(cuts), "Cortando")
-        # O gancho vai no topo dos 3 primeiros segundos do Short (só no primeiro trecho).
-        clip_hook = hook if vertical and index == 1 and (hook or "").strip() else None
+        # O gancho vai no topo dos 3 primeiros segundos do trecho em que a luta começa.
+        clip_hook = hook if vertical and index == hook_at and (hook or "").strip() else None
         if words or clip_hook:
             name = f"clip_{index:02d}.ass"
             subtitles_ass(words, output_dir / name, caption_top(width, height, shorts), clip_hook)
