@@ -304,9 +304,12 @@ def find_segments_with_map(
         progress(0.7, "Transcrevendo a fala dos trechos escolhidos...")
         wav = extract_mono_audio(path, Path("cache") / output.name / "mono.wav") \
             if not (Path("cache") / output.name / "mono.wav").exists() else Path("cache") / output.name / "mono.wav"
-        texts = transcribe_windows(wav, [(c.start, c.end) for c in candidates], max_chars=6000, with_times=True)
+        spoken: list[tuple[float, float]] = []
+        texts = transcribe_windows(wav, [(c.start, c.end) for c in candidates], max_chars=6000, with_times=True,
+                                   spans=spoken)
         for candidate, text in zip(candidates, texts):
             candidate.transcript = text
+        (output / "falas.json").write_text(json.dumps(sorted(set(spoken))), encoding="utf-8")  # #47: frases inteiras
 
     (output / "candidates.json").write_text(
         json.dumps([asdict(c) for c in candidates], ensure_ascii=False, indent=2), encoding="utf-8"
@@ -628,6 +631,12 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
                                 | ({"surra"} - rules), hits)
         # O que a conferência tirou volta em cenas limpas. No horizontal só por reservas, que o diretor já viu.
         clean, spare = tidy(clean, spare, aspect == "9:16")
+    if clean and not whole:  # #47: começo e fim nunca no meio de uma frase
+        try:
+            spoken = [tuple(p) for p in json.loads((output / "falas.json").read_text(encoding="utf-8"))]
+        except (OSError, ValueError):
+            spoken = []
+        clean = montage.whole_speech(clean, spoken, banned())
     if falls:  # o fiscal pode ter encurtado o final: o golpe final continua dentro
         clean, _ = montage.after_fall(clean, falls, banned())
     if plan.items and not clean:

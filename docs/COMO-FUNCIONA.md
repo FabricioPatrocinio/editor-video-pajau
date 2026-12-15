@@ -24,7 +24,7 @@ O PC mede o som da gravação inteira (de graça) e usa como raiz, como uma árv
 
 ### 3. Medições no PC
 Sem IA, o Pajau mede o que dá para medir com precisão:
-- **Fala:** transcreve o áudio, para legenda e para entender o contexto.
+- **Fala:** transcreve o áudio, para legenda e para entender o contexto. Começo e fim de cada corte nunca ficam no meio de uma frase: andam até 1,5 s para pegar a frase inteira ou sair dela.
 - **Barra de vida:** acha a barra do jogador e marca cada golpe sofrido e cada morte.
 - **Barra do boss:** a IA aponta onde ela fica uma vez por live; o PC acha o golpe final (a barra some e não volta, sem ter sido uma morte sua) e o corte vai até 2,5 s depois dele.
 - **Telas pretas e imagem parada:** tira só o carregamento, a volta depois de morrer e o tempo morto. O escuro de um golpe especial no meio da luta (como o issen) fica inteiro, com o que vem antes e o golpe depois.

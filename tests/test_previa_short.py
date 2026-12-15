@@ -45,3 +45,17 @@ def test_gancho_entra_depois_da_previa(tmp_path):
                 looks=looks, shorts={"follow": False, "punch": False, "subtitles": False}, hook="TENTATIVA 21")
     assert not (tmp_path / "out" / "clip_01.ass").exists()
     assert "TENTATIVA" in (tmp_path / "out" / "clip_02.ass").read_text(encoding="utf-8")
+
+
+def test_corte_nao_cai_no_meio_da_fala():
+    """#47: frases da transcrição (segundos da live). O corte inclui a frase ou sai dela, até 1,5 s."""
+    spans = [(98.0, 101.0), (119.0, 125.0), (140.0, 150.0)]
+    out = montage.whole_speech([luta(99.0, 120.0)], spans, [])[0]
+    assert (out["start"], out["end"]) == (97.85, 118.9)  # começo pega a frase toda; o fim sai da frase longa
+    out = montage.whole_speech([luta(100.0, 124.0)], spans, [])[0]
+    assert (out["start"], out["end"]) == (101.05, 125.2)  # a frase do começo já ia longe: começa depois dela
+    assert montage.whole_speech([luta(100.0, 145.0)], spans, [])[0]["end"] == 145.0  # no meio de uma frase longa: fica
+    assert montage.whole_speech([luta(98.8, 130.0)], spans, [(97.5, 98.9, "morte")])[0]["start"] == 98.8  # proibido antes
+    assert montage.whole_speech([luta(99.6, 130.0)], spans, [(97.5, 98.9, "morte")])[0]["start"] == 101.05  # sai da frase
+    teaser = luta(99.0, 101.5, kind="amostra")
+    assert montage.whole_speech([teaser], spans, [])[0] == teaser

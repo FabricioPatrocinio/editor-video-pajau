@@ -87,6 +87,39 @@ def preview(clean: list[dict], hits: list[dict], ranges: list[tuple]) -> tuple[l
         f"Abertura: prévia do golpe de {_time(hit['em'])}, e então a luta desde o começo."
 
 
+SPEECH_REACH = 1.5  # quanto o começo ou o fim anda para não cortar uma frase no meio
+
+
+def whole_speech(clean: list[dict], spans: list[tuple[float, float]], ranges: list[tuple]) -> list[dict]:
+    """#47: começo e fim de cada trecho fora do meio de uma frase (frases da transcrição, em segundos da live).
+    Prefere incluir a frase inteira; se ela passa do alcance, sai dela. Só anda até 1,5 s, nunca para dentro de algo
+    proibido ou de outro trecho, e a prévia (que acaba de propósito antes do golpe) fica como está."""
+    out = list(clean)
+    for index, item in enumerate(out):
+        if item.get("kind") == "amostra":
+            continue
+        others = [o for o in out if o is not item and o.get("kind") != "amostra"]
+        start, end = item["start"], item["end"]
+        inside = lambda x: next(((a, b) for a, b in spans if a + 0.1 < x < b - 0.1), None)
+        found = inside(start)
+        if found:
+            a, b = found
+            if start - a <= SPEECH_REACH and _free(a - 0.15, start, ranges, others):
+                start = round(max(0.0, a - 0.15), 2)
+            elif b - start <= SPEECH_REACH and end - (b + 0.05) >= MIN_PIECE:
+                start = round(b + 0.05, 2)
+        found = inside(end)
+        if found:
+            a, b = found
+            if b - end <= SPEECH_REACH and _free(end, b + 0.2, ranges, others):
+                end = round(b + 0.2, 2)
+            elif end - a <= SPEECH_REACH and (a - 0.1) - start >= MIN_PIECE:
+                end = round(a - 0.1, 2)
+        if (start, end) != (item["start"], item["end"]):
+            out[index] = {**item, "start": start, "end": end}
+    return out
+
+
 FALL_AFTER = 2.5  # depois do golpe final do boss: o resultado na tela
 
 
