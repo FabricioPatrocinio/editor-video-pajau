@@ -73,3 +73,43 @@ def test_legenda_tira_frase_inventada_e_junta_hifen(monkeypatch):
     monkeypatch.setattr(transcribe.subprocess if hasattr(transcribe, "subprocess") else __import__("subprocess"), "run",
                         lambda *a, **k: SimpleNamespace(stdout=b"\x01\x00" * 1600))
     assert [w[2] for w in transcribe.transcribe_words("x.mp4", 0, 1)] == ["Vinga-se!"]
+
+
+def _moving(count=60, hide=()):
+    """Quadros 320x180 com um quadrado texturizado andando 2 px por quadro (some nos quadros de `hide`)."""
+    import numpy as np
+    from highlights.export import track
+    rng = np.random.default_rng(1)
+    patch = rng.integers(80, 255, (24, 16)).astype(np.float32)
+    frames = np.full((count, track.SIZE[1], track.SIZE[0]), 30.0, np.float32)
+    frames += rng.normal(0, 3, frames.shape).astype(np.float32)
+    for i in range(count):
+        if i not in hide:
+            x = 40 + 2 * i
+            frames[i, 80:104, x:x + 16] = patch
+    return frames
+
+
+def test_rastreio_segue_entre_as_fotos_da_ia():
+    """#46: entre duas fotos marcadas, o PC acha o jogador quadro a quadro."""
+    from highlights.export import track
+    at = lambda i: {"x": (40 + 2 * i) / 320, "y": 80 / 180, "w": 16 / 320, "h": 24 / 180}
+    marks = [{"t": 0.0, "jogador": at(0), "alvo": None}, {"t": 5.0, "jogador": at(50), "alvo": None}]
+    dense = track.propagate(_moving(), marks)
+    assert len(dense) == 60 and all(m["jogador"] for m in dense)
+    assert abs(dense[25]["jogador"]["x"] - at(25)["x"]) < 0.01  # no meio, longe das duas fotos
+    # Some por meio segundo (clarão): a caixa liga os dois lados. Por 3 s: incerto, e só ali a câmera abre.
+    short = track.propagate(_moving(hide=range(20, 25)), marks)
+    assert all(m["jogador"] for m in short) and not any(m.get("incerto") for m in short)
+    long = track.propagate(_moving(hide=range(10, 42)), marks)
+    lost = [m for m in long if m.get("incerto")]
+    assert lost and all(not m["jogador"] for m in lost)
+    keys = framing.path(long, 0.42)
+    assert max(k[3] for k in keys) == 1.0 and min(k[3] for k in keys) < 0.5  # abre no buraco, fecha fora dele
+
+
+def test_parado_e_perto_aproxima_mais():
+    still = [{"t": t * 0.1, "jogador": box(0.48, 0.6, 0.04, 0.12), "alvo": box(0.53, 0.6, 0.04, 0.12)} for t in range(30)]
+    keys = framing.path(still, 0.42)
+    assert min(k[3] for k in keys) < 0.42 / framing.MOVING_ZOOM - 1e-3  # passou do zoom de quando se mexem
+    assert len(keys) <= 8  # um ponto a cada 0,5 s para o FFmpeg

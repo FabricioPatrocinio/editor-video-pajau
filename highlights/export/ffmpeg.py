@@ -34,8 +34,10 @@ def _smart_marks(video: Path, cuts: list[Cut], folder: Path, shorts: dict, notes
         return {}
 
 
-def _smart_path(smart: dict, cut: Cut, width: int, height: int, shorts: dict):
-    """O caminho da câmera para este trecho, ou None (aí segue o movimento, como antes)."""
+def _smart_path(smart: dict, cut: Cut, width: int, height: int, shorts: dict, video: Path | None = None,
+                notes: list[str] | None = None):
+    """O caminho da câmera para este trecho, ou None (aí segue o movimento, como antes). Com o vídeo, o PC segue
+    jogador e alvo entre as fotos da IA (export/track.py); se isso falhar, vale só o que a IA marcou."""
     from ..ai.framing import key
     from .framing import path
     from .shorts import _even, game_box
@@ -43,7 +45,22 @@ def _smart_path(smart: dict, cut: Cut, width: int, height: int, shorts: dict):
     if not marks:
         return None
     aspect, _ = game_box(width, height, float(shorts["zoom"]))
-    return path(marks, min(width, _even(height * aspect)) / width)
+    shown = min(width, _even(height * aspect)) / width
+    if video is not None:
+        from . import track
+        try:
+            dense = track.propagate(track.frames(video, cut.start, cut.end), marks)
+            keys = path(dense, shown) if dense else None
+            if keys:
+                share = track.inside(dense, keys)
+                if notes is not None and share < 0.9:  # a meta da #46: os dois no quadro em 90% do tempo
+                    notes.append(f"⚠️ Câmera inteligente: jogador e alvo ficaram no quadro em {round(share * 100)}% do "
+                                 f"trecho de {cut.start:.0f} s. Confira esse pedaço.")
+                return keys
+        except Exception as error:
+            from ..log import problem
+            problem("shorts.rastreio", error)
+    return path(marks, shown)
 
 
 def _opened(keys, moment: float, width: int, height: int, shorts: dict) -> bool:
@@ -103,7 +120,7 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
             if shorts["follow"]:
                 if progress:
                     progress(index - 1, len(cuts), "Seguindo a ação")
-                track = _smart_path(smart, cut, width, height, shorts) or track_action(video, cut.start, cut.end, focus)
+                track = _smart_path(smart, cut, width, height, shorts, video, notes) or track_action(video, cut.start, cut.end, focus)
             graph = vertical_graph(width, height, shorts, focus, track, camera_timeline(video, cut.start, cut.end, shorts))
             if shorts.get("punch"):
                 wide = track if track and len(track[0]) == 4 else None
