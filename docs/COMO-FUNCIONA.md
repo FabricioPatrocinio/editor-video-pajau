@@ -24,8 +24,9 @@ O PC mede o som da gravação inteira (de graça) e usa como raiz, como uma árv
 
 ### 3. Medições no PC
 Sem IA, o Pajau mede o que dá para medir com precisão:
-- **Fala:** transcreve o áudio, para legenda e para entender o contexto.
+- **Fala:** transcreve o áudio, para legenda e para entender o contexto. Começo e fim de cada corte nunca ficam no meio de uma frase: andam até 1,5 s para pegar a frase inteira ou sair dela.
 - **Barra de vida:** acha a barra do jogador e marca cada golpe sofrido e cada morte.
+- **Barra do boss:** a IA aponta onde ela fica uma vez por live; o PC acha o golpe final (a barra some e não volta, sem ter sido uma morte sua) e o corte vai até 2,5 s depois dele.
 - **Telas pretas e imagem parada:** tira só o carregamento, a volta depois de morrer e o tempo morto. O escuro de um golpe especial no meio da luta (como o issen) fica inteiro, com o que vem antes e o golpe depois.
 
 O que o pedido proíbe vira intervalo proibido: a IA é avisada antes, e o que ainda sobrar é cortado à força.
@@ -37,17 +38,17 @@ O que o pedido proíbe vira intervalo proibido: a IA é avisada antes, e o que a
 - A IA escolhe os trechos e a ordem, dentro da duração pedida.
 - **Diretor:** a IA assiste à montagem em fotos, dá nota a cada cena e marca o golpe mais bonito. Se vê um menu por cima do jogo (roda de itens, inventário, mapa), aponta um de cada tipo, e o PC procura o mesmo menu quadro a quadro e corta, mesmo onde ele passou em menos de 1 s.
 - **Fiscal:** confere quadro a quadro a abertura, o final e o que foi proibido.
-- O PC então deixa as lutas correrem sem picotar, limita as cutscenes ao encontro com o boss e à vitória, e põe câmera lenta e zoom nos golpes mais fortes. Se o começo for fraco, abre com uma prévia do melhor momento.
+- O PC então deixa as lutas correrem sem picotar, limita as cutscenes ao encontro com o boss e à vitória, e põe câmera lenta e zoom nos golpes mais fortes. Se o começo for fraco, abre com uma prévia do melhor momento. Todo Short de luta abre com 2,5 s do golpe mais forte, cortado logo antes do impacto; depois um corte seco volta ao começo da luta, com o gancho por cima. O 📈 Aprendizado compara a retenção aos 25% dos Shorts com e sem essa prévia.
 - **Capítulos na tela (vídeo longo):** quando a história muda de lugar ou de boss, o nome aparece por uns segundos no canto ("TEMPLO KIYOMIZU-DERA", "SASAKI GANRYU").
 
 ### 5. Conferir
-Você vê os trechos, troca por uma reserva, ajusta o começo e o fim, muda efeito ou transição. O vídeo só é gerado quando você clica em **Gerar**. Com **Publicar sozinho** ligado, ele já vai para o YouTube logo depois.
+Você vê os trechos, troca por uma reserva, ajusta o começo e o fim, muda efeito ou transição. O vídeo só é gerado quando você clica em **Gerar**. Com **Publicar sozinho** ligado, ele já vai para o YouTube logo depois. Pedindo vários Shorts de uma vez, cada um tem "← Voltar aos Shorts" e "Próximo Short →"; o que você muda fica salvo, e um Short mexido depois de gerado volta para a fila do "Gerar todos".
 
 ### 6. Gerar vídeo
-O FFmpeg corta e monta tudo em **1440p a 60 fps** (Short em 1440×2560). No Short, o recorte vertical segue a ação (com a opção "🎥 Câmera inteligente", desligada por padrão: a IA marca o jogador e o alvo; o PC aproxima quando estão perto e abre até a cena inteira quando o golpe não cabe, sem o zoom de reação por cima). Na capa do Short o texto fica no meio, longe do título que o YouTube escreve embaixo, com o nome do jogo no topo. A legenda usa um modelo de fala maior e só mostra o que ouviu com segurança. O gancho entra por cima. A IA sugere títulos, descrição, hashtags e 3 capas, que você pode trocar na hora.
+O FFmpeg corta e monta tudo em **1440p a 60 fps** (Short em 1440×2560). No Short, o recorte vertical segue a ação (com a opção "🎥 Câmera inteligente", desligada por padrão: a IA marca o jogador e o alvo em poucas fotos, o PC segue os dois quadro a quadro entre elas e só abre a cena inteira onde perde o jogador por mais de 1,5 s; aproxima quando estão perto (até 1,6× se parados) e abre até a cena inteira quando o golpe não cabe, sem o zoom de reação por cima). Na capa do Short o texto fica no meio, longe do título que o YouTube escreve embaixo, com o nome do jogo no topo; dá para andar a imagem (◀ ▶) e subir ou descer o texto se ele cobrir a cena. A legenda usa um modelo de fala maior e só mostra o que ouviu com segurança. O gancho entra por cima. A IA sugere títulos, descrição, hashtags e 3 capas, que você pode trocar na hora.
 
 ### 7. Publicar
-- **YouTube:** envia com título, descrição e capa. Escolhe o horário respeitando o ritmo do canal (Shorts com 3 h de folga, vídeos longos com 20 h) e estreia só quando o HD já está pronto.
+- **YouTube:** envia com título, descrição e capa. Escolhe o horário respeitando o ritmo do canal (Shorts com 3 h de folga, vídeos longos com 20 h) e estreia só quando o HD já está pronto. A hora vem da internet, então um relógio do PC errado não atrasa nem adianta a agenda (a tela avisa quando ele está errado).
 - **TikTok:** o Short chega como rascunho na caixa de entrada do app.
 
 ### 8. Aprender

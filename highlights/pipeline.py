@@ -304,9 +304,12 @@ def find_segments_with_map(
         progress(0.7, "Transcrevendo a fala dos trechos escolhidos...")
         wav = extract_mono_audio(path, Path("cache") / output.name / "mono.wav") \
             if not (Path("cache") / output.name / "mono.wav").exists() else Path("cache") / output.name / "mono.wav"
-        texts = transcribe_windows(wav, [(c.start, c.end) for c in candidates], max_chars=6000, with_times=True)
+        spoken: list[tuple[float, float]] = []
+        texts = transcribe_windows(wav, [(c.start, c.end) for c in candidates], max_chars=6000, with_times=True,
+                                   spans=spoken)
         for candidate, text in zip(candidates, texts):
             candidate.transcript = text
+        (output / "falas.json").write_text(json.dumps(sorted(set(spoken))), encoding="utf-8")  # #47: frases inteiras
 
     (output / "candidates.json").write_text(
         json.dumps([asdict(c) for c in candidates], ensure_ascii=False, indent=2), encoding="utf-8"
@@ -522,9 +525,27 @@ def _inspect(output: Path, clean: list[dict], spare: list[dict], avoid: str, bri
         clean, checked, note = montage.open_strong(clean, checked, {**opening, "trecho": place}, banned, aspect, target,
                                                    keep_order or (asked_start and aspect != "9:16"))
         plan.montage += [note] * bool(note)
+    if aspect == "9:16" and not asked_start:  # #49: Short de luta abre com a prévia do golpe mais forte
+        clean, note = montage.preview(clean, (seen.get("impactos") or []) + [h for h in hits if h.get("boss")], banned)
+        plan.montage += [note] * bool(note)
     clean, removed = guard.enforce(clean, found)
     plan.removed += removed
     return clean, guard.enforce(checked, found)[0]
+
+
+def _boss_falls(output: Path, items: list[dict], warnings: list[str]) -> list[float]:
+    """Os segundos dos golpes finais de boss em volta dos trechos (analysis/boss.py)."""
+    from .analysis import boss
+    from .analysis.rules import _deaths, live_folder
+    live = live_folder(output)
+    try:
+        known = json.loads((live / "eventos.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        known = {}
+    notes: list[str] = []
+    found = boss.falls(video_path(output), live, items, _deaths(known), notes)
+    warnings += notes
+    return found
 
 
 def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid: str, target_duration: float,
@@ -592,6 +613,13 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
         progress(0.7, "O diretor está assistindo à montagem, cena por cena…")
         clean, spare = _direct(output, clean, spare, avoid, asked, plan, warnings, target_duration, hits)
         clean, spare = tidy(clean, spare, False)
+    falls: list[float] = []
+    if clean and not whole and env_flag("PAJAU_BARRA_BOSS", True):  # #48: o golpe final do boss, pela barra dele
+        progress(0.78, "Medindo a barra de vida do boss…")
+        falls = _boss_falls(output, clean, warnings)
+        hits += [{"em": fall - 0.2, "forca": 3, "folga": 0.5, "boss": True} for fall in falls]
+        clean, notes = montage.after_fall(clean, falls, banned())
+        plan.montage += notes
     if clean and not whole and env_flag("PAJAU_FISCAL", True):
         progress(0.8, "O fiscal está conferindo os trechos, a abertura e o final…")
         clean, spare = _inspect(output, clean, spare, avoid, asked, plan, warnings, ranges,
@@ -603,6 +631,14 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
                                 | ({"surra"} - rules), hits)
         # O que a conferência tirou volta em cenas limpas. No horizontal só por reservas, que o diretor já viu.
         clean, spare = tidy(clean, spare, aspect == "9:16")
+    if clean and not whole:  # #47: começo e fim nunca no meio de uma frase
+        try:
+            spoken = [tuple(p) for p in json.loads((output / "falas.json").read_text(encoding="utf-8"))]
+        except (OSError, ValueError):
+            spoken = []
+        clean = montage.whole_speech(clean, spoken, banned())
+    if falls:  # o fiscal pode ter encurtado o final: o golpe final continua dentro
+        clean, _ = montage.after_fall(clean, falls, banned())
     if plan.items and not clean:
         plan.summary = ("Nenhuma cena escolhida passou na conferência (parada, sem sentido ou com algo que você mandou "
                         "ignorar), e vídeo ruim não vale a pena gerar. Tente outro pedido ou outra live. ") + plan.summary

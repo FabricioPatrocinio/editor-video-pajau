@@ -1,5 +1,6 @@
 import json
 import subprocess
+from pathlib import Path
 
 from PIL import Image
 
@@ -122,3 +123,26 @@ def test_capa_do_short_deixa_o_rodape_livre_para_o_titulo_do_youtube(tmp_path):
     assert diff[int(height * 0.78):].max() < 3  # título e views do feed ficam ali
     assert diff[int(height * 0.4):int(height * 0.6)].max() > 20  # o texto da capa, no meio
     assert diff[int(height * 0.05):int(height * 0.1)].max() > 5  # o nome do jogo, no topo
+
+
+def test_capa_do_short_anda_e_texto_sobe(tmp_path):
+    """#45: mover o recorte da foto para os lados e o texto do Short para cima ou para baixo."""
+    from highlights.export.covers import focus_range, load_covers, restyle_cover
+    video = tmp_path / "live.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=10",
+                    "-t", "6", str(video)], check=True)
+    make_covers(video, [{"time": 1, "text": "BOSS *CAIU*", "why": "x", "focus": 0.98}], ITEMS, tmp_path / "capas", "9:16")
+    folder = tmp_path / "capas"
+    cover = lambda: load_covers(folder)["covers"][0]
+    low, high = focus_range(Path(cover()["frame"]), "9:16")
+    assert 0.1 < low < 0.2 and high == round(1 - low, 3)
+    before = Path(cover()["path"]).read_bytes()
+    restyle_cover(folder, 1, move=-1)  # o foco da IA (0,98) passa do alcance: o primeiro clique já anda
+    assert cover()["focus"] < high and Path(cover()["path"]).read_bytes() != before
+    for _ in range(20):
+        restyle_cover(folder, 1, move=-1)
+    assert cover()["focus"] == low  # para na borda
+    restyle_cover(folder, 1, level="alto")
+    assert cover()["level"] == "alto" and cover()["text"] == "BOSS *CAIU*"
+    restyle_cover(folder, 1, level="no teto")
+    assert cover()["level"] == "meio"

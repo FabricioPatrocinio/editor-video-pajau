@@ -65,7 +65,8 @@ def lively(items: list[dict]) -> list[dict]:
     used, result = 0, []
     for index, item in enumerate(items):
         last = items[index - 1] if index else None
-        if last and item.get("transition", "corte") == "corte" and not 0 <= item["start"] - last["end"] < 0.3:
+        if last and last.get("kind") != "amostra" and item.get("transition", "corte") == "corte" and \
+                not 0 <= item["start"] - last["end"] < 0.3:  # depois da prévia, corte seco
             if bool(item.get("cinematic")) != bool(last.get("cinematic")):
                 style = "fade"
             elif item.get("id") != last.get("id"):

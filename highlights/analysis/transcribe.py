@@ -73,10 +73,12 @@ def transcribe_windows(
     language: str | None = None,
     max_chars: int = 700,
     with_times: bool = False,
+    spans: list | None = None,
 ) -> list[str]:
     """Transcreve cada janela (início, fim) do WAV mono 16 kHz gerado pela análise.
 
     with_times=True devolve linhas "[t=5020] fala", com o segundo na live, para cortes precisos.
+    spans: se dado, recebe (início, fim) de cada frase na live, para o corte não cair no meio de uma.
     """
     model = _load_model()
     language = language or os.getenv("PAJAU_WHISPER_LANGUAGE", "pt").strip() or None
@@ -86,13 +88,18 @@ def transcribe_windows(
         if samples.size == 0:
             texts.append("")
             continue
-        segments, _ = model.transcribe(samples, language=language, vad_filter=True, beam_size=1)
+        segments, _ = model.transcribe(samples, language=language, vad_filter=True, beam_size=1,
+                                       word_timestamps=spans is not None)  # o segmento inclui o silêncio em volta
         pieces = []
         for segment in segments:
             spoken = segment.text.strip()
             if not spoken or _is_hallucination(spoken):
                 continue
             pieces.append(f"[t={start + segment.start:.0f}] {spoken}" if with_times else spoken)
+            if spans is not None:
+                words = segment.words or []
+                low, high = (words[0].start, words[-1].end) if words else (segment.start, segment.end)
+                spans.append((round(float(start + low), 2), round(float(start + high), 2)))
         texts.append(("\n" if with_times else " ").join(pieces)[:max_chars])
     return texts
 

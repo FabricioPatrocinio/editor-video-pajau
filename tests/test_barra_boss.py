@@ -1,0 +1,60 @@
+"""#48: o golpe final do boss pela barra de vida dele, e o corte que não acaba antes."""
+import json
+
+from highlights import montage
+from highlights.analysis import boss, health
+
+FPS = health.FPS
+
+
+def series(parts):
+    """parts: [(segundos, valor)] em sequência, a 8 leituras por segundo."""
+    out, t = [], 100.0
+    for seconds, value in parts:
+        for _ in range(int(seconds * FPS)):
+            out.append((round(t, 3), value))
+            t += 1 / FPS
+    return out
+
+
+def test_queda_do_boss_e_nao_escuro_nem_morte():
+    # Como o Grande Nue (11/12): escuro de golpe especial (3,5 s), morte do jogador (12,8 s) e o golpe final.
+    assert boss.fall(series([(10, 0.6), (3.5, 0.0), (5, 0.5), (25, 0.0)]), []) == 118.5
+    assert boss.fall(series([(10, 0.6), (13, 0.0), (5, 1.0)]), []) is None  # voltou
+    assert boss.fall(series([(10, 0.6), (30, 0.0)]), [110.0]) is None  # sumiu porque o jogador morreu
+    assert boss.fall(series([(10, 0.6), (8, 0.0)]), []) is None  # a medição acabou antes de dar para saber
+    assert boss.fall(series([(30, 0.0)]), []) is None  # nunca apareceu: não há boss
+
+
+def test_corte_vai_ate_o_golpe_final():
+    clean = [{"id": "a", "start": 1997.4, "end": 2006.6}, {"id": "b", "start": 2008.05, "end": 2020.5, "kind": "boss"}]
+    out, notes = montage.after_fall(clean, [2020.88], [])
+    assert out[1]["end"] == 2023.38 and out[0]["end"] == 2006.6 and notes
+    assert montage.after_fall(clean, [2020.88], [(2021.0, 2022.0, "morte")])[0][1]["end"] == 2020.5  # proibido no meio
+    assert montage.after_fall(clean, [2040.0], [])[0] == clean  # longe do fim: é outra coisa
+    later = [{"id": "b", "start": 2008.0, "end": 2030.0}]
+    assert montage.after_fall(later, [2020.88], [])[0] == later  # já vai além: nunca corta
+
+
+def test_mede_uma_vez_e_guarda(tmp_path, monkeypatch):
+    (tmp_path / boss.FILE).write_text(json.dumps({"x": 0.34, "y": 0.048, "w": 0.32, "h": 0.011, "medidas": {}}))
+    calls = []
+
+    def measure(video, start, end, box):
+        calls.append((start, end))
+        return series([(10, 0.6), (25, 0.0)])
+
+    monkeypatch.setattr(health, "measure_fill", measure)
+    items = [{"start": 130.0, "end": 140.0}]
+    assert boss.falls("v.mp4", tmp_path, items, [], []) == [110.0]
+    assert boss.falls("v.mp4", tmp_path, items, [], []) == [110.0] and len(calls) == 1
+
+
+def test_ia_procura_poucas_vezes_por_live(tmp_path, monkeypatch):
+    import highlights.ai.hud as hud
+    monkeypatch.setattr(boss.subprocess, "run", lambda *a, **k: None)
+    asked = []
+    monkeypatch.setattr(hud, "locate_boss_bar", lambda frame: (asked.append(frame), (None, "uso"))[1])
+    for _ in range(5):
+        assert boss.falls("v.mp4", tmp_path, [{"start": 1.0, "end": 9.0}], [], []) == []
+    assert len(asked) == boss.TRIES

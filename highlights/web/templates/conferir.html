@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
+{% include "_lote_nav.html" %}
 <div class="mb-3">
   <h4 class="fw-bold mb-1">Confira os trechos</h4>
   <p class="muted mb-0">{% if review.whole %}Vídeo contínuo, sem cortes no meio. Confira onde começa e onde termina.{% else %}{{ review["items"]|length - spares|length }} trechos escolhidos pela IA. Clique para ver. Não gostou de um? Troque por outro ou desligue.{% endif %}</p>

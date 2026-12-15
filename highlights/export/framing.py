@@ -8,12 +8,15 @@ calcula para onde a câmera olha e quanto da cena mostra, andando suave.
 """
 from __future__ import annotations
 
-MAX_ZOOM = 1.2   # mais que isso perde nitidez e corta o que está no alto (barra do boss)
+MAX_ZOOM = 1.6   # só com os dois perto e parados: aí vale perder a barra do boss no alto por um instante
+MOVING_ZOOM = 1.2  # com movimento, mais que isso perde nitidez e corta o que está no alto (barra do boss)
+STILL_MOVE = 0.03  # o jogador andou menos que isso (fração da tela) em volta da foto: está parado
+SMOOTH = 0.5     # segundos de cada lado na média da câmera (com marcas densas, do rastreio)
 PAD_X, PAD_Y = 0.04, 0.08   # folga em volta de quem importa (fração da tela)
 STILL_X, STILL_ZOOM = 0.05, 0.08  # abaixo disso, a câmera não se mexe
 
 
-def _target(mark: dict, width: float) -> tuple[float, float, float] | None:
+def _target(mark: dict, width: float, most: float = MOVING_ZOOM) -> tuple[float, float, float] | None:
     """Centro (x, y) e quanto da largura da tela mostrar, para uma foto. `width`: o recorte de sempre, em fração da
     tela. Mostra entre width / MAX_ZOOM (aproximado) e 1 (a cena inteira)."""
     player, enemy = mark.get("jogador"), mark.get("alvo")
@@ -25,20 +28,31 @@ def _target(mark: dict, width: float) -> tuple[float, float, float] | None:
     need_w, need_h = right - left + 2 * PAD_X, bottom - top + 2 * PAD_Y
     if need_w > width:  # não cabem no recorte: abre até caber (no máximo, a cena inteira)
         return (left + right) / 2, 0.5, min(1.0, need_w)
-    zoom = max(1.0, min(MAX_ZOOM, width / need_w, 1 / need_h))
+    zoom = max(1.0, min(most, width / need_w, 1 / need_h))
     return (left + right) / 2, ((top + bottom) / 2 + 0.5) / 2, width / zoom
 
 
 def path(marks: list[dict], width: float) -> list[tuple[float, float, float, float]] | None:
     """[(segundo, centro x, centro y, largura mostrada)] para o trecho, ou None se a IA viu o jogador em menos da
     metade das fotos (aí fica o enquadramento de sempre). `marks`: [{"t", "jogador", "alvo"}], t do início do trecho."""
-    found = [(m["t"], _target(m, width)) for m in sorted(marks, key=lambda m: m["t"])]
-    if not found or sum(1 for _, aim in found if aim) * 2 < len(found):
+    marks = sorted(marks, key=lambda m: m["t"])
+    gaps = sorted(b["t"] - a["t"] for a, b in zip(marks, marks[1:]))
+    near = max(1, round(SMOOTH / max(0.05, gaps[len(gaps) // 2]))) if gaps else 1  # vizinhos de cada lado
+    center = lambda m: m["jogador"]["x"] + m["jogador"]["w"] / 2 if m.get("jogador") else None
+
+    def most(i: int) -> float:  # perto e parado: pode aproximar mais
+        around = [c for c in map(center, marks[max(0, i - near): i + near + 1]) if c is not None]
+        return MAX_ZOOM if len(around) > 1 and max(around) - min(around) < STILL_MOVE else MOVING_ZOOM
+
+    found = [(m["t"], _target(m, width, most(i)), bool(m.get("incerto"))) for i, m in enumerate(marks)]
+    if not found or sum(1 for _, aim, lost in found if aim or lost) * 2 < len(found):
         return None
-    x, y, shown = next(aim for _, aim in found if aim)
+    x, y, shown = next(aim for _, aim, _ in found if aim)
     keys = []
-    for t, aim in found:
-        if aim:
+    for t, aim, lost in found:
+        if lost:  # o rastreio perdeu o jogador: só aqui a câmera abre a cena inteira
+            shown, y = 1.0, 0.5
+        elif aim:
             if abs(aim[0] - x) > STILL_X * width:
                 x = aim[0]
             if abs(aim[2] - shown) > STILL_ZOOM * shown:
@@ -46,13 +60,16 @@ def path(marks: list[dict], width: float) -> list[tuple[float, float, float, flo
             y = aim[1] if shown < width else 0.5
         keys.append((t, x, y, shown))
     # Abre antes: em cada foto vale a maior abertura dela e das vizinhas, assim o golpe largo já começa enquadrado.
-    opened = [max(k[3] for k in keys[max(0, i - 1): i + 2]) for i in range(len(keys))]
+    opened = [max(k[3] for k in keys[max(0, i - near): i + near + 1]) for i in range(len(keys))]
     keys = [(t, x, y, max(shown, wide)) for (t, x, y, shown), wide in zip(keys, opened)]
     # Média com os vizinhos: a câmera chega ao novo ponto aos poucos, sem tranco.
+    # Com marcas densas, a média olha 0,5 s para a frente também: a câmera chega junto com o golpe, não depois.
     smooth = []
     for i, (t, *_) in enumerate(keys):
-        near = keys[max(0, i - 1): i + 2]
-        smooth.append((t, *(sum(k[j] for k in near) / len(near) for j in (1, 2, 3))))
+        around = keys[max(0, i - near): i + near + 1]
+        smooth.append((t, *(sum(k[j] for k in around) / len(around) for j in (1, 2, 3))))
+    if near > 1:  # para o FFmpeg, um ponto a cada 0,5 s basta (a curva liga os pontos)
+        smooth = smooth[::near] + ([smooth[-1]] if (len(smooth) - 1) % near else [])
     return [(round(t, 2), round(x, 4), round(y, 4), round(w, 4)) for t, x, y, w in smooth]
 
 

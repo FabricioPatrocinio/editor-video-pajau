@@ -35,7 +35,20 @@
             hx-post="{{ action }}" hx-vals='{"n": {{ selected }}, "cor": "{{ name_ }}"}' hx-target="#capas"></button>
     {% endfor %}
   </div>
-  {% if aspect != "9:16" %}
+  <div class="style-row mb-2">
+    <span class="label mb-0 me-1">Imagem</span>
+    <button class="chip" hx-post="{{ action }}" hx-vals='{"n": {{ selected }}, "mover": -1}' hx-target="#capas" title="Mostrar mais da esquerda da cena">◀ Esquerda</button>
+    <button class="chip" hx-post="{{ action }}" hx-vals='{"n": {{ selected }}, "mover": 1}' hx-target="#capas" title="Mostrar mais da direita da cena">Direita ▶</button>
+  </div>
+  {% if aspect == "9:16" %}
+  <div class="style-row mb-3">
+    <span class="label mb-0 me-1">Texto</span>
+    {% for level, label in [("alto", "⬆ Alto"), ("meio", "● Meio"), ("baixo", "⬇ Embaixo")] %}
+    <button class="chip{% if c.level == level %} on{% endif %}" hx-post="{{ action }}"
+            hx-vals='{"n": {{ selected }}, "altura": "{{ level }}"}' hx-target="#capas">{{ label }}</button>
+    {% endfor %}
+  </div>
+  {% else %}
   <div class="style-row mb-3">
     <span class="label mb-0 me-1">Texto</span>
     {% for side, label in [("esquerda", "⬅ Esquerda"), ("baixo", "⬇ Embaixo"), ("direita", "Direita ➡")] %}

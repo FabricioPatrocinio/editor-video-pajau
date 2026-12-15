@@ -480,7 +480,7 @@ def review_page(request: Request, name: str, trecho: int = 0):
     review = load_review(folder)
     from ..pipeline import video_path
     missing = not Path(video_path(folder)).exists()
-    return page(request, "conferir.html", step=2, missing=missing,
+    return page(request, "conferir.html", step=2, missing=missing, batch_nav=_batch_nav(folder),
                 **_review_context(folder, review, trecho if 0 <= trecho < len(review["items"]) else 0))
 
 
@@ -667,6 +667,7 @@ def export_cut(folder: Path, report) -> None:
     """Gera o vídeo de um corte (com o que está ligado na conferência), as capas e o resultado."""
     from ..pipeline import export_plan, make_publication_covers, write_publication
     review = load_review(folder)
+    mark = _cut_mark(review)  # antes de exportar: a exportação pode enfeitar os trechos na memória
     items, aspect = kept_items(review), review.get("aspect", "16:9")
     if not items:
         raise RuntimeError("Todos os trechos estão desligados. Ligue pelo menos um.")
@@ -683,7 +684,7 @@ def export_cut(folder: Path, report) -> None:
     report(0.98, "Finalizando…")
     old = youtube.read_result(folder)  # gerar de novo não esquece que este vídeo já foi para o YouTube e o TikTok
     kept = {k: old[k] for k in ("youtube", "tiktok") if k == "youtube" and youtube.sent(folder) or k == "tiktok" and tiktok.sent(folder)}
-    (folder / "resultado.json").write_text(json.dumps({"video": str(path), "notes": notes, **kept},
+    (folder / "resultado.json").write_text(json.dumps({"video": str(path), "notes": notes, "trechos": mark, **kept},
                                                       ensure_ascii=False), encoding="utf-8")
     log_warnings("gerar vídeo", list(review.get("warnings") or []) + notes, pasta=web_name(folder))
 
@@ -708,6 +709,48 @@ def generate(name: str):
 
 # ---------------- Vários Shorts de uma vez ----------------
 
+def _cut_mark(review: dict) -> str:
+    """Uma marca do que entra no vídeo: muda quando a pessoa mexe nos trechos depois de gerar."""
+    import hashlib
+    shape = {"items": kept_items(review), "aspect": review.get("aspect"), "hook": review.get("hook"), "shorts": review.get("shorts")}
+    return hashlib.sha1(json.dumps(shape, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:12]
+
+
+def _stale(folder: Path) -> bool:
+    """Gerado, mas os trechos mudaram depois (e ainda não foi publicado): precisa gerar de novo."""
+    try:
+        mark = json.loads((folder / "resultado.json").read_text(encoding="utf-8")).get("trechos")
+    except (OSError, ValueError):
+        return False
+    return bool(mark) and mark != _cut_mark(load_review(folder)) and not youtube.sent(folder)
+
+
+def _to_generate(folder: Path) -> bool:
+    return not (folder / "resultado.json").exists() or _stale(folder)
+
+
+def _batch_nav(folder: Path) -> dict | None:
+    """Para um Short feito em lote: o link do lote, a posição dele e o próximo."""
+    try:
+        batch = json.loads((folder / "pedido.json").read_text(encoding="utf-8")).get("lote")
+    except (OSError, ValueError):
+        return None
+    if not batch:
+        return None
+    live = folder.parent.parent
+    try:
+        folders = _batch(live.name, batch)
+    except HTTPException:
+        return None
+    if folder not in folders:
+        return None
+    at = folders.index(folder)
+    following = folders[(at + 1) % len(folders)] if len(folders) > 1 else None
+    link = lambda f: f"/pronto/{quote(web_name(f))}" if (f / "resultado.json").exists() and not _stale(f) else f"/conferir/{quote(web_name(f))}"
+    return {"url": f"/lote/{quote(live.name)}/{batch}", "at": at + 1, "total": len(folders),
+            "next": link(following) if following else ""}
+
+
 def _batch(live_name: str, batch: str) -> list[Path]:
     try:
         live = live_dir(live_name)
@@ -731,11 +774,11 @@ def batch_page(request: Request, live_name: str, batch: str):
         kept = kept_items(review)
         titles = (review.get("publication") or {}).get("titles") or []
         cards.append({"name": web_name(folder), "hook": review.get("hook") or "", "title": titles[0] if titles else "",
-                      "time": time_text(total_seconds(kept)), "ready": (folder / "resultado.json").exists(),
+                      "time": time_text(total_seconds(kept)), "ready": not _to_generate(folder), "stale": _stale(folder),
                       "sent": youtube.sent(folder),
                       "when": _day_hour(youtube.sent(folder)["agendado"]) if (youtube.sent(folder) or {}).get("agendado") else "", "error": (youtube.read_result(folder).get("youtube") or {}).get("erro"),
                       "chapter": (kept[0].get("chapter") if kept else "") or ""})
-    pending = sum(not card["ready"] for card in cards)
+    pending = sum(not card["ready"] for card in cards)  # os que faltam gerar e os que mudaram depois
     return page(request, "lote.html", step=2, cards=cards, live_name=live_name, batch=batch, pending=pending,
                 yt={"account": youtube.account(channel), "options": youtube.options(channel), "release": youtube.RELEASE,
                     "visibility": youtube.VISIBILITY,
@@ -746,7 +789,7 @@ def batch_page(request: Request, live_name: str, batch: str):
 @app.post("/lote/{live_name}/{batch}/gerar")
 def batch_generate(live_name: str, batch: str):
     everyone = _batch(live_name, batch)
-    cuts = [folder for folder in everyone if not (folder / "resultado.json").exists()]
+    cuts = [folder for folder in everyone if _to_generate(folder)]
     alone = youtube.publishes_alone(_cut_channel(everyone[0]))
 
     def work(job: jobs.Job) -> str:
@@ -794,13 +837,14 @@ def done_page(request: Request, name: str):
     return page(request, "pronto.html", step=3, video_url=file_url(folder, result["video"]),
                 video_gone=not Path(result["video"]).exists(),
                 video_name=Path(result["video"]).name, notes=result.get("notes", []), pub=pub, yt=_youtube_context(folder, pub),
-                tt=_tiktok_context(folder, pub),
+                tt=_tiktok_context(folder, pub), batch_nav=_batch_nav(folder),
                 **context)
 
 
 @app.post("/pronto/{name}/capa", response_class=HTMLResponse)
 def cover_action(request: Request, name: str, n: int = Form(1), texto: str | None = Form(None),
                  fonte: str | None = Form(None), cor: str | None = Form(None), lado: str | None = Form(None),
+                 mover: int = Form(0), altura: str | None = Form(None),
                  cena: float | None = Form(None)):
     from ..export.covers import LOCK, select_cover
     folder = folder_of(name)
@@ -810,8 +854,8 @@ def cover_action(request: Request, name: str, n: int = Form(1), texto: str | Non
         if cena is not None:
             from ..pipeline import video_path
             use_scene(covers_dir, n, video_path(folder), cena)
-        if any(v is not None for v in (texto, fonte, cor, lado)):
-            restyle_cover(covers_dir, n, text=texto, font=fonte, color=cor, side=lado)
+        if any(v is not None for v in (texto, fonte, cor, lado, altura)) or mover:
+            restyle_cover(covers_dir, n, text=texto, font=fonte, color=cor, side=lado, level=altura, move=mover)
     return templates.TemplateResponse(request, "_capas.html", _covers_context(folder, n))
 
 
@@ -895,6 +939,7 @@ def live_cover_part(request: Request, slug: str):
 @app.post("/capa-live/{slug}/capa", response_class=HTMLResponse)
 def live_cover_action(request: Request, slug: str, n: int = Form(1), texto: str | None = Form(None),
                       fonte: str | None = Form(None), cor: str | None = Form(None), lado: str | None = Form(None),
+                 mover: int = Form(0), altura: str | None = Form(None),
                       cena: float | None = Form(None)):
     from ..export.covers import LOCK, select_cover
     from ..export.series import video_of
@@ -903,8 +948,9 @@ def live_cover_action(request: Request, slug: str, n: int = Form(1), texto: str 
         select_cover(folder / "capas", n)
         if cena is not None:
             use_scene(folder / "capas", n, video_of(folder), cena)
-        if any(v is not None for v in (texto, fonte, cor, lado)):
-            covers = restyle_cover(folder / "capas", n, text=texto, font=fonte, color=cor, side=lado)
+        if any(v is not None for v in (texto, fonte, cor, lado, altura)) or mover:
+            covers = restyle_cover(folder / "capas", n, text=texto, font=fonte, color=cor, side=lado, level=altura,
+                                   move=mover)
             if fonte or cor:  # vira o estilo da série: as próximas partes já saem assim
                 from ..export.series import remember_style
                 game = (load_covers(folder / "capas").get("serie") or {}).get("jogo", "")
@@ -950,6 +996,8 @@ def _youtube_context(folder: Path, pub: dict) -> dict:
     error = _NOTICE.pop(web_name(folder), "") or draft.get("erro", "")
     free, short, suggested = "", load_review(folder).get("aspect") == "9:16", []
     if youtube.account(key):
+        from ..realtime import warning
+        error = error or warning()
         try:
             free = _day_hour(youtube.next_free(key, short))
         except RuntimeError as full:
@@ -971,8 +1019,9 @@ def _tiktok_context(folder: Path, pub: dict) -> dict:
 
 def _day_hour(iso: str) -> str:
     from datetime import datetime
+    from ..realtime import real_now
     when = datetime.fromisoformat(iso)
-    days = (when.date() - datetime.now().date()).days
+    days = (when.date() - real_now().date()).days
     return f"{'hoje' if days == 0 else 'amanhã' if days == 1 else when.strftime('%d/%m')} às {when:%H:%M}"
 
 
@@ -1308,7 +1357,8 @@ def youtube_publish(name: str, titulo: str = Form(""), descricao: str | None = F
             moment_ = datetime.fromisoformat(agendar).astimezone()
         except ValueError:
             moment_ = None
-        if not moment_ or moment_ <= datetime.now().astimezone():
+        from ..realtime import real_now
+        if not moment_ or moment_ <= real_now():  # a hora da internet: o relógio do PC pode estar errado
             _NOTICE[web_name(folder)] = "Escolha um dia e uma hora que ainda vão chegar."
             return RedirectResponse(_done_url(name), status_code=303)
         visibilidade, publish_at = "publico", moment_.isoformat()
@@ -1332,7 +1382,7 @@ def youtube_publish(name: str, titulo: str = Form(""), descricao: str | None = F
 def batch_publish(live_name: str, batch: str, lancamento: str = Form("primeiro")):
     everyone = _batch(live_name, batch)
     youtube.set_options(_cut_channel(everyone[0]), lancamento=lancamento)
-    ready = [folder for folder in everyone if (folder / "resultado.json").exists() and not youtube.sent(folder)]
+    ready = [folder for folder in everyone if not _to_generate(folder) and not youtube.sent(folder)]
 
     def work(job: jobs.Job) -> str:
         for number, folder in enumerate(ready):

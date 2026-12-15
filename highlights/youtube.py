@@ -18,6 +18,8 @@ from pathlib import Path
 
 import httpx
 
+from .realtime import real_now
+
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 API = "https://www.googleapis.com/youtube/v3"
@@ -349,7 +351,7 @@ def _channel_videos(channel: str, client: httpx.Client | None = None) -> list[di
 
 def channel_stats(channel: str, client: httpx.Client | None = None) -> list[dict]:
     """Os vídeos públicos do canal com views, likes, comentários, views por dia e a hora em que saíram."""
-    now, found = datetime.now().astimezone(), []
+    now, found = real_now(), []
     for item in _channel_videos(channel, client):
         if (item.get("status") or {}).get("privacyStatus", "public") != "public":
             continue
@@ -371,7 +373,7 @@ _AGENDA: dict[str, tuple[float, list]] = {}
 
 def agenda_from(items: list[dict], now: datetime | None = None) -> list[tuple[datetime, bool]]:
     """Quando cada vídeo do canal foi (ou vai) ao ar e se é Short. Privado sem data e não listado não ocupam o feed."""
-    now, found = now or datetime.now().astimezone(), []
+    now, found = now or real_now(), []
     for item in items:
         status = item.get("status") or {}
         if status.get("publishAt") and _when(status["publishAt"]) > now:
@@ -425,7 +427,7 @@ def _clash(slot: datetime, short: bool, busy: list) -> tuple[datetime, bool | No
 def next_free(channel: str, short: bool = False, now: datetime | None = None,
               wait: timedelta = timedelta(minutes=20)) -> str:
     """O próximo horário do canal com espaço para mais um vídeo deste formato."""
-    now, busy = now or datetime.now().astimezone(), _busy(channel)
+    now, busy = now or real_now(), _busy(channel)
     for day in range(90):
         date = (now + timedelta(days=day)).date()
         for hour in options(channel)["horarios"]:
@@ -437,7 +439,7 @@ def next_free(channel: str, short: bool = False, now: datetime | None = None,
 
 def best_moment(channel: str, short: bool, wait: timedelta, now: datetime | None = None) -> tuple[str, str]:
     """Para "público assim que o HD ficar pronto": já, se o canal tem espaço; senão o próximo horário livre, e o porquê."""
-    now = now or datetime.now().astimezone()
+    now = now or real_now()
     soon, busy = now + wait, _busy(channel)
     clash = _clash(soon, short, busy)
     if not clash:
@@ -511,7 +513,7 @@ def _book(channel: str, when: str, short: bool | None = None, keep: bool = True)
         data = _load()
         found = data["contas"].get(options(channel)["conta"])
         if found:
-            old = (datetime.now().astimezone() - timedelta(days=2)).isoformat()
+            old = (real_now() - timedelta(days=2)).isoformat()
             found["agenda"] = [t for t in found.get("agenda", []) if t != entry and t[:10] >= old[:10]] + [entry] * keep
             _save(data)
         _AGENDA.pop(channel, None)
@@ -532,9 +534,9 @@ def publish(folder: Path, channel: str, title: str, description: str, vertical: 
             visibility, publish_at = "publico", next_free(channel, vertical, wait=wait)
         elif hd:
             publish_at, why = best_moment(channel, vertical, wait) if pace else \
-                ((datetime.now().astimezone() + wait).isoformat(timespec="seconds"), "")
+                ((real_now() + wait).isoformat(timespec="seconds"), "")
             hd = not why
-        when = publish_at or datetime.now().astimezone().isoformat(timespec="seconds")
+        when = publish_at or real_now().isoformat(timespec="seconds")
         if visibility in ("publico", "ja"):
             _book(channel, when, vertical)
         record(folder, titulo=title, descricao=description)  # se falhar, o que a pessoa escreveu continua na tela

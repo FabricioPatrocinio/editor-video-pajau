@@ -63,6 +63,83 @@ def open_strong(clean: list[dict], spare: list[dict], verdict: dict, ranges: lis
     return [opening] + rest, spare, f"Abertura: entrou o momento de {_time(at)}{why}."
 
 
+def preview(clean: list[dict], hits: list[dict], ranges: list[tuple]) -> tuple[list[dict], str]:
+    """Short de luta: abre com 1,5 a 3 s do golpe mais forte, cortado logo antes do impacto, e então um corte seco para
+    o começo da luta. Não entra se a abertura já é uma amostra ou se esse golpe já aparece nos 3 primeiros segundos.
+    `hits`: [{"em", "forca"}] do fiscal; só golpes bonitos (forca 2 ou 3) dentro do que está no vídeo."""
+    if not clean or clean[0].get("kind") == "amostra":
+        return clean, ""
+    found = [(hit, item) for hit in hits if hit.get("forca", 0) >= 2
+             for item in clean if not item.get("cinematic") and item["start"] + 1.5 < hit["em"] <= item["end"]]
+    if not found:
+        return clean, ""
+    hit, item = max(found, key=lambda pair: (pair[0]["forca"], pair[0]["em"]))  # empate: o mais tarde, o golpe final
+    shown = _length(clean[:clean.index(item)]) + hit["em"] - item["start"]
+    if shown <= SHORT_TEASER:
+        return clean, ""
+    end = round(hit["em"] - 0.15, 2)
+    start = round(max(item["start"], end - 2.5), 2)
+    if end - start < 1.5 or not _free(start, end, ranges):
+        return clean, ""
+    teaser = {**item, "start": start, "end": end, "chapter": clean[0].get("chapter", ""), "transition": "corte",
+              "kind": "amostra", "effect": "", "impact": 0, "reason": "Prévia do golpe mais forte, até logo antes do impacto."}
+    return [teaser, {**clean[0], "transition": "corte"}] + clean[1:], \
+        f"Abertura: prévia do golpe de {_time(hit['em'])}, e então a luta desde o começo."
+
+
+SPEECH_REACH = 1.5  # quanto o começo ou o fim anda para não cortar uma frase no meio
+
+
+def whole_speech(clean: list[dict], spans: list[tuple[float, float]], ranges: list[tuple]) -> list[dict]:
+    """#47: começo e fim de cada trecho fora do meio de uma frase (frases da transcrição, em segundos da live).
+    Prefere incluir a frase inteira; se ela passa do alcance, sai dela. Só anda até 1,5 s, nunca para dentro de algo
+    proibido ou de outro trecho, e a prévia (que acaba de propósito antes do golpe) fica como está."""
+    out = list(clean)
+    for index, item in enumerate(out):
+        if item.get("kind") == "amostra":
+            continue
+        others = [o for o in out if o is not item and o.get("kind") != "amostra"]
+        start, end = item["start"], item["end"]
+        inside = lambda x: next(((a, b) for a, b in spans if a + 0.1 < x < b - 0.1), None)
+        found = inside(start)
+        if found:
+            a, b = found
+            if start - a <= SPEECH_REACH and _free(a - 0.15, start, ranges, others):
+                start = round(max(0.0, a - 0.15), 2)
+            elif b - start <= SPEECH_REACH and end - (b + 0.05) >= MIN_PIECE:
+                start = round(b + 0.05, 2)
+        found = inside(end)
+        if found:
+            a, b = found
+            if b - end <= SPEECH_REACH and _free(end, b + 0.2, ranges, others):
+                end = round(b + 0.2, 2)
+            elif end - a <= SPEECH_REACH and (a - 0.1) - start >= MIN_PIECE:
+                end = round(a - 0.1, 2)
+        if (start, end) != (item["start"], item["end"]):
+            out[index] = {**item, "start": start, "end": end}
+    return out
+
+
+FALL_AFTER = 2.5  # depois do golpe final do boss: o resultado na tela
+
+
+def after_fall(clean: list[dict], falls: list[float], ranges: list[tuple]) -> tuple[list[dict], list[str]]:
+    """#48: o trecho que chega perto do golpe final de um boss (até 6 s antes) não acaba antes dele: vai até 2,5 s
+    depois. Só cresce, nunca corta; e só se o pedaço a mais está livre (nada proibido, nenhum outro trecho)."""
+    clean, notes = list(clean), []
+    for fall in falls:
+        for index, item in enumerate(clean):
+            if item.get("cinematic") or item.get("kind") == "amostra" or not fall - 6 <= item["end"] < fall + FALL_AFTER \
+                    or item["start"] >= fall:
+                continue
+            others = [o for o in clean if o is not item and o.get("kind") != "amostra"]
+            end = round(fall + FALL_AFTER, 2)
+            if _free(item["end"], end, ranges, others):
+                clean[index] = {**item, "end": end}
+                notes.append(f"Final: vai até o golpe final do boss em {_time(fall)}, medido na barra de vida dele.")
+    return clean, notes
+
+
 def close_strong(clean: list[dict], spare: list[dict], verdict: dict, ranges: list[tuple], limits: dict[str, float],
                  aspect: str, target: float, keep_order: bool) -> tuple[list[dict], list[dict], str]:
     """verdict = {"forte", "trecho", "fim", "motivo"}. `limits`: até onde vai cada candidato na gravação."""

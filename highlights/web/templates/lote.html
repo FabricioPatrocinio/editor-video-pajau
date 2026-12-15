@@ -3,7 +3,7 @@
 <div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-3">
   <div>
     <h4 class="fw-bold mb-1">Seus {{ cards|length }} Shorts</h4>
-    <p class="muted mb-0">Cada momento virou um Short. Confira um por um ou gere todos de uma vez.</p>
+    <p class="muted mb-0">Cada momento virou um Short. Confira um por um (o que você muda fica salvo), depois gere e publique todos de uma vez.</p>
   </div>
   {% if pending %}
   <form method="post" action="/lote/{{ quote(live_name) }}/{{ batch }}/gerar">
@@ -22,7 +22,7 @@
   <div class="col-sm-6 col-lg-4">
     <div class="pj-card short-card h-100">
       <img src="/conferir/{{ quote(card.name) }}/miniatura/0.jpg" alt="" loading="lazy">
-      <div class="label mt-3 mb-1">Short {{ loop.index }} · {{ card.time }}</div>
+      <div class="label mt-3 mb-1">Short {{ loop.index }} · {{ card.time }} · {% if card.sent %}✅ publicado{% elif card.stale %}✏️ mudou, gerar de novo{% elif card.ready %}🎬 pronto{% else %}👀 a conferir{% endif %}</div>
       <div class="hook">{{ card.hook or card.chapter or "Sem gancho" }}</div>
       {% if card.title %}<small class="muted d-block mt-1">{{ card.title }}</small>{% endif %}
       {% if card.sent %}<small class="d-block mt-2">{{ "🗓️ " ~ card.when if card.when else "✅ No YouTube" }} · <a class="link" href="{{ card.sent.url }}" target="_blank" rel="noopener">ver ↗</a></small>
