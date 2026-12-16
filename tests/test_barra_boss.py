@@ -37,7 +37,7 @@ def test_corte_vai_ate_o_golpe_final():
 
 
 def test_mede_uma_vez_e_guarda(tmp_path, monkeypatch):
-    (tmp_path / boss.FILE).write_text(json.dumps({"x": 0.34, "y": 0.048, "w": 0.32, "h": 0.011, "medidas": {}}))
+    (tmp_path / boss.FILE).write_text(json.dumps({"x": 0.34, "y": 0.048, "w": 0.32, "h": 0.011, "v": boss.VERSION, "medidas": {}}))
     calls = []
 
     def measure(video, start, end, box):
@@ -58,3 +58,20 @@ def test_ia_procura_poucas_vezes_por_live(tmp_path, monkeypatch):
     for _ in range(5):
         assert boss.falls("v.mp4", tmp_path, [{"start": 1.0, "end": 9.0}], [], []) == []
     assert len(asked) == boss.TRIES
+
+
+def test_menu_da_cor_da_barra_nao_e_queda():
+    """16/12: a barra fina (postura) e o menu do mapa viraram "boss caiu" em cenas sem boss nenhum."""
+    assert boss.fall(series([(15, 0.0), (3, 0.5), (25, 0.0)]), []) is None
+    # E depois do falso, a queda de verdade ainda é achada.
+    assert boss.fall(series([(15, 0.0), (3, 0.5), (20, 0.0), (20, 0.6), (20, 0.0)]), []) == 158.0
+
+
+def test_fica_com_a_barra_mais_grossa(tmp_path, monkeypatch):
+    thin = {"x": 0.34, "y": 0.065, "w": 0.16, "h": 0.008}
+    thick = {"x": 0.34, "y": 0.047, "w": 0.16, "h": 0.0124}
+    monkeypatch.setattr(health, "stripes", lambda *a: [thin, thick])
+    (tmp_path / boss.FILE).write_text(json.dumps({**thin, "medidas": {"1.0-2.0": 336.5}}))  # guardada pela versão anterior
+    assert boss.find_box("v.mp4", tmp_path, [{"start": 10.0, "end": 50.0}], []) == thick
+    saved = json.loads((tmp_path / boss.FILE).read_text())
+    assert saved["h"] == thick["h"] and saved["medidas"] == {}  # as medições da barra errada não valem

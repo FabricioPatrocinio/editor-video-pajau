@@ -675,9 +675,11 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
         plan.publication["hook"] = ""
     elif sheet and sheet["gancho_texto"]:
         plan.publication["hook"] = sheet["gancho_texto"]
+    from .export.quality import source_label
+    label = source_label(video_path(output))
+    plan.publication = no_false_quality(plan.publication, label)
     if quality and aspect != "9:16":
-        from .export.quality import source_label
-        plan.publication = quality_tag(plan.publication, source_label(video_path(output)))
+        plan.publication = quality_tag(plan.publication, label)
     write_publication(output, plan.publication, [asdict(item) for item in plan.items], aspect)
     log_run(output, candidates, plan, briefing, avoid, target_duration, time.monotonic() - started)
     (output / "ia-plan.json").write_text(json.dumps({
@@ -809,6 +811,15 @@ def quality_tag(publication: dict, label: str) -> dict:
         pub["description"] = f"{pub.get('description', '').rstrip()}\n\n🎮 Gameplay em {label}.".lstrip()
     pub["hashtags"] = list(pub.get("hashtags", [])) + [t for t in ("#1440p", "#60fps") if t not in pub.get("hashtags", [])]
     return pub
+
+
+def no_false_quality(publication: dict, label: str) -> dict:
+    """A IA copia "1440p 60FPS" dos títulos antigos do canal. Se a gravação não é assim (`label` vazio), sai."""
+    if label or not publication:
+        return publication
+    clean = lambda text: re.sub(r"[\s|·–—-]*\b1440p\b(\s*60\s*fps\b)?", "", text, flags=re.I).strip()
+    return {**publication, "titles": [clean(t) for t in publication.get("titles", [])],
+            "hashtags": [t for t in publication.get("hashtags", []) if t.lower() != "#1440p"]}
 
 
 def publication_text(publication: dict, items: list[dict], aspect: str) -> str:

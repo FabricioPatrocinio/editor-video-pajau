@@ -296,3 +296,23 @@ def test_video_escolhido_aparece_com_imagem_e_sem_caminho(tmp_path, monkeypatch)
     assert "Não consegui abrir" in client.post("/video-escolhido", data={"caminho": str(tmp_path / "nada.mp4")}).text
     monkeypatch.setattr("highlights.analysis.camera.cameras_for", lambda path: [{}, {}])
     assert client.post("/procurar-camera", data={"caminho": str(video)}).json() == {"cameras": 2}
+
+
+def test_nome_da_live_com_dois_tracos(project, monkeypatch, capsys):
+    """#51: o arquivo da Twitch virou uma pasta com "--" no nome, e a tela não achava o corte."""
+    import shutil
+    live = project.parent / "2960376129-0c29-4b33--5de41c2644"
+    shutil.copytree(project, live)
+    shutil.copytree(project, live / "cortes" / "02")
+    client = TestClient(web.app)
+    for folder in (live, live / "cortes" / "02"):
+        assert logic.project_dir(web.web_name(folder)) == folder.resolve()
+        assert client.get(f"/conferir/{web.web_name(folder)}").status_code == 200
+    digits = project.parent / "live--1234567890"  # o código do fim também pode sair só com números
+    shutil.copytree(project, digits)
+    assert logic.project_dir(digits.name) == digits.resolve()
+    # Quando não acha mesmo: a tela explica, e o erro aparece no terminal e no registro.
+    from highlights import log
+    answer = client.get("/conferir/nao-existe--02", headers={"accept": "text/html"})
+    assert answer.status_code == 404 and "Voltar ao início" in answer.text
+    assert "Análise não encontrada" in capsys.readouterr().out and "nao-existe--02" in log.read()[0]["onde"]

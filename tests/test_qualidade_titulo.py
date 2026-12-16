@@ -25,3 +25,11 @@ def test_so_gravacao_de_verdade_em_1440p_60(tmp_path):
     assert source_label(video("b.mp4", "1920x1080", 60)) == ""
     assert source_label(video("c.mp4", "2560x1440", 30)) == ""
     assert source_label(tmp_path / "nao-existe.mp4") == ""
+
+
+def test_gravacao_menor_perde_a_etiqueta_copiada():
+    """16/12: vídeo 1080p da Twitch saiu com "1440p 60FPS", copiado dos títulos antigos do canal."""
+    from highlights.pipeline import no_false_quality
+    pub = {"titles": ["Benkei caiu na 4ª tentativa 1440p 60FPS", "Benkei | 1440p", "Benkei em chamas"], "hashtags": ["#Benkei", "#1440p"]}
+    assert no_false_quality(pub, "") == {"titles": ["Benkei caiu na 4ª tentativa", "Benkei", "Benkei em chamas"], "hashtags": ["#Benkei"]}
+    assert no_false_quality(pub, "1440p 60FPS") == pub

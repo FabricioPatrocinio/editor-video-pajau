@@ -42,6 +42,8 @@ def problem(where: str, error: BaseException | str, level: str = "erro", **info)
                 path.replace(FOLDER / "erros-antigo.jsonl")
             with path.open("a", encoding="utf-8") as file:
                 file.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        if level == "erro":  # a janela do terminal também conta: sem isso, o erro parece não ter existido
+            print(f"[erro] {where}: {entry['mensagem']} (detalhe em data/logs/erros.jsonl)", flush=True)
     except Exception:
         pass
 
