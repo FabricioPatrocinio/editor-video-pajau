@@ -105,12 +105,12 @@ def live_dir(name: str) -> Path:
 
 def project_dir(name: str) -> Path:
     """Pasta de uma análise (corte), sem deixar sair de output/."""
-    live, _, cut = name.partition("--")
-    folder = live_dir(live)
-    if cut:
-        folder = (folder / "cortes" / cut).resolve()
-        if folder.parent.parent != live_dir(live) or not cut.isdigit():
-            raise FileNotFoundError(name)
+    # O corte é o número depois do último "--": o nome da live também pode ter "--" (vídeo baixado da Twitch, #51).
+    live, _, cut = name.rpartition("--")
+    if live and cut.isdigit() and (OUTPUT_DIR / live / "project.json").exists():
+        folder = live_dir(live) / "cortes" / cut
+    else:
+        folder = live_dir(name)
     if not (folder / "ia-plan.json").exists():
         raise FileNotFoundError(name)
     return folder

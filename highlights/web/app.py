@@ -44,6 +44,21 @@ async def _crash(request: Request, error: Exception):
     """Erro inesperado numa tela: fica no registro (data/logs/erros.jsonl) e a pessoa vê uma mensagem curta."""
     problem(f"tela {request.method} {request.url.path}", error)
     return PlainTextResponse("Algo deu errado nesta tela. O detalhe ficou anotado em data/logs/erros.jsonl.", status_code=500)
+
+
+@app.exception_handler(HTTPException)
+async def _refused(request: Request, error: HTTPException):
+    """Pedido recusado (análise não encontrada, opção inválida): também fica no registro, e a tela explica em vez de
+    mostrar JSON. Arquivo solto que falta (miniatura) não tem mensagem própria e não é anotado."""
+    if error.detail != "Not Found":
+        problem(f"tela {request.method} {request.url.path}", str(error.detail), codigo=error.status_code)
+    if request.method == "GET" and "text/html" in request.headers.get("accept", ""):
+        return HTMLResponse(f"<!doctype html><meta charset='utf-8'><title>Pajau</title><body style='font-family:sans-serif;"
+                            f"padding:3rem'><h3>⚠️ {html.escape(str(error.detail))}</h3><p>O erro ficou anotado em "
+                            f"data/logs/erros.jsonl.</p><a href='/'>← Voltar ao início</a>", status_code=error.status_code)
+    return JSONResponse({"detail": error.detail}, status_code=error.status_code, headers=error.headers)
+
+
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 app.mount("/fonts", StaticFiles(directory=HERE.parent / "assets" / "fonts"), name="fonts")
 templates = Jinja2Templates(directory=HERE / "templates")
