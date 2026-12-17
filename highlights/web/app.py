@@ -1028,6 +1028,7 @@ def _covers_context(folder: Path, selected: int | None = None, link=None, action
 
 @app.get("/pronto/{name}", response_class=HTMLResponse)
 def done_page(request: Request, name: str):
+    from .. import music
     folder = folder_of(name)
     review = load_review(folder)
     result = json.loads((folder / "resultado.json").read_text(encoding="utf-8"))
@@ -1037,7 +1038,8 @@ def done_page(request: Request, name: str):
     return page(request, "pronto.html", step=3, video_url=file_url(folder, result["video"]),
                 video_gone=not Path(result["video"]).exists(),
                 video_name=Path(result["video"]).name, notes=result.get("notes", []), pub=pub, yt=_youtube_context(folder, pub),
-                tt=_tiktok_context(folder, pub), link=_link_status(folder), batch_nav=_batch_nav(folder),
+                tt=_tiktok_context(folder, pub), link=_link_status(folder),
+                song=music.suggest(review, items), batch_nav=_batch_nav(folder),
                 **context)
 
 

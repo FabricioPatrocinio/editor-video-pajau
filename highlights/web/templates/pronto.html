@@ -32,6 +32,18 @@
     {% include "_youtube.html" %}
     {% if link %}{% set back = "pronto" %}{% include "_ligar.html" %}{% endif %}
     {% if aspect == '9:16' %}{% include "_tiktok.html" %}{% endif %}
+    {% if song %}
+    <div class="pj-card mt-4" id="musica">
+      <div class="label">🎶 Música que encaixa neste Short</div>
+      <div>Uma música de <b>{{ song.bpm }} BPM</b> (ou {{ song.bpm // 2 if song.bpm > 110 else song.bpm * 2 }}): {{ song.na_batida }} dos {{ song.total }} cortes e golpes caem na batida. Clima: {{ song.clima }}.</div>
+      <ol class="small mt-2 mb-2">
+        <li>No TikTok, toque em <b>Sons</b> e busque {% for b in song.buscar %}<b>{{ b }}</b>{{ ", " if not loop.last else "" }}{% endfor %}. O TikTok mostra o BPM em alguns sons; os em alta aparecem primeiro.</li>
+        <li>Ajuste o começo para a primeira batida forte cair em <b>{{ ("%.1f"|format(song.inicio)).replace(".", ",") }} s</b> do vídeo{% if song.drop is not none %}, e o refrão (o "drop") perto de <b>{{ ("%.1f"|format(song.drop)).replace(".", ",") }} s</b>, o golpe mais forte{% endif %}.</li>
+        <li>Em <b>Volume</b>, deixe o som original em uns 30%: os golpes continuam aparecendo.</li>
+      </ol>
+      <small class="muted">O TikTok não deixa programas escolherem a música: a biblioteca dele só abre no app. O Pajau mede o ritmo do vídeo para você achar a que encaixa.</small>
+    </div>
+    {% endif %}
     {% for note in notes %}<p class="small muted mt-2 mb-0">ℹ️ {{ note }}</p>{% endfor %}
   </div>
   <div class="col-lg-6"><div id="capas">{% include "_capas.html" %}</div></div>

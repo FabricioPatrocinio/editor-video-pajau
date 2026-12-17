@@ -57,6 +57,8 @@ O FFmpeg corta e monta tudo em **1440p a 60 fps** (Short em 1440×2560). No Shor
 - **TikTok:** o Short chega como rascunho na caixa de entrada do app.
 
 ### 8. Aprender
+**Música no Short:** na tela Pronto, o Pajau mede em que segundos o Short corta e os golpes acertam, e diz qual BPM faz a batida cair neles, onde a música deve começar e onde fica o golpe mais forte (o lugar do refrão). A música em si você escolhe no app do TikTok, porque a biblioteca dele não abre para programas.
+
 **Várias lives num vídeo:** em "🎬 Juntar várias lives", na tela inicial, marque as lives do mesmo jogo. O Pajau usa o índice que já tem de cada uma (só uma chamada de texto, barata), junta as lutas por boss e marca a melhor vitória de cada: menos golpes sofridos pela barra de vida, depois a mais curta. Você corrige nomes e tentativas antes de montar, e em Conferir troca a luta de um boss pelas outras vitórias. Cada boss vira um capítulo. "Sem tomar dano" só se for verdade em todas as lutas.
 
 **Canais que inspiram:** ao editar o canal, escreva até 5 @ de canais do nicho. Uma vez por dia, ao fazer um vídeo, o Pajau lê o que é público deles e acha os vídeos que saíram da curva (3 vezes a mediana do próprio canal ou mais). A IA recebe a ideia com a ordem de nunca copiar título, capa ou marca, e título quase igual ao de outro canal é barrado. As views dos Shorts deles só vêm com o YouTube conectado.

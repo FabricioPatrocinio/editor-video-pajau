@@ -176,7 +176,7 @@ def check(lives: list[Path], seconds: float) -> list[str]:
             rate.append(video.stat().st_size / float(project["duration"]))
     if rate and seconds:
         size = seconds * sum(rate) / len(rate) / 1024 ** 3
-        notes.append(f"💾 O vídeo deve ocupar perto de {size:.1f} GB.")
+        notes.append(f"💾 O vídeo deve ocupar perto de {max(size, 0.1):.1f} GB.".replace(".", ",", 1).replace("GB,", "GB."))
     return notes
 
 
