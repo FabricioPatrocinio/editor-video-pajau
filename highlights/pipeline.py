@@ -826,6 +826,7 @@ def export_plan(output: Path, items: list[PlanItem] | list[dict], aspect: str, s
         from .export.cards import chapter_cards
         rows = chapter_cards(rows)
     cuts = [Cut(start=float(row["start"]), end=float(row["end"]), score=float(row.get("confidence", 1.0))) for row in rows]
+    sources = [row.get("source") or project["video_path"] for row in rows]
 
     stamp = datetime.now().strftime("%H%M%S")
     if aspect == "9:16" and shorts is None:
@@ -834,9 +835,21 @@ def export_plan(output: Path, items: list[PlanItem] | list[dict], aspect: str, s
     focuses = [float(row.get("focus", 0.5)) for row in rows]
     clips_dir = output / f"clips-{stamp}"
     transitions = [row.get("transition", "corte") for row in rows]
-    clips = export_cuts(project["video_path"], cuts, clips_dir, aspect, "precise",
-                        focuses=focuses, shorts=shorts, notes=notes, progress=progress, hook=hook, fade_out=fade_out,
-                        looks=rows, draft=recompresses(transitions))
+    clips: list[Path] = []
+    runs = [(0, len(rows))] if len(set(sources)) == 1 else \
+        [(a, next((b for b in range(a + 1, len(rows)) if sources[b] != sources[a]), len(rows)))
+         for a in range(len(rows)) if a == 0 or sources[a] != sources[a - 1]]
+    fps = ""
+    if len(runs) > 1:  # gravações diferentes precisam do mesmo fps para as transições emendarem
+        from .export.effects import source_info
+        rate = lambda text: float(text.partition("/")[0]) / float(text.partition("/")[2] or 1)  # "60000/1001" → 59.94
+        rates = [rate(source_info(s)[0]) for s in dict.fromkeys(sources)]
+        fps = "60" if max(rates) > 45 else "30"
+    for number, (a, b) in enumerate(runs):  # várias lives (#57): cada sequência de trechos corta da sua gravação
+        clips += export_cuts(sources[a], cuts[a:b], clips_dir / f"{number:02d}" if len(runs) > 1 else clips_dir, aspect,
+                             "precise", focuses=focuses[a:b], shorts=shorts, notes=notes, progress=progress,
+                             hook=hook if a == 0 else "", fade_out=fade_out if b == len(rows) else 0.0, looks=rows[a:b],
+                             draft=recompresses(transitions), fps=fps)
     final = join_with_transitions(clips, transitions, output / f"video-final-{stamp}.mp4")
     # Os cortes soltos só servem para montar o vídeo final: apagar economiza o mesmo tanto de disco que o vídeo.
     shutil.rmtree(clips_dir, ignore_errors=True)
@@ -969,6 +982,9 @@ def make_publication_covers(output: Path, publication: dict, items: list[dict], 
     from .export.covers import make_covers, scene_candidates
     notes = notes if notes is not None else []
     video, folder = video_path(output), output / "capas"
+    if any(i.get("source") for i in items):  # várias lives (#57): as capas saem da última luta, a do boss final
+        video = items[-1].get("source") or video
+        items = [i for i in items if (i.get("source") or video) == video]
     ideas = (publication or {}).get("covers") or []
     if env_flag("PAJAU_CAPA_IA", True):
         try:

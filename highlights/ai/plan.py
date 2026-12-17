@@ -55,6 +55,7 @@ class PlanItem:
     effect: str = ""
     focus: float = 0.5  # onde está a ação na largura da tela (0 = esquerda, 1 = direita), para o Short
     steps: list = field(default_factory=list)  # modo tutorial: [{"em", "texto", "efeito"}] (export/tutorial.py)
+    source: str = ""  # vídeo com várias lives (#57): a gravação deste trecho; vazio = a do projeto
 
 
 @dataclass

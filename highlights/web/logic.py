@@ -179,6 +179,11 @@ def previous_lives(limit: int = 6) -> list[dict]:
     return sorted(lives, key=lambda l: l["sort"], reverse=True)[:limit]
 
 
+def item_video(folder: Path, item: dict) -> str:
+    """A gravação de um trecho: a dele (vídeo com várias lives, #57) ou a do projeto."""
+    return item.get("source") or video_path(folder)
+
+
 def _plan_item(raw: dict) -> dict:
     names = {f.name for f in fields(PlanItem)}
     return asdict(PlanItem(**{k: v for k, v in raw.items() if k in names}))

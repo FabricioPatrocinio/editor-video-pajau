@@ -106,7 +106,8 @@ def home(request: Request, live: str = "", repetir: int = 0):
                       "has_map": (folder / "mapa.json").exists()}
         except (FileNotFoundError, OSError, ValueError, KeyError):
             chosen = None
-    return page(request, "pedido.html", step=1, lives=previous_lives(), chosen=chosen,
+    mapped = [l for l in previous_lives(50) if l["has_map"] and l["video_ok"] and not l["name"].startswith("varias-lives-")]
+    return page(request, "pedido.html", step=1, lives=previous_lives(), chosen=chosen, mapped=mapped,
                 past=past_requests(logic.OUTPUT_DIR), repeat=bool(repetir), style=load_style()["estilo"],
                 short=load_settings(), DURATION=DURATION, CORNERS=CORNERS, **_channel_context(last_used()))
 
@@ -537,6 +538,110 @@ def _make_cut(live: Path, candidates: list, brief: str, avoid: str, target: floa
     return folder
 
 
+# ---------------- Várias lives (#57) ----------------
+
+def _same_site(request: Request) -> None:
+    same_site(request)  # a de verdade fica mais abaixo, com o YouTube
+
+
+@app.post("/juntar", dependencies=[Depends(_same_site)])
+async def join_lives(request: Request):
+    from .. import compilation
+    form = await request.form()
+    lives = [live_dir(name) for name in form.getlist("live")]
+    if len(lives) < 2:
+        raise HTTPException(400, "Marque pelo menos 2 lives.")
+    lives.sort(key=lambda l: l.name)  # a ordem das gravações é a do jogo
+    game, channel = str(form.get("jogo") or "").strip(), str(form.get("canal") or "")
+
+    def work(job: jobs.Job) -> str:
+        folder = compilation.prepare(lives, game, logic.OUTPUT_DIR, job.report)
+        data = json.loads((folder / compilation.GROUPS).read_text(encoding="utf-8"))
+        (folder / compilation.GROUPS).write_text(json.dumps({**data, "canal": channel}, ensure_ascii=False, indent=1),
+                                                 encoding="utf-8")
+        return f"/juntar/{quote(folder.name)}"
+    return RedirectResponse(f"/progresso/{jobs.start('Juntando as lives', jobs.ANALYSIS_STEPS, work)}", status_code=303)
+
+
+def _joined(name: str) -> tuple[Path, dict, dict[str, Path]]:
+    from .. import compilation
+    folder = live_dir(name)
+    try:
+        data = json.loads((folder / compilation.GROUPS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise HTTPException(404, "Não achei essas lives juntas.")
+    return folder, data, {n: live_dir(n) for n in data["lives"] if (logic.OUTPUT_DIR / n / "project.json").exists()}
+
+
+@app.get("/juntar/{name}", response_class=HTMLResponse)
+def joined_page(request: Request, name: str):
+    from .. import compilation
+    folder, data, lives = _joined(name)
+    chosen, _ = compilation.items(data, lives)
+    seconds = sum(i["end"] - i["start"] for i in chosen)
+    when = {n: n[:10] if n[:4].isdigit() else n[:24] for n in data["lives"]}
+    return page(request, "juntar.html", step=1, name=folder.name, data=data, when=when, total=time_text(seconds),
+                notes=compilation.check(list(lives.values()), seconds))
+
+
+@app.post("/juntar/{name}", dependencies=[Depends(_same_site)])
+async def joined_build(request: Request, name: str):
+    """Grava os nomes e as tentativas escolhidas e monta o vídeo para conferir."""
+    from .. import compilation, language
+    folder, data, lives = _joined(name)
+    form = await request.form()
+    merged: dict[str, dict] = {}
+    for number, boss in enumerate(data["bosses"]):
+        boss["nome"] = " ".join(str(form.get(f"nome-{number}") or boss["nome"]).split())[:60] or boss["nome"]
+        boss["incluir"] = form.get(f"incluir-{number}") == "on"
+        boss["escolhida"] = str(form.get(f"tentativa-{number}") or boss.get("escolhida") or "")
+        same = merged.get(boss["nome"].lower())
+        if same:  # o mesmo boss com outro nome em outra live: vira um só, fica a escolha do primeiro
+            same["tentativas"] += boss["tentativas"]
+            same["encontro"] += boss["encontro"]
+            same["vitoria"] += boss["vitoria"]
+            same["incluir"] = same["incluir"] or boss["incluir"]
+            if not same["escolhida"] or not same["incluir"]:
+                same["escolhida"] = boss["escolhida"]
+        else:
+            merged[boss["nome"].lower()] = boss
+    data["bosses"] = list(merged.values())
+    (folder / compilation.GROUPS).write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    chosen, spare = compilation.items(data, lives)
+    if not chosen:
+        raise HTTPException(400, "Escolha pelo menos um boss.")
+    channel = get_channel(data.get("canal", ""))
+
+    def work(job: jobs.Job) -> str:
+        from ..pipeline import write_publication
+        job.report(0.3, "Conferindo os feitos em todas as lutas…")
+        feats = compilation.proven(data, chosen, lives)
+        job.report(0.5, "A IA está escrevendo o título e a descrição…")
+        pub, usage = compilation.publication(data, chosen, feats, channel_prompt(channel, "16:9"), channel.get("idioma", "pt"))
+        if language.second(pub.get("idioma", "pt")):
+            from ..ai.translate import translate
+            try:
+                pub["traducao"], _ = translate(pub, [i["chapter"] for i in chosen], language.second(pub["idioma"]))
+            except Exception as error:
+                problem("ia.traducao", error, pasta=folder.name)
+        (folder / "ia-plan.json").write_text(json.dumps({
+            "provider": "", "briefing": f"Todos os bosses: {', '.join(b['nome'] for b in data['bosses'] if b['incluir'])}",
+            "summary": f"{len({i['chapter'] for i in chosen})} bosses, a melhor vitória de cada, de {len(lives)} lives.",
+            "usage": f"{data.get('uso', '')} · publicação: {usage}", "approved": chosen, "reservas": spare,
+            "publication": pub}, ensure_ascii=False, indent=2), encoding="utf-8")
+        (folder / "revisao.json").unlink(missing_ok=True)  # monta a conferência de novo com as escolhas novas
+        review = load_review(folder)
+        review.update(aspect="16:9", duration=round(sum(i["end"] - i["start"] for i in chosen) / 60, 1),
+                      chips=[f"🎬 {len(lives)} lives", f"⚔️ {len({i['chapter'] for i in chosen})} bosses"])
+        save_review(folder, review)
+        (folder / "pedido.json").write_text(json.dumps({"pedido": review["chips"][1] + " · a melhor luta de cada",
+                                                        "jogo": data.get("jogo", ""), "aspect": "16:9", "canal": channel["id"]},
+                                                       ensure_ascii=False), encoding="utf-8")
+        write_publication(folder, pub, chosen, "16:9")
+        return f"/conferir/{quote(web_name(folder))}"
+    return RedirectResponse(f"/progresso/{jobs.start('Montando o vídeo', jobs.ANALYSIS_STEPS, work)}", status_code=303)
+
+
 # ---------------- Progresso ----------------
 
 @app.get("/progresso/{job_id}", response_class=HTMLResponse)
@@ -569,7 +674,7 @@ def review_page(request: Request, name: str, trecho: int = 0):
     folder = folder_of(name)
     review = load_review(folder)
     from ..pipeline import video_path
-    missing = not Path(video_path(folder)).exists()
+    missing = not all(Path(v).exists() for v in {video_path(folder)} | {i["source"] for i in review["items"] if i.get("source")})
     return page(request, "conferir.html", step=2, missing=missing, batch_nav=_batch_nav(folder),
                 **_review_context(folder, review, trecho if 0 <= trecho < len(review["items"]) else 0))
 
@@ -589,21 +694,27 @@ def relink(name: str, caminho: str = Form("")):
 def thumbnail(name: str, index: int):
     folder = folder_of(name)
     item = load_review(folder)["items"][index]
-    path = folder / "miniaturas" / f"{item['start']:.1f}-{item['end']:.1f}.jpg"
+    path = folder / "miniaturas" / f"{item['start']:.1f}-{item['end']:.1f}{_tag(item)}.jpg"
     if not path.exists():
         from ..pipeline import video_path
         path.parent.mkdir(parents=True, exist_ok=True)
         middle = item["start"] + min(3.0, (item["end"] - item["start"]) / 2)
         subprocess.run([shutil.which("ffmpeg") or "ffmpeg", "-y", "-v", "error", "-ss", f"{middle:.2f}", "-i",
-                        video_path(folder), "-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "4", str(path)],
+                        logic.item_video(folder, item), "-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "4", str(path)],
                        check=True)
     return FileResponse(path, headers={"Cache-Control": "no-cache"})  # o trecho desta posição pode ser trocado
 
 
+def _tag(item: dict) -> str:
+    """Trechos de lives diferentes podem ter o mesmo horário: o nome do arquivo leva a gravação."""
+    import hashlib
+    return f"-{hashlib.sha1(item['source'].encode()).hexdigest()[:6]}" if item.get("source") else ""
+
+
 def _player(request: Request, folder: Path, review: dict, index: int) -> HTMLResponse:
-    from ..pipeline import video_path
     item = review["items"][index]
-    stem = f"{item['start']:.1f}-{item['end']:.1f}"
+    stem = f"{item['start']:.1f}-{item['end']:.1f}{_tag(item)}"
+    video_path = lambda folder: logic.item_video(folder, item)
     effect = f"{item['effect']}{item['impact']:.1f}" if moment({"effect": "", **item}) is not None else ""
     if review.get("aspect") == "9:16":  # a prévia do Short é o Short: vertical e com o enquadramento escolhido
         import hashlib
@@ -681,8 +792,7 @@ def adjust_clip(request: Request, name: str, index: int, campo: str = Form(""), 
         item = review["items"][index] = {**review["items"][index], "effect": efeito}
         if efeito and moment(item) is None:  # ainda sem golpe marcado: usa o som mais forte do trecho
             from ..export.shorts import reaction_peaks
-            from ..pipeline import video_path
-            loud = reaction_peaks(video_path(folder), item["start"], item["end"], 1)
+            loud = reaction_peaks(logic.item_video(folder, item), item["start"], item["end"], 1)
             item["impact"] = round(item["start"] + (loud[0] if loud else (item["end"] - item["start"]) / 2), 2)
     save_review(folder, review)
     return _player(request, folder, review, index)
@@ -944,7 +1054,8 @@ def cover_action(request: Request, name: str, n: int = Form(1), texto: str | Non
         select_cover(covers_dir, n)
         if cena is not None:
             from ..pipeline import video_path
-            use_scene(covers_dir, n, video_path(folder), cena)
+            kept = kept_items(load_review(folder))
+            use_scene(covers_dir, n, (kept[-1].get("source") if kept else "") or video_path(folder), cena)
         if any(v is not None for v in (texto, fonte, cor, lado, altura)) or mover:
             restyle_cover(covers_dir, n, text=texto, font=fonte, color=cor, side=lado, level=altura, move=mover)
     return templates.TemplateResponse(request, "_capas.html", _covers_context(folder, n))

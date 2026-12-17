@@ -57,6 +57,8 @@ O FFmpeg corta e monta tudo em **1440p a 60 fps** (Short em 1440×2560). No Shor
 - **TikTok:** o Short chega como rascunho na caixa de entrada do app.
 
 ### 8. Aprender
+**Várias lives num vídeo:** em "🎬 Juntar várias lives", na tela inicial, marque as lives do mesmo jogo. O Pajau usa o índice que já tem de cada uma (só uma chamada de texto, barata), junta as lutas por boss e marca a melhor vitória de cada: menos golpes sofridos pela barra de vida, depois a mais curta. Você corrige nomes e tentativas antes de montar, e em Conferir troca a luta de um boss pelas outras vitórias. Cada boss vira um capítulo. "Sem tomar dano" só se for verdade em todas as lutas.
+
 **Canais que inspiram:** ao editar o canal, escreva até 5 @ de canais do nicho. Uma vez por dia, ao fazer um vídeo, o Pajau lê o que é público deles e acha os vídeos que saíram da curva (3 vezes a mediana do próprio canal ou mais). A IA recebe a ideia com a ordem de nunca copiar título, capa ou marca, e título quase igual ao de outro canal é barrado. As views dos Shorts deles só vêm com o YouTube conectado.
 
 **Idioma:** em "Para qual canal?", escolha português, inglês ou os dois. Vale para títulos, descrição, hashtags, gancho, capa e capítulos. Com os dois, o YouTube mostra a cada pessoa o título e a descrição no idioma dela, e você edita ambos na tela Pronto. A capa e os capítulos na tela do vídeo ficam no idioma principal. A legenda continua no idioma da fala.
