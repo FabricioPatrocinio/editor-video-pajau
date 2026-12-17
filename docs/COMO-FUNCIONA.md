@@ -57,6 +57,8 @@ O FFmpeg corta e monta tudo em **1440p a 60 fps** (Short em 1440×2560). No Shor
 - **TikTok:** o Short chega como rascunho na caixa de entrada do app.
 
 ### 8. Aprender
+**Do Short ao vídeo completo:** para cada Short publicado, o Pajau acha o vídeo longo com a mesma luta (ou da mesma live, ou o mais novo do mesmo jogo). O YouTube não deixa programas preencherem o "Vídeo relacionado", então o Pajau dá o título para copiar, abre o Short no Studio e lembra em **🎞️ Vídeos** até você marcar **Já liguei**. Se o longo sair depois do Short, o lembrete aparece quando ele estiver no ar. O 📈 Aprendizado mostra as views por dia do longo antes e depois da ligação.
+
 Na tela **📈 Aprendizado**, o Pajau lê a curva de retenção de cada vídeo publicado e cruza com a edição: em que trecho o público sai, onde volta para rever, se câmera lenta ou cutscene seguram ou espantam. Só vira lição o que se repete em 3 vídeos ou mais.
 
 ## O que usa IA e o que roda no PC

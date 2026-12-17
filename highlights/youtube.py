@@ -26,6 +26,7 @@ API = "https://www.googleapis.com/youtube/v3"
 UPLOAD = "https://www.googleapis.com/upload/youtube/v3"
 SCOPES = ("https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly "
           "https://www.googleapis.com/auth/yt-analytics.readonly")  # o último: estatísticas, para aprender com o canal
+PLAYLISTS = "https://www.googleapis.com/auth/youtube"  # mexer em playlists: só é pedida a quem liga a opção (#54)
 FILE = Path("data") / "youtube.json"
 CHUNK = 8 * 1024 * 1024  # múltiplo de 256 KB, como a API pede
 RETRIES, WAIT = 6, 2.0   # queda de internet no meio: espera 2, 4, 8… s e continua de onde parou
@@ -36,7 +37,7 @@ VISIBILITY = {"publico": ("public", "🌎 Público assim que o HD ficar pronto")
               "privado": ("private", "🔒 Privado")}
 RELEASE = {"primeiro": "1º agora, os outros nos próximos horários", "fila": "todos nos próximos horários", "agora": "todos agora"}
 # Almoço, fim da tarde e noite: só um ponto de partida. Quem sabe o horário do canal é o YouTube Studio dele.
-OPTIONS = {"conta": "", "visibilidade": "publico", "sozinho": False, "lancamento": "primeiro", "horarios": ["12:00", "18:00", "21:00"]}
+OPTIONS = {"conta": "", "visibilidade": "publico", "sozinho": False, "playlist": False, "lancamento": "primeiro", "horarios": ["12:00", "18:00", "21:00"]}
 _PENDING: dict[str, tuple[str, str, str, str]] = {}  # state -> (code_verifier, canal do Pajau, voltar para, redirect)
 _LOCK = threading.RLock()
 _SENDING: set[str] = set()
@@ -109,6 +110,12 @@ def reads_stats(channel: str) -> bool:
     return "yt-analytics" in found.get("escopo", "")
 
 
+def edits_playlists(channel: str) -> bool:
+    """A conta já deu a permissão de playlists?"""
+    found = _load()["contas"].get(options(channel)["conta"]) or {}
+    return PLAYLISTS in found.get("escopo", "").split()
+
+
 def publishes_alone(channel: str) -> bool:
     return bool(options(channel)["sozinho"] and account(channel))
 
@@ -134,7 +141,8 @@ def login_url(channel: str, back: str, redirect_uri: str) -> str:
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     _PENDING[state] = (verifier, channel, back, redirect_uri)
     return str(httpx.URL(AUTH_URL, params={
-        "client_id": key["id"], "redirect_uri": redirect_uri, "response_type": "code", "scope": SCOPES,
+        "client_id": key["id"], "redirect_uri": redirect_uri, "response_type": "code",
+        "scope": f"{SCOPES} {PLAYLISTS}" if options(channel)["playlist"] else SCOPES,
         "access_type": "offline", "prompt": "consent select_account", "state": state,
         "code_challenge": challenge, "code_challenge_method": "S256"}))
 
@@ -469,6 +477,60 @@ def best_hours(stats: list[dict], short: bool) -> list[str]:
     return [f"{h:02d}:00" for h in sorted(ranked[:3])]
 
 
+# ---------------- Playlist do jogo ----------------
+
+def _remember_playlist(channel: str, game: str, playlist: str) -> None:
+    with _LOCK:
+        data = _load()
+        found = data["contas"].get(options(channel)["conta"])
+        if found:
+            found.setdefault("playlists", {})[game] = playlist
+            _save(data)
+
+
+def _find_playlist(http: httpx.Client, channel: str, game: str, key: str) -> str:
+    """A playlist com o nome do jogo no canal; se não existe, cria (pública)."""
+    from .ai.who import _key
+    page = ""
+    while True:
+        answer = _send(http, channel, "GET", f"{API}/playlists", params={
+            "part": "snippet", "mine": "true", "maxResults": 50, **({"pageToken": page} if page else {})})
+        if answer.status_code != 200:
+            raise RuntimeError(_error(answer))
+        data = answer.json()
+        for item in data.get("items", []):
+            if _key(item["snippet"]["title"]) == key:
+                return item["id"]
+        page = data.get("nextPageToken", "")
+        if not page:
+            break
+    answer = _send(http, channel, "POST", f"{API}/playlists", params={"part": "snippet,status"}, json={
+        "snippet": {"title": clean_text(game, 150)}, "status": {"privacyStatus": "public"}})
+    if answer.status_code != 200:
+        raise RuntimeError(_error(answer))
+    return answer.json()["id"]
+
+
+def add_to_playlist(video_id: str, game: str, channel: str, client: httpx.Client | None = None) -> None:
+    """Põe o vídeo na playlist do jogo. A playlist fica guardada; se a pessoa apagou, procura ou cria de novo."""
+    from .ai.who import _key
+    key = _key(game)
+    if not key:
+        raise RuntimeError("Sem o nome do jogo não sei em qual playlist pôr.")
+    account_data = _load()["contas"].get(options(channel)["conta"]) or {}
+    known = (account_data.get("playlists") or {}).get(key, "")
+    with client or httpx.Client(timeout=30) as http:
+        for attempt in (known, ""):
+            playlist = attempt or _find_playlist(http, channel, game, key)
+            answer = _send(http, channel, "POST", f"{API}/playlistItems", params={"part": "snippet"}, json={
+                "snippet": {"playlistId": playlist, "resourceId": {"kind": "youtube#video", "videoId": video_id}}})
+            if answer.status_code == 200:
+                _remember_playlist(channel, key, playlist)
+                return
+            if not (attempt and answer.status_code == 404):
+                raise RuntimeError(_error(answer))
+
+
 # ---------------- Um corte do Pajau ----------------
 
 def read_result(folder: Path) -> dict:
@@ -549,6 +611,7 @@ def publish(folder: Path, channel: str, title: str, description: str, vertical: 
             raise
         record(folder, id=video_id, url=f"https://youtu.be/{video_id}", studio=f"https://studio.youtube.com/video/{video_id}/edit",
                 visibilidade=visibility, agendado=publish_at, hd=hd, motivo=why, conta=owner.get("nome", ""), erro="",
+                ligacao={},  # vídeo novo no YouTube: a ligação do Short (links.py) começa de novo
                 capa="esperando" if cover else "")
         if cover and vertical:  # a capa do Short só entra depois que o YouTube processa: espera por fora
             threading.Thread(target=_cover_later, args=(folder, video_id, cover, channel), daemon=True).start()

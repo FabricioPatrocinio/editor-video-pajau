@@ -77,5 +77,12 @@
     <input class="form-check-input" type="checkbox" name="sozinho" id="yt-sozinho" {% if yt.options.sozinho %}checked{% endif %}>
     <label class="form-check-label" for="yt-sozinho">Publicar sozinho os próximos{{ " do " ~ yt.channel.nome if yt.channel.nome }}<small class="muted d-block">Clicou em Gerar, ele sobe quando ficar pronto, com a 1ª capa e o 1º título ({{ yt.visibility[yt.options.visibilidade][1] }}).</small></label>
   </form>
+  <form class="form-check form-switch mt-3 mb-0" method="post" action="/youtube/playlist" onchange="this.submit()">
+    <input type="hidden" name="nome" value="{{ name }}">
+    <input class="form-check-input" type="checkbox" name="playlist" id="yt-playlist" {% if yt.options.playlist %}checked{% endif %}>
+    <label class="form-check-label" for="yt-playlist">Pôr os próximos vídeos longos na playlist do jogo<small class="muted d-block">Cria a playlist se não existir. O Google pede uma permissão a mais.</small></label>
+  </form>
+  {% if yt.options.playlist and not yt.playlists %}<a class="btn btn-ghost btn-sm mt-2" href="/youtube/conectar/{{ quote(name) }}">Falta dar a permissão de playlists ↗</a>{% endif %}
+  {% if yt.sent and yt.sent.playlist %}<small class="muted d-block mt-2">{{ "✅ Está na playlist do jogo." if yt.sent.playlist == "ok" else "ℹ️ Não entrou na playlist: " ~ yt.sent.playlist }}</small>{% endif %}
   {% endif %}
 </div>

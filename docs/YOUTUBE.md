@@ -54,6 +54,8 @@ Cada um conecta o **próprio canal no próprio PC**. Um não vê nem mexe no can
 - **Capa:** o canal precisa estar [verificado por telefone](https://www.youtube.com/verify). A do Short entra alguns minutos depois do vídeo.
 - **Limite:** até 100 envios por dia na chave. O canal também tem o limite dele.
 - **Música da biblioteca do Shorts** só entra pelo app do YouTube. Se quiser usar, baixe o vídeo e publique pelo celular.
+- **Ligar o Short ao vídeo completo:** no Studio, abra o Short, escolha o vídeo em **Vídeo relacionado** e salve. O YouTube pede [acesso aos recursos avançados](https://support.google.com/youtube/answer/14075157) e só aceita vídeo público ou não listado.
+- **Playlist do jogo (opcional):** ligue no painel do YouTube e dê a permissão a mais. Quem não liga continua publicando igual.
 - **Conectou antes de dezembro de 2026?** Para a tela 📈 Aprendizado, ative a YouTube Analytics API (passo 2), clique em **sair** no painel do YouTube e conecte de novo.
 - **Para tirar o acesso:** clique em **sair** no Pajau e remova o `Pajau` em [myaccount.google.com/connections](https://myaccount.google.com/connections).
 

@@ -24,6 +24,7 @@
       {% endif %}
     </div>
     {% include "_youtube.html" %}
+    {% if link %}{% set back = "pronto" %}{% include "_ligar.html" %}{% endif %}
     {% if aspect == '9:16' %}{% include "_tiktok.html" %}{% endif %}
     {% for note in notes %}<p class="small muted mt-2 mb-0">ℹ️ {{ note }}</p>{% endfor %}
   </div>

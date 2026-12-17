@@ -2,6 +2,7 @@
 {% block content %}
 <h4 class="fw-bold mb-1">🎞️ Seus vídeos</h4>
 <small class="muted d-block mb-3">Tudo que o Pajau já montou, do mais novo ao mais velho. Abra um para baixar o vídeo e a capa ou publicar.</small>
+{% if pending %}<div class="pj-card mb-3">🔗 <b>{{ pending }} Short(s) ainda sem caminho até o vídeo completo.</b> <small class="muted d-block">Em cada um: copie o título, abra no Studio, escolha o vídeo em "Vídeo relacionado" e salve. Depois marque "Já liguei". Os mais novos valem mais a pena.</small></div>{% endif %}
 {% if not cards %}<p class="muted">Quando você gerar um vídeo, ele aparece aqui.</p>{% endif %}
 <div class="row g-3">
   {% for c in cards %}
@@ -14,6 +15,7 @@
       <small class="muted">{{ c.when }}
         {% if c.youtube %} · <a class="link" href="{{ c.youtube }}" target="_blank" rel="noopener">YouTube ↗</a>{% else %} · não publicado{% endif %}
         {% if c.gone %} · 🧹 vídeo apagado{% endif %}</small>
+      {% if c.link and c.link.estado in ("falta", "esperando", "ligado") %}{% set link, name, back = c.link, c.name, "videos" %}{% include "_ligar.html" %}{% endif %}
       {% if c.short %}
       <form method="post" action="/videos/{{ c.name }}/tiktok" class="m-0 mt-auto">
         <button class="btn btn-sm {{ 'btn-pj' if c.tiktok else 'btn-outline-secondary' }} w-100">{{ "✅ Já está no TikTok" if c.tiktok else "Marcar: já postei no TikTok" }}</button>
