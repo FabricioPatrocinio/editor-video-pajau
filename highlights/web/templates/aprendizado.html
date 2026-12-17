@@ -72,6 +72,10 @@
     {{ a.totais.likes|default(0)|int }} likes · {{ a.totais.subscribersGained|default(0)|int }} inscritos
     {% if v.origem %} · vieram de {% for name, n in v.origem %}{{ name }} ({{ n }}){{ ", " if not loop.last }}{% endfor %}{% endif %}
   </small>
+  {% if v.ligacao %}
+  <small class="d-block mt-1">🔗 {{ v.ligacao.shorts }} Short(s) ligados a este vídeo desde {{ v.ligacao.desde[8:10] }}/{{ v.ligacao.desde[5:7] }}:
+    {% if v.ligacao.depois is defined %}<b>{{ v.ligacao.antes }}</b> views por dia antes, <b>{{ v.ligacao.depois }}</b> depois. <span class="muted">Todo vídeo perde views com o tempo: se ficou parecido, a ligação já ajudou.</span>{% else %}<span class="muted">a comparação aparece com pelo menos 2 dias de números antes e 2 depois.</span>{% endif %}</small>
+  {% endif %}
   {% if v.grafico %}
   {% set g = v.grafico %}
   <svg viewBox="0 0 {{ g.w }} {{ g.h }}" class="w-100 mt-2" style="height: 90px" preserveAspectRatio="none" role="img" aria-label="Curva de retenção">

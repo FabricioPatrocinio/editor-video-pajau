@@ -1,0 +1,37 @@
+{% set full = back == "pronto" %}
+<div class="{{ 'pj-card mt-4' if full else 'small' }}" id="ligar">
+  {% if full %}<div class="label">🔗 Caminho até o vídeo completo</div>{% endif %}
+  {% if link.estado == "ligado" %}
+  <div>✅ Ligado ao vídeo completo{% if full and link.longo %}: <b>{{ link.longo.titulo }}</b>{% endif %}.</div>
+  {% elif link.estado == "sem_longo" %}
+  <div class="muted">Ainda não há vídeo longo publicado deste jogo neste canal. Quando houver, o lembrete aparece aqui e em 🎞️ Vídeos.</div>
+  {% elif link.estado == "dispensado" %}
+  <div class="muted">Este Short fica sem ligação.</div>
+  {% elif link.estado == "esperando" %}
+  <div>⏳ {{ "O vídeo completo" if full else "O completo" }} (<b>{{ link.longo.titulo }}</b>) ainda vai estrear: {{ link.quando }}. O YouTube só deixa ligar depois disso.</div>
+  {% else %}
+  <div>{{ "Falta 1 passo, que o YouTube só deixa fazer à mão: ligar este Short a" if full else "🔗 Falta ligar a" }} <b>{{ link.longo.titulo }}</b>{% if full %} ({{ link.longo.motivo }}){% endif %}.</div>
+  {% if full %}<ol class="small muted mt-2 mb-2"><li>Copie o título e abra o Short no Studio.</li><li>Em <b>Vídeo relacionado</b>, cole o título, escolha o vídeo e clique em <b>Salvar</b>.</li><li>Volte e marque <b>Já liguei</b>.</li></ol>{% endif %}
+  <div class="d-flex flex-wrap gap-2 align-items-center mt-2">
+    <button type="button" class="btn btn-link link p-0 small" data-copy="{{ link.longo.titulo }}">copiar título</button>
+    <a class="link small" href="{{ link.studio }}" target="_blank" rel="noopener">abrir no Studio ↗</a>
+  </div>
+  {% endif %}
+  {% if link.longo and link.estado in ("falta", "ligado") %}
+  <form method="post" action="/videos/{{ quote(name) }}/ligar" class="m-0 mt-2">
+    <input type="hidden" name="voltar" value="{{ back }}"><input type="hidden" name="longo" value="{{ link.longo.id }}">
+    {% if link.estado == "falta" %}<button class="btn btn-sm btn-pj{{ ' w-100' if not full }}" name="feito" value="on">Já liguei</button>
+    {% elif full %}<button class="btn btn-link link p-0 small">desfazer</button>{% endif %}
+  </form>
+  {% endif %}
+  {% if full and link.opcoes and link.estado != "ligado" %}
+  <form method="post" action="/videos/{{ quote(name) }}/ligar" class="mt-3 mb-0">
+    <input type="hidden" name="voltar" value="pronto">
+    <label class="small muted" for="ligar-longo">Ligar a outro vídeo</label>
+    <select class="form-select form-select-sm" name="longo" id="ligar-longo" onchange="this.form.submit()">
+      {% for o in link.opcoes %}<option value="{{ o.id }}" {% if link.estado != "dispensado" and o.id == link.longo.id %}selected{% endif %}>{{ o.titulo }} · {{ o.motivo }}</option>{% endfor %}
+      <option value="nenhum" {% if link.estado == "dispensado" %}selected{% endif %}>Não ligar este Short</option>
+    </select>
+  </form>
+  {% endif %}
+</div>

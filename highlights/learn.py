@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -65,6 +65,26 @@ def fetch(video_id: str, channel: str, client: httpx.Client | None = None) -> di
             "retencao": [[round(float(r["elapsedVideoTimeRatio"]), 3), round(float(r["audienceWatchRatio"]), 4),
                           round(float(r.get("relativeRetentionPerformance") or 0), 3)] for r in curve],
             "origens": {r["insightTrafficSourceType"]: int(r["views"]) for r in sources}}
+
+
+def before_after(video_id: str, channel: str, linked_at: str, client: httpx.Client | None = None) -> dict:
+    """Views por dia do vídeo longo até 7 dias antes e até 7 dias depois de ligar o primeiro Short nele (#54).
+    {} enquanto não há 2 dias de cada lado. O YouTube demora uns 2 dias para fechar os números: conta até o último dia que veio."""
+    day = datetime.fromisoformat(linked_at).date()
+    with client or httpx.Client(timeout=30) as http:
+        rows = _rows(youtube._send(http, channel, "GET", ANALYTICS, params={
+            "ids": "channel==MINE", "startDate": (day - timedelta(days=7)).isoformat(), "endDate": date.today().isoformat(),
+            "filters": f"video=={video_id}", "metrics": "views", "dimensions": "day", "sort": "day"}))
+    views = {date.fromisoformat(r["day"]): int(r["views"]) for r in rows}
+    if not views:
+        return {}
+    first, last = min(views), min(max(views), day + timedelta(days=7))
+    before, after = (day - first).days, (last - day).days  # o dia da ligação não conta para nenhum lado
+    if before < 2 or after < 2:
+        return {}
+    total = lambda low, high: sum(n for d, n in views.items() if low <= d <= high)
+    return {"antes": round(total(first, day - timedelta(days=1)) / before, 1),
+            "depois": round(total(day + timedelta(days=1), last) / after, 1), "dias_antes": before, "dias_depois": after}
 
 
 def read(folder: Path, channel: str, force: bool = False) -> dict:
@@ -227,8 +247,10 @@ def lessons(videos: list[dict]) -> list[dict]:
     return sorted(found, key=lambda l: (l["formato"], -l["forca"]))
 
 
-def gather(folders: list[Path], channel_of, load_review, kept_items, progress=lambda done, total, text: None) -> dict:
-    """Lê os números de cada corte publicado, cruza com a edição e guarda tudo em data/aprendizado.json."""
+def gather(folders: list[Path], channel_of, load_review, kept_items, progress=lambda done, total, text: None,
+           linked: dict[str, list[str]] | None = None) -> dict:
+    """`linked`: {id do vídeo longo: [quando cada Short foi ligado a ele]} (links.py).
+    Lê os números de cada corte publicado, cruza com a edição e guarda tudo em data/aprendizado.json."""
     videos, problems = [], []
     for number, folder in enumerate(folders):
         sent = youtube.sent(folder) or {}
@@ -242,7 +264,14 @@ def gather(folders: list[Path], channel_of, load_review, kept_items, progress=la
             continue
         review = load_review(folder)
         short = review.get("aspect") == "9:16"
-        videos.append({"id": sent.get("id"), "titulo": sent.get("titulo", ""), "url": sent.get("url", ""), "short": short,
+        bridge = {}
+        if dates := sorted((linked or {}).get(sent.get("id"), [])):
+            bridge = {"shorts": len(dates), "desde": dates[0][:10]}
+            try:
+                bridge.update(before_after(sent["id"], channel_of(folder), dates[0]))
+            except Exception as error:
+                problems.append(f"{sent.get('titulo') or folder.name} (antes e depois de ligar): {error}")
+        videos.append({"ligacao": bridge, "id": sent.get("id"), "titulo": sent.get("titulo", ""), "url": sent.get("url", ""), "short": short,
                        "pasta": str(folder), "canal": channel_of(folder), "analise": analyze(performance, kept_items(review), short)})
     data = {"lido_em": time.time(), "videos": videos, "licoes": lessons(videos), "problemas": problems}
     SUMMARY.parent.mkdir(parents=True, exist_ok=True)

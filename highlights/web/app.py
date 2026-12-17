@@ -878,7 +878,7 @@ def done_page(request: Request, name: str):
     return page(request, "pronto.html", step=3, video_url=file_url(folder, result["video"]),
                 video_gone=not Path(result["video"]).exists(),
                 video_name=Path(result["video"]).name, notes=result.get("notes", []), pub=pub, yt=_youtube_context(folder, pub),
-                tt=_tiktok_context(folder, pub), batch_nav=_batch_nav(folder),
+                tt=_tiktok_context(folder, pub), link=_link_status(folder), batch_nav=_batch_nav(folder),
                 **context)
 
 
@@ -1048,7 +1048,7 @@ def _youtube_context(folder: Path, pub: dict) -> dict:
         suggested = youtube.best_hours(get_channel(key).get("desempenho") or [], short)
         suggested = [] if suggested == youtube.options(key)["horarios"] else suggested
     return {"configured": youtube.configured(), "account": youtube.account(key), "channel": get_channel(key), "sent": sent,
-            "when": _day_hour(sent["agendado"]) if sent and sent.get("agendado") else "", "free": free, "short": short, "suggested": suggested, "options": youtube.options(key), "visibility": youtube.VISIBILITY, "error": error,
+            "when": _day_hour(sent["agendado"]) if sent and sent.get("agendado") else "", "free": free, "short": short, "suggested": suggested, "options": youtube.options(key), "playlists": youtube.edits_playlists(key), "visibility": youtube.VISIBILITY, "error": error,
             "title": draft.get("titulo") or (pub["titles"] or [""])[0], "description": draft.get("descricao") or pub["description"]}
 
 
@@ -1078,6 +1078,49 @@ def _publish(folder: Path, report, title: str = "", visibility: str = "", publis
     youtube.publish(folder, _cut_channel(folder), title or (pub["titles"] or [""])[0],
                     pub["description"] if description is None else description, aspect == "9:16",
                     (review.get("publication") or {}).get("hashtags") or [], cover, visibility, publish_at, report, pace)
+    _into_playlist(folder, aspect)
+
+
+def _into_playlist(folder: Path, aspect: str) -> None:
+    """Vídeo longo na playlist do jogo, se a pessoa ligou a opção. Se falhar, o vídeo já está publicado e a tela avisa."""
+    channel = _cut_channel(folder)
+    if aspect == "9:16" or not youtube.options(channel)["playlist"] or not youtube.edits_playlists(channel):
+        return
+    try:
+        youtube.add_to_playlist(youtube.sent(folder)["id"], str(logic.asked_info(folder).get("jogo") or ""), channel)
+        youtube.record(folder, playlist="ok")
+    except Exception as error:
+        problem("youtube.playlist", error, pasta=folder.name)
+        youtube.record(folder, playlist=str(error))
+
+
+def _link_entries() -> list[dict]:
+    """Os cortes publicados, para achar o vídeo completo de cada Short (links.py)."""
+    from .. import links
+    found = []
+    for folder in _published():
+        try:
+            review = load_review(folder)
+            found.append(links.entry(folder, review, kept_items(review), str(logic.asked_info(folder).get("jogo") or ""),
+                                     _cut_channel(folder)))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue  # um corte estragado não esconde os outros
+    return found
+
+
+def _link_status(folder: Path, everyone: list[dict] | None = None) -> dict | None:
+    """A ligação deste Short com o vídeo completo, ou None se não é um Short publicado."""
+    from .. import links
+    if not youtube.sent(folder) or load_review(folder).get("aspect") != "9:16":
+        return None
+    everyone = _link_entries() if everyone is None else everyone
+    short = next((e for e in everyone if e["pasta"] == folder), None)
+    if not short:
+        return None
+    found = links.status(short, everyone)
+    if found["longo"]:
+        found["quando"] = _day_hour(found["longo"]["quando"].isoformat())
+    return found
 
 
 def _publish_alone(folder: Path, report, batch: list[Path] = ()) -> None:
@@ -1172,6 +1215,12 @@ def youtube_alone(canal: str = Form(""), sozinho: str = Form("")):
     return Response(status_code=204)
 
 
+@app.post("/youtube/playlist", dependencies=[Depends(same_site)])
+def youtube_playlist(nome: str = Form(...), playlist: str = Form("")):
+    youtube.set_options(_cut_channel(folder_of(nome)), playlist=playlist == "on")
+    return RedirectResponse(_done_url(nome), status_code=303)
+
+
 @app.post("/youtube/horarios", dependencies=[Depends(same_site)])
 def youtube_hours(nome: str = Form(...), horarios: str = Form("")):
     hours = youtube.read_hours(horarios)
@@ -1249,13 +1298,14 @@ def learning_connect(request: Request, channel: str):
 
 @app.post("/aprendizado/ler", dependencies=[Depends(same_site)])
 def learning_read():
-    from .. import learn
+    from .. import learn, links
     folders = _published()
 
     def work(job: jobs.Job) -> str:
         try:
             learn.gather(folders, _cut_channel, load_review, kept_items,
-                         lambda done, total, text: job.report(done / max(1, total), f"Vídeo {done + 1} de {total} · {text[:50]}"))
+                         lambda done, total, text: job.report(done / max(1, total), f"Vídeo {done + 1} de {total} · {text[:50]}"),
+                         linked=links.linked(_link_entries()))
         except Exception as error:
             problem("aprendizado", error)
             _NOTICE["aprendizado"] = str(error)
@@ -1269,7 +1319,7 @@ def learning_read():
 @app.get("/videos", response_class=HTMLResponse)
 def videos_page(request: Request):
     found = [p.parent for p in list(logic.OUTPUT_DIR.glob("*/cortes/*/resultado.json")) + list(logic.OUTPUT_DIR.glob("*/resultado.json"))]
-    cards = []
+    cards, everyone = [], _link_entries()
     for folder in sorted(found, key=lambda f: (f / "resultado.json").stat().st_mtime, reverse=True):
         try:
             review, result = load_review(folder), youtube.read_result(folder)
@@ -1283,8 +1333,21 @@ def videos_page(request: Request):
                       "cover": covers["covers"][covers["selected"] - 1]["url"] if covers["covers"] else "",
                       "youtube": sent.get("url") or (f"https://youtu.be/{sent['id']}" if sent.get("id") else ""),
                       "tiktok": bool(tiktok.sent(folder) or (result.get("youtube") or {}).get("tiktok_manual")),
+                      "link": _link_status(folder, everyone),
                       "gone": not Path(result.get("video") or "").exists()})
-    return page(request, "videos.html", cards=cards)
+    return page(request, "videos.html", cards=cards,
+                pending=sum(1 for c in cards if c["link"] and c["link"]["estado"] == "falta"))
+
+
+@app.post("/videos/{name}/ligar", dependencies=[Depends(same_site)])
+def video_link(name: str, longo: str = Form(""), feito: str = Form(""), voltar: str = Form("videos")):
+    """Escolhe o vídeo completo do Short, marca "já liguei" ou dispensa. Nada é enviado ao YouTube."""
+    from .. import links
+    folder = folder_of(name)
+    if not youtube.sent(folder):
+        raise HTTPException(400, "Este Short ainda não foi publicado.")
+    links.choose(folder, longo, feito == "on")
+    return RedirectResponse(f"/pronto/{quote(web_name(folder))}#ligar" if voltar == "pronto" else "/videos", status_code=303)
 
 
 @app.post("/videos/{name}/tiktok", dependencies=[Depends(same_site)])
