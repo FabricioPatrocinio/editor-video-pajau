@@ -17,7 +17,7 @@ FILE = "barra-boss.json"
 GONE = 15.0  # sumida por mais que isto, e sem o jogador ter morrido: o boss caiu
 AROUND = 20.0  # mede 20 s antes e depois de cada trecho: o golpe final pode estar logo depois do fim escolhido
 SEEN = 0.6  # parte dos 20 s antes de sumir em que a barra precisa estar à vista: senão é menu ou cenário da mesma cor
-VERSION = 2  # 2: a barra mais grossa (vida), e não a fina colada nela (postura)
+VERSION = 3  # 3: largura da IA e altura votada foto a foto (a 2 às vezes pegava o cenário ou encurtava a barra)
 TRIES = 3  # vezes por live que a IA procura a barra antes de desistir (cada vez numa foto de outro pedido)
 
 
@@ -29,10 +29,24 @@ def _read(live: Path) -> dict:
 
 
 def _life(video: str | Path, item: dict, rough: dict) -> dict:
-    """Vida e postura ficam coladas, e a IA pode apontar a errada: das barras em volta, a vida é a mais grossa."""
+    """Vida e postura ficam coladas, e a IA pode apontar a errada: das barras em volta, a vida é a mais grossa.
+    Cada foto vota sozinha e só vale se a maioria concordar (num quadro só, o cenário da mesma cor parecia uma barra).
+    O começo e a largura são os da IA: o que se vê cheio é só a vida que resta, não a barra inteira."""
     length = item["end"] - item["start"]
-    bars = health.stripes(video, [item["start"] + length * part for part in (0.25, 0.4, 0.5, 0.6, 0.75)], rough)
-    return max(bars, key=lambda bar: bar["h"]) if bars else rough
+    votes = []
+    for part in (0.15, 0.3, 0.4, 0.5, 0.6, 0.7, 0.85):
+        bars = [bar for bar in health.stripes(video, [item["start"] + length * part], rough)
+                if bar["h"] <= 3 * rough["h"] and abs(bar["x"] - rough["x"]) <= 0.1 * rough["w"]]
+        if bars:
+            votes.append(max(bars, key=lambda bar: bar["h"]))
+    best: list[dict] = []
+    for vote in votes:
+        same = [v for v in votes if abs(v["y"] + v["h"] / 2 - vote["y"] - vote["h"] / 2) <= 0.4 * vote["h"]]
+        best = max(best, same, key=len)
+    if len(best) < 3 or 2 * len(best) <= len(votes):
+        return dict(rough)
+    middle = lambda key: sorted(v[key] for v in best)[len(best) // 2]
+    return {**rough, "y": middle("y"), "h": middle("h")}
 
 
 def find_box(video: str | Path, live: Path, items: list[dict], notes: list[str]) -> dict | None:
@@ -44,7 +58,7 @@ def find_box(video: str | Path, live: Path, items: list[dict], notes: list[str])
         return None
     longest = max(items, key=lambda i: i["end"] - i["start"])
     moment = (longest["start"] + longest["end"]) / 2
-    if data.get("w"):  # guardada pela versão que podia pegar a postura: corrige no PC, sem perguntar à IA
+    if data.get("w") and "v" not in data:  # a da IA, sem correção: corrige no PC. A da versão 2 pergunta de novo
         box = _life(video, longest, {k: data[k] for k in ("x", "y", "w", "h")})
         (live / FILE).write_text(json.dumps({**box, "v": VERSION, "medidas": {}}), encoding="utf-8")
         return box
@@ -82,6 +96,43 @@ def fall(series: list[tuple[float, float]], deaths: list[float]) -> float | None
                 return round(gone, 2)
             gone, shown = None, 0
     return None
+
+
+def dominance(series: list[tuple[float, float]], banned: list[tuple[float, float]], most: int = 3) -> list[dict]:
+    """As janelas de 10 a 40 s em que o boss mais perdeu vida por segundo, sem nada proibido dentro (golpe sofrido, morte)
+    e com a barra à vista (#53): [{"start", "end", "tirou" (0 a 1 da barra)}]. Só conta o que passa de 4% da barra."""
+    level: dict[int, list[float]] = {}
+    for t, value in series:
+        if value > 0.02:
+            level.setdefault(int(t), []).append(value)
+    life = {t: sorted(values)[len(values) // 2] for t, values in level.items()}
+    if len(life) < 0.5 * len({int(t) for t, _ in series}):  # barra quase nunca à vista: não é a barra do boss
+        return []
+    options = []
+    for a in sorted(life):
+        for length in range(10, 41, 5):
+            b = a + length
+            if b not in life or any(low < b and a < high for low, high in banned):
+                continue
+            inside = [life[t] for t in range(a, b + 1) if t in life]
+            lost = life[a] - life[b]
+            if len(inside) < 0.6 * length or lost < 0.04 or max(inside) > life[a] + 0.05:  # encheu no meio: outra fase
+                continue
+            options.append({"start": float(a), "end": float(b), "tirou": round(lost, 3)})
+    best = []
+    for option in sorted(options, key=lambda o: -o["tirou"] / (o["end"] - o["start"]) ** 0.4):
+        if all(option["end"] <= o["start"] or o["end"] <= option["start"] for o in best):
+            best.append(option)
+        if len(best) == most:
+            break
+    return sorted(best, key=lambda o: o["start"])
+
+
+def dominate(video: str | Path, live: Path, spans: list[tuple[float, float]], banned: list[tuple[float, float]],
+             notes: list[str]) -> list[dict]:
+    """As janelas de domínio nos trechos de boss, medidas no PC."""
+    box = find_box(video, live, [{"start": a, "end": b} for a, b in spans], notes) if spans else None
+    return [w for a, b in spans for w in dominance(health.measure_fill(video, a, b, box), banned)] if box else []
 
 
 def falls(video: str | Path, live: Path, items: list[dict], deaths: list[float], notes: list[str]) -> list[float]:
