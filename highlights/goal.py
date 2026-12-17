@@ -71,7 +71,8 @@ def _window(per_day: float, days: int, target: float, unit: str) -> str:
     total = per_day * days
     shown = f"{total:,.0f}".replace(",", ".")
     return (f"no ritmo das últimas 4 semanas, a janela fecha com uns {shown} {unit}"
-            + (": passa" if total >= target else f"; para chegar, precisa de uns {target / days:,.0f} {unit} por dia".replace(",", ".")))
+            + (": passa" if total >= target else
+               f"; para chegar, precisa de uns {f'{target / days:,.0f}'.replace(',', '.')} {unit} por dia"))
 
 
 def _when(missing: float, per_day: float, today: date) -> str:
