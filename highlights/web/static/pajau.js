@@ -125,6 +125,7 @@ function setupRequest(form) {
     ["pedido", "ignorar", "jogo"].forEach((name) => (field(name).value = old[name] || ""));
     if (withVideo) field("pular").value = old.pular || "";  // os tempos são de um vídeo só
     field("inteiro").checked = old.inteiro === "on";
+    field("modo_estilo").checked = old.modo_estilo === "on";
     const format = form.querySelector(`input[name=formato][value="${old.formato}"]`);
     if (format) { format.checked = true; applyFormat(); }
     if (old.duracao) duration.value = old.duracao;

@@ -282,7 +282,7 @@ async def analyze(request: Request):
              "request": form.get("pedido", "").strip(), "game": form.get("jogo", ""), "avoid": form.get("ignorar", ""),
              "skip": parse_intervals(form.get("pular", "")), "shorts": shorts,
              "whole": form.get("inteiro") == "on", "reuse_map": form.get("refazer_mapa") != "on",
-             "quality": form.get("qualidade") == "on",
+             "quality": form.get("qualidade") == "on", "style_mode": form.get("modo_estilo") == "on",
              "channel": get_channel(form.get("canal", ""))}
     remember(draft["channel"]["id"])
 
@@ -299,6 +299,7 @@ async def analyze(request: Request):
         style = "\n".join(t for t in (load_style()["estilo"], draft["channel"]["sobre"]) if t)
         sheet, _ = intent.read_request(draft["request"], draft["avoid"], style)
         sheet["inteiro"] = sheet["inteiro"] or draft["whole"]
+        sheet = intent.apply_style({**sheet, "modo_estilo": sheet["modo_estilo"] or draft["style_mode"]})
         draft["sheet"] = sheet
         from ..download.youtube import probe_video
         try:
@@ -310,7 +311,16 @@ async def analyze(request: Request):
         if length <= SHORT_SOURCE and not sheet["inteiro"]:
             changes.append(f"Este vídeo já é curto ({time_text(length)}). Se ele já está editado ou tem música de fundo, "
                            "ligue \"Sem cortes no meio\" aqui embaixo.")
-        if not changes and not sheet["duvida"]:  # pedido com duas leituras: pergunta antes de gastar
+        from ..ai import who
+        from ..pipeline import live_output
+        people = {}
+        if not sheet["inteiro"]:
+            job.report(0.5, "Vendo quem é o personagem e quem são os inimigos…")
+            draft["live"] = live_output(Path(draft["source"])).resolve()
+            people = who.identify(draft["source"], draft["live"], length, draft["game"])
+        draft["who"] = people if people.get("tem_luta") and not people.get("confirmado") else {}
+        # Pergunta antes de gastar: pedido com duas leituras, ou a primeira vez deste personagem.
+        if not changes and not sheet["duvida"] and not draft["who"]:
             return _start_analysis(draft)
         key = uuid.uuid4().hex[:12]
         DRAFTS[key] = {**draft, "changes": changes}
@@ -331,6 +341,16 @@ def understood(request: Request, key: str):
     return page(request, "entendi.html", step=1, key=key, draft=draft, sheet=draft["sheet"], DURATION=DURATION, rest=rest)
 
 
+@app.get("/quem/{key}.jpg")
+def who_photo(key: str):
+    """A foto em que a IA achou o personagem do jogador."""
+    draft = DRAFTS.get(key) or {}
+    photo = draft["live"] / "quem" / f"{int(draft['who'].get('foto') or 1)}.jpg" if draft.get("who") else None
+    if not photo or not photo.is_file():
+        raise HTTPException(404)
+    return FileResponse(photo)
+
+
 @app.post("/comecar/{key}")
 async def begin(request: Request, key: str):
     """A ficha confirmada (e corrigida, se precisou): agora sim começa a análise."""
@@ -342,6 +362,12 @@ async def begin(request: Request, key: str):
     answer = str(form.get("duvida") or "").strip()
     if answer in draft["sheet"].get("duvida_opcoes", []):  # a resposta vira parte do pedido, para todas as IAs
         draft = {**draft, "request": f"{draft['request']}\n(Esclarecendo: {answer}.)"}
+    if draft.get("who") and str(form.get("quem_personagem") or "").strip():
+        from ..ai import who
+        fixed = {name: str(form.get(f"quem_{name}") or "").strip()[:400] for name in ("jogo", "personagem", "aparencia", "vida",
+                                                                                     "inimigos")}
+        who.confirm(draft["live"], {**draft["who"], **fixed})
+        draft = {**draft, "game": draft["game"] or fixed["jogo"]}
     aspect = "9:16" if form.get("formato") == "9:16" else "16:9"
     limits = DURATION[aspect]
     try:
@@ -397,7 +423,7 @@ def _start_analysis(draft: dict) -> str:
             output, candidates, summary = find_segments_with_map(source, brief + wishes, avoid, target * count, skip,
                                                                  progress=report, reuse_map=reuse_map,
                                                                  whole=sheet["inteiro"],
-                                                                 each=target if aspect == "9:16" else 0.0)
+                                                                 each=target if aspect == "9:16" else 0.0, game=game)
             if not candidates:
                 raise RuntimeError(f"A IA não achou trechos para o pedido. {summary}")
         else:
@@ -456,7 +482,7 @@ def _make_cut(live: Path, candidates: list, brief: str, avoid: str, target: floa
     warning = extra.get("warning")
     review.update(aspect=extra["aspect"], duration=extra["duration"], shorts=extra["shorts"], usage=plan.usage,
                   roteiro=getattr(plan, "script", {}),
-                  chips=extra["chips"], whole=extra["sheet"]["inteiro"], tutorial=bool(extra["sheet"].get("tutorial")),
+                  chips=extra["chips"], whole=extra["sheet"]["inteiro"], estilo=bool(extra["sheet"].get("modo_estilo")), tutorial=bool(extra["sheet"].get("tutorial")),
                   summary=(f"⚠️ {warning} " if warning else "") + plan.summary)
     save_review(folder, review)
     return folder
@@ -690,12 +716,12 @@ def export_cut(folder: Path, report) -> None:
     step = lambda done, total, text: report(0.85 * done / max(1, total), f"{text}: trecho {min(done + 1, total)} de {total}")
     path = export_plan(folder, items, aspect, review.get("shorts") if aspect == "9:16" else None, notes, step,
                        hook=review.get("hook", "") if aspect == "9:16" else "",
-                       fade_out=1.5 if review.get("whole") else 0.0)
+                       fade_out=1.5 if review.get("whole") else 0.0, titles=not review.get("estilo"))
     write_publication(folder, review.get("publication") or {}, items, aspect)
     report(0.9, "A IA está escolhendo as capas…")
     asked = logic.asked_info(folder)
     make_publication_covers(folder, review.get("publication") or {}, items, aspect, notes,
-                            get_channel(asked.get("canal", ""))["sobre"], str(asked.get("jogo") or ""))
+                            get_channel(asked.get("canal", ""))["sobre"], str(asked.get("jogo") or ""), textless=bool(review.get("estilo")))
     report(0.98, "Finalizando…")
     old = youtube.read_result(folder)  # gerar de novo não esquece que este vídeo já foi para o YouTube e o TikTok
     kept = {k: old[k] for k in ("youtube", "tiktok") if k == "youtube" and youtube.sent(folder) or k == "tiktok" and tiktok.sent(folder)}
@@ -859,9 +885,10 @@ def done_page(request: Request, name: str):
 @app.post("/pronto/{name}/capa", response_class=HTMLResponse)
 def cover_action(request: Request, name: str, n: int = Form(1), texto: str | None = Form(None),
                  fonte: str | None = Form(None), cor: str | None = Form(None), lado: str | None = Form(None),
-                 mover: int = Form(0), altura: str | None = Form(None),
+                 mover: int = Form(0), altura: str | None = Form(None), limpa: bool = Form(False),
                  cena: float | None = Form(None)):
     from ..export.covers import LOCK, select_cover
+    texto = "" if limpa else texto  # o formulário não manda texto vazio
     folder = folder_of(name)
     covers_dir = folder / "capas"
     with LOCK:  # cliques seguidos: um de cada vez, senão dois gravam o capas.json juntos e ele estraga
@@ -954,9 +981,10 @@ def live_cover_part(request: Request, slug: str):
 @app.post("/capa-live/{slug}/capa", response_class=HTMLResponse)
 def live_cover_action(request: Request, slug: str, n: int = Form(1), texto: str | None = Form(None),
                       fonte: str | None = Form(None), cor: str | None = Form(None), lado: str | None = Form(None),
-                 mover: int = Form(0), altura: str | None = Form(None),
+                 mover: int = Form(0), altura: str | None = Form(None), limpa: bool = Form(False),
                       cena: float | None = Form(None)):
     from ..export.covers import LOCK, select_cover
+    texto = "" if limpa else texto  # o formulário não manda texto vazio
     from ..export.series import video_of
     folder = _live_cover_dir(slug)
     with LOCK:

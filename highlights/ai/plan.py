@@ -253,19 +253,24 @@ def build_map_from_index(
     briefing: str,
     avoid: str,
     target_duration: float,
+    scouted: list[dict] = (),
+    chosen: bool = False,
     settings: AISettings | None = None,
 ) -> tuple[dict, str]:
-    """Novo vídeo da mesma live: escolhe os trechos pelo índice em texto (sem imagens, poucos milhares de tokens)."""
+    """Novo vídeo da mesma live: escolhe os trechos pelo índice em texto (sem imagens, poucos milhares de tokens).
+    `scouted`: as sequências do olheiro (ai/scout.py). `chosen`: o índice acabou de ser feito para este pedido."""
     from .prompt import INDEX_PROMPT
     settings = settings or load_ai_settings()
     problem = check_ai_ready(settings)
     if problem:
         raise RuntimeError(problem)
     usage_ledger.ensure_budget(settings.daily_limit_usd)
-    entries = [{"start": s["start"], "end": s["end"], "descricao": s.get("descricao", ""), "cena": s.get("cena", "")}
+    entries = [{"start": s["start"], "end": s["end"], "descricao": s.get("descricao", ""), "cena": s.get("cena", ""),
+                **({"escolhido_antes": True, "forca": s.get("forca"), "short": s.get("short", 0)}
+                   if chosen and s.get("usar") else {})}
                for s in index.get("segmentos", [])]
     parts: list[Part] = [TextPart("Índice da live:\n" + json.dumps(
-        {"resumo": index.get("resumo", ""), "trechos": entries}, ensure_ascii=False, indent=1))]
+        {"resumo": index.get("resumo", ""), "trechos": entries, **({"olheiro": scouted} if scouted else {})}, ensure_ascii=False, indent=1))]
     style = style_prompt()
     if style:
         parts.append(TextPart(style))

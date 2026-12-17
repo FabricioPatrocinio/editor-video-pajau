@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 REQUESTS_FILE = Path("data") / "pedidos.json"
-FIELDS = ("pedido", "ignorar", "jogo", "pular", "formato", "duracao", "quantidade", "inteiro", "caminho")
+FIELDS = ("pedido", "ignorar", "jogo", "pular", "formato", "duracao", "quantidade", "inteiro", "modo_estilo", "caminho")
 KEEP, SHOW = 60, 12
 
 

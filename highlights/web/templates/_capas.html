@@ -18,6 +18,7 @@
     <input type="hidden" name="n" value="{{ selected }}">
     <input class="form-control" name="texto" value="{{ c.text }}" maxlength="40" aria-label="Texto da capa">
     <button class="btn btn-ghost">Trocar texto</button>
+    <button type="button" class="btn btn-ghost" hx-post="{{ action }}" hx-vals='{"n": {{ selected }}, "limpa": true}' hx-target="#capas">Sem texto</button>
   </form>
   <small class="muted d-block mt-n2 mb-3">Ponha *asteriscos* na palavra que deve ficar colorida.</small>
 

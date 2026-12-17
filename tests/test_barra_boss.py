@@ -75,3 +75,24 @@ def test_fica_com_a_barra_mais_grossa(tmp_path, monkeypatch):
     assert boss.find_box("v.mp4", tmp_path, [{"start": 10.0, "end": 50.0}], []) == thick
     saved = json.loads((tmp_path / boss.FILE).read_text())
     assert saved["h"] == thick["h"] and saved["medidas"] == {}  # as medições da barra errada não valem
+
+
+def test_cenario_vermelho_numa_foto_nao_estraga_a_barra_da_ia(monkeypatch):
+    """16/12, Dohatsu: um bloco de cenário da mesma cor, numa foto só, virou a "barra mais grossa"."""
+    rough = {"x": 0.341, "y": 0.0465, "w": 0.315, "h": 0.0137}
+    left = iter([0.2, 0.18, 0.15, 0.12, 0.1, 0.08, 0.05])  # a vida que resta encolhe: a largura não é a da barra
+
+    def stripes(video, times, box):
+        bars = [{**rough, "w": next(left)}]
+        return [{"x": 0.262, "y": 0.012, "w": 0.228, "h": 0.049}, *bars] if times[0] < 20 else bars
+    monkeypatch.setattr(health, "stripes", stripes)
+    assert boss._life("v.mp4", {"start": 10, "end": 50}, rough) == rough
+
+
+def test_barra_da_versao_que_errava_e_procurada_de_novo(tmp_path, monkeypatch):
+    (tmp_path / boss.FILE).write_text(json.dumps({"x": 0.27, "y": 0.01, "w": 0.15, "h": 0.035, "v": 2, "medidas": {}}))
+    right = {"x": 0.34, "y": 0.047, "w": 0.31, "h": 0.0137}
+    monkeypatch.setattr("highlights.ai.hud.locate_boss_bar", lambda frame: (right, "uso"))
+    monkeypatch.setattr(boss.subprocess, "run", lambda *a, **k: None)
+    monkeypatch.setattr(health, "stripes", lambda *a: [])
+    assert boss.find_box("v.mp4", tmp_path, [{"start": 10.0, "end": 50.0}], []) == right

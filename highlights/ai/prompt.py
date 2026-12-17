@@ -34,6 +34,8 @@ Como decidir:
   Se um estiver no meio de uma cena boa, aprove antes e depois dele.
 - Tela que escurece no meio da luta (golpe especial, câmera lenta, golpe finalizador) é o próprio golpe e costuma ser o
   momento mais bonito: nunca corte nem comece ou termine um trecho dentro dela. Pegue um pouco antes e o resultado depois.
+- "OLHEIRO" em "o_que_e" é uma sequência revista foto a foto, com os segundos. Se ela entra, entra INTEIRA, do começo ao fim,
+  sem corte no meio (no Short, pode ficar só a parte mais forte, até a última queda). A de força 3 é das melhores da live.
 - Se o pedido diz como o vídeo começa ou termina, isso é obrigatório: o primeiro ou o último trecho tem que ser
   exatamente essa cena, inteira, até ela acabar. Encurte os outros trechos para caber.
 - Faça exatamente o que o pedido descreve. Se ele cita um tipo de cena (ex.: inimigos comuns), não troque por outro
@@ -282,11 +284,14 @@ Se algo bom ficou de fora só por causa do item 1, cite no resumo como "ficou de
 - Fotos marcadas "SOM ALTO" são picos de som da live (golpe forte, explosão, o criador gritando ou rindo): olhe com
   atenção, costumam ser o momento cômico ou épico. Não é regra: som alto em menu, loading ou música de fundo não vale nada. Cutscene é um segmento separado da luta, e só é
   usar=true a do encontro com o boss e a da vitória (ou se o pedido quiser mais).
+- Inimigo comum não vale menos que boss: vários caindo em sequência, finalização de cinema e combo sem apanhar são 3. Se o
+  pedido é de inimigos comuns ou de sequência de mortes deles, boss não serve.
+- "luta": "comum" = luta contra inimigos comuns; "boss" = contra um boss; "" = sem luta. Preencha em todos, usados ou não.
 - Marque a luta INTEIRA num segmento só (ou um por fase), e não só o melhor instante: quem monta precisa de espaço.
 - "short": 0, menos quando o pedido é de vários Shorts (o briefing explica).
 - Para o vídeo, bastam trechos usar=true somando umas 3 vezes a duração alvo, espalhados pela live toda.
 - Separe cada tentativa: uma tela de morte ou derrota termina uma tentativa. Marque usar=false nas
-  tentativas e partes que o pedido manda ignorar (mortes, menus, loading, inimigos comuns, conversa).
+  tentativas e partes que o pedido manda ignorar (ex.: mortes, menus, loading, conversa).
 - Para usar=true, start e end devem cobrir o trecho inteiro com uma foto de folga antes e depois.
   Use os números t= das fotos; não invente horários fora do mapa.
 - Se o pedido disser para manter algo inteiro (ex.: "a última luta inteira"), mantenha em um único trecho.
@@ -307,7 +312,13 @@ Sua tarefa é escolher, para o NOVO pedido, quais trechos do índice usar (usar=
 - "o_que_ignorar" é regra absoluta e vence o resto do pedido.
 - Use só os horários do índice. Pode juntar trechos vizinhos do mesmo momento em um só.
 - Se o índice não tiver nada que atenda ao pedido, devolva todos com usar=false e diga no resumo o que faltou.
-- descricao: o que acontece, em poucas palavras. motivo: por que entra ou sai.
+- descricao: o que acontece, em poucas palavras. motivo: por que entra ou sai. "luta": "comum", "boss" ou "" (sem luta).
+- "olheiro" (se veio): as sequências de luta contra inimigos comuns, revistas foto a foto, com a contagem do que aconteceu.
+  É mais confiável que a descrição. "forca" 3 ali é o melhor da live: se o pedido aceita lutas, prefira essas, com
+  start e end cobrindo a sequência inteira; podem ser usadas mesmo fora dos trechos do índice.
+- Inimigo comum não vale menos que boss. Se o pedido é de inimigos comuns ou de sequência de mortes deles, boss não serve.
+- "escolhido_antes": true = quem viu as fotos já tinha escolhido este trecho para este mesmo pedido. Mantenha, a não ser que
+  o olheiro mostre coisa melhor, e mantenha o "short" e a "forca" dele.
 - "short": 0, menos quando o pedido é de vários Shorts (o briefing explica).
 - forca: 3 = um dos melhores para este pedido; 2 = bom; 1 = só se faltar coisa melhor. Trechos usar=true somando umas 3 vezes
   a duração alvo bastam.
@@ -337,8 +348,9 @@ MAP_SCHEMA: dict = {
                     "short": {"type": "integer"},
                     "motivo": {"type": "string"},
                     "cena": {"type": "string", "enum": ["", "encontro", "vitoria", "chegada"]},
+                    "luta": {"type": "string", "enum": ["", "comum", "boss"]},
                 },
-                "required": ["start", "end", "descricao", "usar", "forca", "short", "motivo", "cena"],
+                "required": ["start", "end", "descricao", "usar", "forca", "short", "motivo", "cena", "luta"],
                 "additionalProperties": False,
             },
         },
@@ -349,5 +361,5 @@ MAP_SCHEMA: dict = {
 
 MAP_JSON_INSTRUCTION = """\
 Responda somente com um objeto JSON válido, sem texto antes ou depois, neste formato:
-{"resumo": "...", "segmentos": [{"start": 0, "end": 0, "descricao": "...", "usar": true, "forca": 3, "short": 0, "motivo": "...", "cena": ""}]}
+{"resumo": "...", "segmentos": [{"start": 0, "end": 0, "descricao": "...", "usar": true, "forca": 3, "short": 0, "motivo": "...", "cena": "", "luta": "comum"}]}
 """

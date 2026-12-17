@@ -22,6 +22,10 @@ Você escolhe a gravação e escreve o que quer, do seu jeito. A IA transforma o
 ### 2. Mapa da live
 O PC mede o som da gravação inteira (de graça) e usa como raiz, como uma árvore: onde o som é mais forte, tira fotos pequenas bem próximas; no resto, fotos mais espaçadas, só para conferir se tem algo que o som não mostra. Nos picos (golpe forte, explosão, você gritando ou rindo) entra uma foto extra marcada "SOM ALTO". Nenhum trecho fica sem foto, e no total são uns 15% a menos de fotos que tirar uma a cada poucos segundos. `PAJAU_ARVORE=0` volta ao mapa de antes. O PC junta tudo em folhas e a IA olha essas folhas uma vez só. O resultado é um índice da live: o que acontece em cada parte. Na próxima vez que você pedir algo da mesma live, a IA usa o índice e não olha as fotos de novo.
 
+**Quem é quem.** Na primeira vez de cada personagem, a IA olha 16 fotos e mostra na tela quem é você, onde fica a sua barra de vida e como são os inimigos. Você confirma ou corrige, e isso acompanha o pedido em todas as etapas. Preencha o campo do jogo: sem ele a IA não chuta o nome. `PAJAU_QUEM=0` desliga.
+
+**Olheiro.** O mapa vê a live de longe e chama tudo de "luta com inimigos comuns". Uma vez por live, o olheiro revê só essas lutas, uma foto por segundo, e anota quem caiu, as finalizações de cinema, os golpes sofridos e a nota que o próprio jogo dá (SSS, combo). Quem dá a nota da sequência é o PC, sempre com a mesma conta, e sequência escolhida entra inteira. Fica guardado em `olheiro.json` e vale para todos os vídeos da mesma live. Leva de 3 a 6 minutos na primeira vez. Vem ligado na assinatura do Claude; com chave de API custaria uns US$ 0,60 a 1,50 por live, então só roda com `PAJAU_OLHEIRO=1`.
+
 ### 3. Medições no PC
 Sem IA, o Pajau mede o que dá para medir com precisão:
 - **Fala:** transcreve o áudio, para legenda e para entender o contexto. Começo e fim de cada corte nunca ficam no meio de uma frase: andam até 1,5 s para pegar a frase inteira ou sair dela.
@@ -39,6 +43,7 @@ O que o pedido proíbe vira intervalo proibido: a IA é avisada antes, e o que a
 - **Diretor:** a IA assiste à montagem em fotos, dá nota a cada cena e marca o golpe mais bonito. Se vê um menu por cima do jogo (roda de itens, inventário, mapa), aponta um de cada tipo, e o PC procura o mesmo menu quadro a quadro e corta, mesmo onde ele passou em menos de 1 s.
 - **Fiscal:** confere quadro a quadro a abertura, o final e o que foi proibido.
 - O PC então deixa as lutas correrem sem picotar, limita as cutscenes ao encontro com o boss e à vitória, e põe câmera lenta e zoom nos golpes mais fortes. Se o começo for fraco, abre com uma prévia do melhor momento. Todo Short de luta abre com 2,5 s do golpe mais forte, cortado logo antes do impacto; depois um corte seco volta ao começo da luta, com o gancho por cima. O 📈 Aprendizado compara a retenção aos 25% dos Shorts com e sem essa prévia.
+- **⚔️ Modo Estilo:** só jogada bonita, para quem gosta de ver habilidade. Sem golpe sofrido, sem cutscene, corte seco, sem legenda, sem gancho e sem nome na tela, com capa sem texto. Ligue no pedido ou escreva "só jogada bonita", "corte limpo". Nas lutas de boss, o PC mede pela barra de vida dele onde você mais tirou vida sem apanhar e entrega isso para a IA montar. O que você pedir diferente vale ("modo estilo com legenda"). Em qualquer vídeo, a tela Pronto tem o botão **Sem texto** na capa.
 - **Capítulos na tela (vídeo longo):** quando a história muda de lugar ou de boss, o nome aparece por uns segundos no canto ("TEMPLO KIYOMIZU-DERA", "SASAKI GANRYU").
 
 ### 5. Conferir
@@ -59,7 +64,7 @@ Na tela **📈 Aprendizado**, o Pajau lê a curva de retenção de cada vídeo p
 | Roda no PC (de graça) | Usa IA |
 |---|---|
 | Fotos do mapa, picos de som, transcrição, barra de vida, telas pretas | Entender o pedido |
-| Cortes, efeitos, transições, recorte vertical, legenda | Ler o mapa da live |
+| Cortes, efeitos, transições, recorte vertical, legenda | Ler o mapa da live, quem é quem e o olheiro |
 | Capas (montagem), envio ao YouTube e ao TikTok | Escolher trechos, diretor e fiscal |
 | Retenção × edição | Títulos, descrição e ideias de capa |
 

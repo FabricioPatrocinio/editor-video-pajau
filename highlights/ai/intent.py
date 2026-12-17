@@ -48,6 +48,8 @@ Preencha SÓ o que ele disse. O que ele não disse fica vazio ("", 0, false ou l
 - "tutorial": true se ele quer um vídeo que ENSINA uma mecânica, dica ou técnica ("ensinando", "tutorial", "como fazer",
   "dica de timing"). Só mostrar um golpe bonito não é tutorial. "mecanica": o que ensinar, em poucas palavras
   ("o timing do Issen", "o parry"); "" se não é tutorial.
+- "modo_estilo": true se ele quer só jogada bonita, sem história nem texto por cima ("só estilo", "corte limpo",
+  "mostrando habilidade", "combo sem interrupção", "gameplay limpa"). Só pedir as melhores lutas não é isso.
 - "legenda", "zoom_reacoes", "gancho": "sim" ou "nao" se ele pediu ou dispensou; senão "".
   gancho = o texto grande no topo no começo do Short. "gancho_texto": as palavras exatas, se ele deu.
 
@@ -84,6 +86,7 @@ INTENT_SCHEMA: dict = {
         "gancho_texto": _TEXT,
         "tutorial": {"type": "boolean"},
         "mecanica": _TEXT,
+        "modo_estilo": {"type": "boolean"},
         "duvida": _TEXT,
         "duvida_opcoes": {"type": "array", "items": _TEXT},
     },
@@ -94,7 +97,7 @@ INTENT_SCHEMA["required"] = list(INTENT_SCHEMA["properties"])
 EMPTY: dict = {"formato": "", "duracao_segundos": 0, "inteiro": False, "quantidade": 0, "proibir": [], "proibir_outros": [],
                "manter_tela_preta": False, "comeco": "", "fim": "", "ordem_da_live": False, "transicoes": [],
                "cinematicas": [], "mostrar_derrotas": False, "camera_lenta": "",
-               "legenda": "", "zoom_reacoes": "", "gancho": "", "gancho_texto": "", "tutorial": False, "mecanica": "",
+               "legenda": "", "zoom_reacoes": "", "gancho": "", "gancho_texto": "", "tutorial": False, "mecanica": "", "modo_estilo": False,
                "duvida": "", "duvida_opcoes": []}
 INTENT_JSON = "Responda só com JSON, com todos estes campos: " + json.dumps(EMPTY, ensure_ascii=False)
 
@@ -127,6 +130,16 @@ def clean(raw: dict) -> dict:
     else:
         sheet["mecanica"] = ""
     return sheet
+
+
+def apply_style(sheet: dict) -> dict:
+    """Modo Estilo (#53): luta limpa, sem texto e sem interrupção. O que a pessoa pediu diferente continua valendo."""
+    if not sheet.get("modo_estilo") or sheet["inteiro"] or sheet["tutorial"]:
+        return {**sheet, "modo_estilo": False}
+    quiet = {name: sheet[name] or "nao" for name in ("legenda", "zoom_reacoes")}
+    return {**sheet, **quiet, "gancho": sheet["gancho"] or ("" if sheet["gancho_texto"] else "nao"),
+            "proibir": sheet["proibir"] if sheet["mostrar_derrotas"] else list(RULES),
+            "transicoes": sheet["transicoes"] or ["corte"], "cinematicas": sheet["cinematicas"] or ["nenhuma"]}
 
 
 def read_request(request: str, avoid: str = "", style: str = "") -> tuple[dict, str]:
@@ -222,6 +235,8 @@ def chips(sheet: dict, aspect: str, seconds: float, count: int = 1) -> list[str]
         result.append("🎬 cenas do jogo: " + ", ".join(names[c] for c in sheet["cinematicas"]))
     if sheet.get("tutorial"):
         result.append("🎓 tutorial" + (f": {sheet['mecanica']}" if sheet.get("mecanica") else ""))
+    if sheet.get("modo_estilo"):
+        result.append("⚔️ modo estilo")
     if sheet["mostrar_derrotas"]:
         result.append("mostra derrotas")
     if sheet["transicoes"]:
@@ -255,6 +270,11 @@ def for_planner(sheet: dict) -> str:
         lines.append(f"MODO TUTORIAL: o vídeo ENSINA {sheet.get('mecanica') or 'a mecânica do pedido'}. Escolha cenas em que "
                      "a mecânica aparece com clareza, de preferência um erro (cedo ou tarde demais) e depois o acerto, "
                      "na ordem que ensina. Cada cena com o lance inteiro: o sinal, a ação e o resultado.")
+    if sheet.get("modo_estilo"):
+        lines.append("MODO ESTILO, vence as regras de roteiro: só jogada bonita e limpa, para quem gosta de ver habilidade. "
+                     "Trechos longos em que o jogador domina do começo ao fim (no vídeo longo, 20 a 60 s cada), sem história, "
+                     "sem chegada a áreas, sem caminhada e sem cutscene. Comece no golpe mais bonito e termine no melhor final. "
+                     "As sequências do OLHEIRO e de DOMÍNIO são as melhores candidatas.")
     if sheet.get("mostrar_derrotas"):
         lines.append("Ele QUER mostrar as próprias derrotas, sustos ou falhas: aqui elas são boas cenas.")
     if sheet.get("transicoes"):
