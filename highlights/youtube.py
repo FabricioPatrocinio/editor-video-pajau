@@ -372,6 +372,22 @@ def _channel_videos(channel: str, client: httpx.Client | None = None) -> list[di
         return get("videos", part="snippet,statistics,contentDetails,status", id=",".join(ids)).get("items", []) if ids else []
 
 
+def public_stats(ids: list[str], channel: str, client: httpx.Client | None = None) -> dict[str, dict]:
+    """Views e duração de vídeos públicos de qualquer canal, 50 por consulta (a leitura sem login não traz as views dos
+    Shorts). Precisa de uma conta conectada, só para ler."""
+    found: dict[str, dict] = {}
+    with client or httpx.Client(timeout=30) as http:
+        for start in range(0, len(ids), 50):
+            answer = _send(http, channel, "GET", f"{API}/videos", params={
+                "part": "statistics,contentDetails", "id": ",".join(ids[start:start + 50]), "maxResults": 50})
+            if answer.status_code != 200:
+                raise RuntimeError(_error(answer))
+            for item in answer.json().get("items", []):
+                found[item["id"]] = {"views": int(item.get("statistics", {}).get("viewCount", 0)),
+                                     "segundos": _seconds(item.get("contentDetails", {}).get("duration", ""))}
+    return found
+
+
 def channel_stats(channel: str, client: httpx.Client | None = None) -> list[dict]:
     """Os vídeos públicos do canal com views, likes, comentários, views por dia e a hora em que saíram."""
     now, found = real_now(), []

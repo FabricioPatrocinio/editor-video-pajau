@@ -115,8 +115,13 @@ def _channel_context(selected: str, panel: str = "", **extra) -> dict:
     """"Para qual canal?". Sem nenhum cadastrado, o cadastro já aparece aberto (com "Meu estilo", que costuma ser isso)."""
     known, channel = channels(), get_channel(selected)
     panel = panel or ("" if known else "novo")
-    typed = {"who": channel["arroba"] or channel["endereco"] or channel["nome"], "about": channel["sobre"]} \
-        if panel == "editar" else {"who": "", "about": "" if known else load_style()["estilo"]}
+    typed = {"who": channel["arroba"] or channel["endereco"] or channel["nome"], "about": channel["sobre"],
+             "inspiring": channel["inspira"]} if panel == "editar" else {"who": "", "about": "" if known else load_style()["estilo"],
+                                                                          "inspiring": ""}
+    from .. import references
+    read = {u: c for u, c in references._load().items() if u in references.handles(channel["inspira"])}
+    extra.setdefault("outliers", references.outliers(read, "9:16")[:5] + references.outliers(read, "16:9")[:5])
+    extra.setdefault("medians", references.medians(read))
     from ..language import CHOICES
     return {"channels": known, "channel": channel, "panel": panel, "languages": CHOICES, **typed, **extra}
 
@@ -132,10 +137,12 @@ def choose_channel(request: Request, canal: str = "", painel: str = ""):
 
 @app.post("/canais", response_class=HTMLResponse)
 def set_channel(request: Request, canal_id: str = Form(""), canal: str = Form(""), canal_quem: str = Form(""),
-                canal_sobre: str = Form("")):
+                canal_sobre: str = Form(""), canal_inspira: str = Form("")):
     first = not channels()
     try:
-        saved = save_channel(canal_quem, canal_sobre, canal_id)
+        saved = save_channel(canal_quem, canal_sobre, canal_id, canal_inspira)
+        from .. import references
+        references.refresh(references.handles(saved["inspira"]), stats=_public_stats(saved["id"]))  # já mostra a mediana
     except RuntimeError as error:
         return _channel_box(request, **_channel_context(canal_id or canal, "editar" if canal_id else "novo",
                                                         who=canal_quem, about=canal_sobre, error=str(error)))
@@ -306,6 +313,9 @@ async def analyze(request: Request):
         if problem:
             raise RuntimeError(problem)
         draft["channel"] = refresh(draft["channel"]["id"])
+        from .. import references
+        references.refresh(references.handles(draft["channel"].get("inspira", "")),  # uma vez por dia; fora do ar não trava
+                           stats=_public_stats(draft["channel"]["id"]))
         style = "\n".join(t for t in (load_style()["estilo"], draft["channel"]["sobre"]) if t)
         sheet, _ = intent.read_request(draft["request"], draft["avoid"], style)
         sheet["inteiro"] = sheet["inteiro"] or draft["whole"]
@@ -399,6 +409,20 @@ async def begin(request: Request, key: str):
                                              "sheet": sheet}), status_code=303)
 
 
+def _public_stats(key: str):
+    """Ler views de Shorts de outros canais pela API, se este canal tem conta conectada."""
+    return (lambda ids: youtube.public_stats(ids, key)) if youtube.account(key) else None
+
+
+def _inspiration(channel: dict, aspect: str) -> tuple[str, list[str]]:
+    """O resumo dos canais que inspiram, para a IA, e os nomes deles para a tela (#56)."""
+    from .. import references
+    urls = references.handles(channel.get("inspira", ""))
+    read = {u: c for u, c in references._load().items() if u in urls}
+    text = references.prompt(read, aspect)
+    return text, sorted({p["canal"] for p in references.outliers(read, aspect)[:8]}) if text else []
+
+
 def _start_analysis(draft: dict) -> str:
     """Começa a análise com tudo já decidido. Devolve o endereço da tela de progresso."""
     from ..ai.intent import chips, for_planner, full_avoid
@@ -412,6 +436,8 @@ def _start_analysis(draft: dict) -> str:
             shorts[name] = sheet[field] == "sim"
     channel = draft["channel"]
     tags = chips(sheet, aspect, target, count) + ([f"📺 {channel['nome']}"] if channel["id"] else [])
+    if inspired := _inspiration(channel, aspect)[1]:
+        tags.append(f"💡 Inspirado em {', '.join(inspired)}")
     if channel.get("idioma", "pt") != "pt":
         from ..language import CHOICES
         tags.append(f"🌎 {CHOICES[channel['idioma']]}")
@@ -446,7 +472,8 @@ def _start_analysis(draft: dict) -> str:
         info = {"pedido": request_text, "jogo": game, "aspect": aspect, "duracao": duration, "canal": channel["id"]}
         extra = {"aspect": aspect, "duration": duration, "shorts": shorts, "sheet": sheet, "chips": tags,
                  "quality": draft.get("quality", True), "language": channel.get("idioma", "pt"),
-                 "channel": "\n".join(t for t in (channel_prompt(channel, aspect), learned(aspect, channel["id"])) if t),
+                 "channel": "\n".join(t for t in (channel_prompt(channel, aspect), learned(aspect, channel["id"]),
+                                                   _inspiration(channel, aspect)[0]) if t),
                  "warning": " ".join(w for w in (sheet.get("aviso", "").replace("⚠️ ", ""), muted_warning(live)) if w)}
         if count == 1:
             folder = _make_cut(live, candidates, brief, avoid, target, info, extra,
@@ -493,6 +520,14 @@ def _make_cut(live: Path, candidates: list, brief: str, avoid: str, target: floa
         shutil.rmtree(folder, ignore_errors=True)
         raise RuntimeError(f"A IA não escolheu nenhum trecho. {plan.summary}")
     review = load_review(folder)
+    from .. import references
+    channel = get_channel(info.get("canal", ""))
+    read = {u: c for u, c in references._load().items() if u in references.handles(channel["inspira"])}
+    titles = (review.get("publication") or {}).get("titles") or []
+    kept = [t for t in titles if not references.too_close(t, read)]  # título quase igual ao de outro canal não passa
+    if read and kept != titles:
+        review["publication"] = {**review["publication"], "titles": kept or [next(
+            (i["chapter"] for i in review["items"] if i.get("chapter")), "Melhores momentos")]}
     warning = extra.get("warning")
     review.update(aspect=extra["aspect"], duration=extra["duration"], shorts=extra["shorts"], usage=plan.usage,
                   roteiro=getattr(plan, "script", {}),

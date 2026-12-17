@@ -57,6 +57,8 @@ O FFmpeg corta e monta tudo em **1440p a 60 fps** (Short em 1440×2560). No Shor
 - **TikTok:** o Short chega como rascunho na caixa de entrada do app.
 
 ### 8. Aprender
+**Canais que inspiram:** ao editar o canal, escreva até 5 @ de canais do nicho. Uma vez por dia, ao fazer um vídeo, o Pajau lê o que é público deles e acha os vídeos que saíram da curva (3 vezes a mediana do próprio canal ou mais). A IA recebe a ideia com a ordem de nunca copiar título, capa ou marca, e título quase igual ao de outro canal é barrado. As views dos Shorts deles só vêm com o YouTube conectado.
+
 **Idioma:** em "Para qual canal?", escolha português, inglês ou os dois. Vale para títulos, descrição, hashtags, gancho, capa e capítulos. Com os dois, o YouTube mostra a cada pessoa o título e a descrição no idioma dela, e você edita ambos na tela Pronto. A capa e os capítulos na tela do vídeo ficam no idioma principal. A legenda continua no idioma da fala.
 
 **Do Short ao vídeo completo:** para cada Short publicado, o Pajau acha o vídeo longo com a mesma luta (ou da mesma live, ou o mais novo do mesmo jogo). O YouTube não deixa programas preencherem o "Vídeo relacionado", então o Pajau dá o título para copiar, abre o Short no Studio e lembra em **🎞️ Vídeos** até você marcar **Já liguei**. Se o longo sair depois do Short, o lembrete aparece quando ele estiver no ar. O 📈 Aprendizado mostra as views por dia do longo antes e depois da ligação.
