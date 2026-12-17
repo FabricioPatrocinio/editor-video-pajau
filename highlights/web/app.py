@@ -1299,14 +1299,35 @@ def learning_page(request: Request):
     for_ai = {name: learn.context(aspect, data=data) for name, aspect in (("Shorts", "9:16"), ("vídeos longos", "16:9"))} if data else {}
     waiting = [v for v in data.get("videos", []) if not int((v["analise"].get("totais") or {}).get("views") or 0)]
     data = {**data, "videos": [v for v in data.get("videos", []) if v not in waiting]} if data else data
+    videos = data.get("videos", []) if data else []
+    by = {f"{name} por {label}": learn.groups(videos, short, key)
+          for short, name in ((True, "Shorts"), (False, "Vídeos longos")) for key, label in (("jogo_nome", "jogo"), ("faixa", "duração"))}
+    tests = [{**t, "conselho": learn.advice(t), "resultado": learn.test_result(t, videos)} for t in learn.load_tests()]
+    games = sorted({v["perfil"]["jogo_nome"] for v in videos if (v.get("perfil") or {}).get("jogo_nome")})
     return page(request, "aprendizado.html", data=data, published=len(published), missing=missing, enable_api=learn.ENABLE_API,
-                resumo=resumo, for_ai=for_ai, waiting=waiting,
+                by={k: v for k, v in by.items() if v}, tests=tests, games=games, bands=learn.SHORT_LENGTHS + learn.LONG_LENGTHS,
+                min_videos=learn.MIN_VIDEOS, resumo=resumo, for_ai=for_ai, waiting=waiting,
                 notice=_NOTICE.pop("aprendizado", ""), when=_day_hour_ts(data.get("lido_em")))
 
 
 def _day_hour_ts(stamp: float | None) -> str:
     from datetime import datetime
     return _day_hour(datetime.fromtimestamp(stamp).astimezone().isoformat()) if stamp else ""
+
+
+@app.post("/aprendizado/teste", dependencies=[Depends(same_site)])
+def learning_test(pergunta: str = Form(""), formato: str = Form("9:16"), chave: str = Form("jogo"), valor: str = Form(""),
+                  apagar: str = Form("")):
+    """Cria ou apaga um teste do canal (#58)."""
+    from .. import learn
+    if apagar:
+        learn.drop_test(apagar)
+    else:
+        try:
+            learn.new_test(pergunta, formato == "9:16", chave, valor)
+        except ValueError as error:
+            _NOTICE["aprendizado"] = str(error)
+    return RedirectResponse("/aprendizado#testes", status_code=303)
 
 
 @app.get("/aprendizado/conectar/{channel}")
@@ -1327,7 +1348,7 @@ def learning_read():
         try:
             learn.gather(folders, _cut_channel, load_review, kept_items,
                          lambda done, total, text: job.report(done / max(1, total), f"Vídeo {done + 1} de {total} · {text[:50]}"),
-                         linked=links.linked(_link_entries()))
+                         linked=links.linked(_link_entries()), info_of=logic.asked_info)
         except Exception as error:
             problem("aprendizado", error)
             _NOTICE["aprendizado"] = str(error)

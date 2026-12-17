@@ -61,7 +61,9 @@ def fetch(video_id: str, channel: str, client: httpx.Client | None = None) -> di
         curve = ask(metrics="audienceWatchRatio,relativeRetentionPerformance", dimensions="elapsedVideoTimeRatio",
                     sort="elapsedVideoTimeRatio")
         sources = ask(metrics="views", dimensions="insightTrafficSourceType", sort="-views")
-    return {"lido_em": time.time(), "totais": {k: v for k, v in totals.items() if v is not None},
+        days = ask(metrics="views", dimensions="day", sort="day")
+    return {"por_dia": {r["day"]: int(r["views"]) for r in days},
+            "lido_em": time.time(), "totais": {k: v for k, v in totals.items() if v is not None},
             "retencao": [[round(float(r["elapsedVideoTimeRatio"]), 3), round(float(r["audienceWatchRatio"]), 4),
                           round(float(r.get("relativeRetentionPerformance") or 0), 3)] for r in curve],
             "origens": {r["insightTrafficSourceType"]: int(r["views"]) for r in sources}}
@@ -102,6 +104,150 @@ def read(folder: Path, channel: str, force: bool = False) -> dict:
     found = fetch(sent["id"], channel)
     path.write_text(json.dumps(found, ensure_ascii=False), encoding="utf-8")
     return found
+
+
+# ---------------- Na mesma idade (#58) ----------------
+
+AGES = (1, 3, 7)  # 24 h, 72 h e 7 dias
+LATE = 2  # o YouTube leva uns 2 dias para fechar os números de um dia
+
+
+def at_age(by_day: dict[str, int], today: date | None = None) -> dict[str, int]:
+    """Views com 1, 3 e 7 dias de vida, contadas do primeiro dia com views. Só o que o YouTube já fechou: a idade que
+    ainda não chegou (ou não fechou) fica de fora, nunca estimada."""
+    if not by_day:
+        return {}
+    days = {date.fromisoformat(d): n for d, n in by_day.items()}
+    first, closed = min(days), (today or date.today()) - timedelta(days=LATE)
+    return {f"{age}d": sum(n for d, n in days.items() if d < first + timedelta(days=age))
+            for age in AGES if first + timedelta(days=age - 1) <= closed}
+
+
+SHORT_LENGTHS = ((30, "até 30 s"), (50, "30 a 50 s"), (75, "50 a 75 s"), (10 ** 6, "mais de 75 s"))
+LONG_LENGTHS = ((300, "até 5 min"), (600, "5 a 10 min"), (1200, "10 a 20 min"), (10 ** 6, "mais de 20 min"))
+
+
+def length_band(seconds: float, short: bool) -> str:
+    return next(name for limit, name in (SHORT_LENGTHS if short else LONG_LENGTHS) if seconds <= limit)
+
+
+def _median(values: list[float]) -> float:
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    return ordered[middle] if len(ordered) % 2 else (ordered[middle - 1] + ordered[middle]) / 2
+
+
+def groups(videos: list[dict], short: bool, key: str, age: str = "3d") -> list[dict]:
+    """Mediana de views na mesma idade, por jogo ou por faixa de duração. Só vídeos que já têm essa idade."""
+    found: dict[str, list[dict]] = {}
+    for video in videos:
+        profile = video.get("perfil") or {}
+        if video["short"] == short and age in profile.get("idade", {}) and profile.get(key):
+            found.setdefault(profile[key], []).append(video)
+    return sorted(({"nome": name, "videos": len(group), "mediana": round(_median([v["perfil"]["idade"][age] for v in group])),
+                    "faixas": [v["perfil"]["faixa"] for v in group], "jogos": [v["perfil"]["jogo"] for v in group]}
+                   for name, group in found.items()), key=lambda g: -g["mediana"])
+
+
+def _mostly(values: list[str]) -> str:
+    return max(set(values), key=values.count) if values else ""
+
+
+def compare_lessons(videos: list[dict]) -> list[dict]:
+    """Jogo e duração em 72 h. Só grupos com 3 vídeos ou mais. Se os jogos também diferem na duração, não dá para saber
+    qual das duas fez a diferença, e a lição diz isso."""
+    found = []
+    for short, name in ((True, "Shorts"), (False, "vídeos longos")):
+        for key, other, label in (("jogo_nome", "faixas", "jogo"), ("faixa", "jogos", "duração")):
+            ready = [g for g in groups(videos, short, key) if g["videos"] >= MIN_VIDEOS]
+            if len(ready) < 2:
+                continue
+            best, worst = ready[0], ready[-1]
+            text = (f"Em 72 h, {name} {'de ' if key == 'jogo_nome' else 'com '}{best['nome']} têm mediana de {best['mediana']} "
+                    f"views ({best['videos']} vídeos); {'de ' if key == 'jogo_nome' else 'com '}{worst['nome']}, "
+                    f"{worst['mediana']} ({worst['videos']}).")
+            mixed = _mostly(best[other]) != _mostly(worst[other])
+            if mixed:
+                text += (f" Mas os dois grupos também diferem na {'duração' if key == 'jogo_nome' else 'escolha do jogo'}: "
+                         "não dá para saber qual das duas coisas fez a diferença.")
+            elif worst["mediana"] and best["mediana"] < 1.3 * worst["mediana"]:
+                text += " A diferença é pequena: por enquanto, tanto faz."
+            found.append({"formato": name, "texto": text, "videos": best["videos"] + worst["videos"], "por": label,
+                          "forca": 0 if mixed else round(1 - worst["mediana"] / max(1, best["mediana"]), 2)})
+    return found
+
+
+# ---------------- Testes do canal (#58) ----------------
+
+TESTS = Path("data") / "testes.json"
+TEST_SIZE = 4
+
+
+def load_tests() -> list[dict]:
+    try:
+        return json.loads(TESTS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+
+
+def _save_tests(tests: list[dict]) -> None:
+    TESTS.parent.mkdir(parents=True, exist_ok=True)
+    TESTS.write_text(json.dumps(tests, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def new_test(question: str, short: bool, key: str, value: str, channel: str = "") -> dict:
+    """Um teste: "DMC5 funciona no canal?" = os próximos Shorts com o jogo DMC5, contra os outros Shorts do canal."""
+    if key not in ("jogo", "faixa") or not value.strip():
+        raise ValueError("Escolha o que testar.")
+    test = {"id": f"{int(time.time())}", "pergunta": " ".join(question.split())[:200] or f"{value} funciona no canal?",
+            "short": short, "chave": key, "valor": value.strip(), "canal": channel, "desde": date.today().isoformat(),
+            "fora": []}
+    _save_tests(load_tests() + [test])
+    return test
+
+
+def drop_test(test_id: str) -> None:
+    _save_tests([t for t in load_tests() if t["id"] != test_id])
+
+
+def advice(test: dict) -> str:
+    """O que fazer para o teste responder alguma coisa."""
+    what = "Shorts" if test["short"] else "vídeos longos"
+    keep = "a mesma faixa de duração" if test["chave"] == "jogo" else "o mesmo jogo"
+    return (f"Faça {TEST_SIZE} {what} com {test['valor']}, um por dia, perto do horário de sempre, e mantenha {keep} dos outros. "
+            f"O resultado sai quando os {TEST_SIZE} tiverem 3 dias de vida.")
+
+
+def _match(video: dict, test: dict) -> bool:
+    from .ai.who import _key
+    profile = video.get("perfil") or {}
+    if test["chave"] == "jogo":
+        return _key(profile.get("jogo_nome", "")) == _key(test["valor"])
+    return profile.get("faixa") == test["valor"]
+
+
+def test_result(test: dict, videos: list[dict], age: str = "3d") -> dict:
+    """Os vídeos do teste (publicados depois de começar e que batem com o que se testa) contra os outros do mesmo formato."""
+    mine = [v for v in videos if v["short"] == test["short"] and (not test.get("canal") or v.get("canal", "") == test["canal"])]
+    inside = [v for v in mine if _match(v, test) and (v.get("perfil") or {}).get("dia", "") >= test["desde"]
+              and v["id"] not in test.get("fora", [])]
+    others = [v for v in mine if not _match(v, test) and age in (v.get("perfil") or {}).get("idade", {})]
+    ready = [v for v in inside if age in (v.get("perfil") or {}).get("idade", {})]
+    result = {"videos": [{"id": v["id"], "titulo": v["titulo"], "url": v.get("url", ""), "pronto": v in ready} for v in inside],
+              "faltam": max(0, TEST_SIZE - len(ready))}
+    if len(ready) < TEST_SIZE or len(others) < MIN_VIDEOS:
+        result["resposta"] = (f"Ainda não dá para saber: {len(ready)} de {TEST_SIZE} vídeos do teste com 3 dias"
+                              + (f" e só {len(others)} outros para comparar." if len(others) < MIN_VIDEOS else "."))
+        return result
+    a, b = round(_median([v["perfil"]["idade"][age] for v in ready])), round(_median([v["perfil"]["idade"][age] for v in others]))
+    result.update(teste=a, outros=b)
+    if a >= 1.3 * b:
+        result["resposta"] = f"Funciona: mediana de {a} views em 72 h, contra {b} dos outros."
+    elif a <= 0.7 * b:
+        result["resposta"] = f"Não funcionou: mediana de {a} views em 72 h, contra {b} dos outros."
+    else:
+        result["resposta"] = f"Ficou parecido: {a} views em 72 h, contra {b} dos outros. Não muda nada escolher isso."
+    return result
 
 
 # ---------------- O que estava na tela ----------------
@@ -247,9 +393,23 @@ def lessons(videos: list[dict]) -> list[dict]:
     return sorted(found, key=lambda l: (l["formato"], -l["forca"]))
 
 
+def profile(performance: dict, review: dict, items: list[dict], info: dict, same_day: int) -> dict:
+    """O que muda de um vídeo para outro e pode explicar as views (#58)."""
+    from .ai.who import _key
+    short = review.get("aspect") == "9:16"
+    line = timeline(items)
+    seconds = line[-1]["ate"] if line else 0.0
+    by_day = performance.get("por_dia") or {}
+    game = " ".join(str(info.get("jogo") or "").split())
+    return {"jogo": _key(game), "jogo_nome": game, "duracao": round(seconds, 1), "faixa": length_band(seconds, short),
+            "modo": "estilo" if review.get("estilo") else "tutorial" if review.get("tutorial") else "história",
+            "idioma": (review.get("publication") or {}).get("idioma", "pt"), "mesmo_dia": same_day,
+            "dia": min(by_day) if by_day else "", "idade": at_age(by_day)}
+
+
 def gather(folders: list[Path], channel_of, load_review, kept_items, progress=lambda done, total, text: None,
-           linked: dict[str, list[str]] | None = None) -> dict:
-    """`linked`: {id do vídeo longo: [quando cada Short foi ligado a ele]} (links.py).
+           linked: dict[str, list[str]] | None = None, info_of=lambda folder: {}) -> dict:
+    """`info_of`: o pedido de cada corte (jogo). `linked`: {id do vídeo longo: [quando cada Short foi ligado a ele]} (links.py).
     Lê os números de cada corte publicado, cruza com a edição e guarda tudo em data/aprendizado.json."""
     videos, problems = [], []
     for number, folder in enumerate(folders):
@@ -271,9 +431,16 @@ def gather(folders: list[Path], channel_of, load_review, kept_items, progress=la
                 bridge.update(before_after(sent["id"], channel_of(folder), dates[0]))
             except Exception as error:
                 problems.append(f"{sent.get('titulo') or folder.name} (antes e depois de ligar): {error}")
-        videos.append({"ligacao": bridge, "id": sent.get("id"), "titulo": sent.get("titulo", ""), "url": sent.get("url", ""), "short": short,
+        info = info_of(folder)
+        videos.append({"perfil": profile(performance, review, kept_items(review), info, 0), "ligacao": bridge, "id": sent.get("id"), "titulo": sent.get("titulo", ""), "url": sent.get("url", ""), "short": short,
                        "pasta": str(folder), "canal": channel_of(folder), "analise": analyze(performance, kept_items(review), short)})
-    data = {"lido_em": time.time(), "videos": videos, "licoes": lessons(videos), "problemas": problems}
+    for video in videos:  # quantos do mesmo formato e canal saíram no mesmo dia (dividem o público)
+        day = video["perfil"]["dia"]
+        video["perfil"]["mesmo_dia"] = sum(1 for v in videos if day and v["perfil"]["dia"] == day and v["short"] == video["short"]
+                                           and v["canal"] == video["canal"])
+        names = [v["perfil"]["jogo_nome"] for v in videos if v["perfil"]["jogo"] == video["perfil"]["jogo"]]
+        video["perfil"]["jogo_nome"] = _mostly(names)  # "Onimusha" e "ONIMUSHA" viram um nome só
+    data = {"lido_em": time.time(), "videos": videos, "licoes": lessons(videos) + compare_lessons(videos), "problemas": problems}
     SUMMARY.parent.mkdir(parents=True, exist_ok=True)
     SUMMARY.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     return data
