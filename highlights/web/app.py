@@ -1306,8 +1306,19 @@ def learning_page(request: Request):
     games = sorted({v["perfil"]["jogo_nome"] for v in videos if (v.get("perfil") or {}).get("jogo_nome")})
     return page(request, "aprendizado.html", data=data, published=len(published), missing=missing, enable_api=learn.ENABLE_API,
                 by={k: v for k, v in by.items() if v}, tests=tests, games=games, bands=learn.SHORT_LENGTHS + learn.LONG_LENGTHS,
-                min_videos=learn.MIN_VIDEOS, resumo=resumo, for_ai=for_ai, waiting=waiting,
+                min_videos=learn.MIN_VIDEOS, goals=_goals(data), resumo=resumo, for_ai=for_ai, waiting=waiting,
                 notice=_NOTICE.pop("aprendizado", ""), when=_day_hour_ts(data.get("lido_em")))
+
+
+def _goals(data: dict) -> list[dict]:
+    """Um cartão de meta por canal (#59)."""
+    from .. import goal
+    found = []
+    for key, numbers in ((data or {}).get("metas") or {}).items():
+        account = youtube.account(key)
+        found.append({**goal.progress(numbers), "canal": (account or {}).get("nome") or get_channel(key)["nome"] or "Seu canal",
+                      "erros": numbers.get("erros") or [], "perto": numbers.get("perto") or {}})
+    return found
 
 
 def _day_hour_ts(stamp: float | None) -> str:

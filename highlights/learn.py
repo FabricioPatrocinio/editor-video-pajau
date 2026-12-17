@@ -440,7 +440,16 @@ def gather(folders: list[Path], channel_of, load_review, kept_items, progress=la
                                            and v["canal"] == video["canal"])
         names = [v["perfil"]["jogo_nome"] for v in videos if v["perfil"]["jogo"] == video["perfil"]["jogo"]]
         video["perfil"]["jogo_nome"] = _mostly(names)  # "Onimusha" e "ONIMUSHA" viram um nome só
-    data = {"lido_em": time.time(), "videos": videos, "licoes": lessons(videos) + compare_lessons(videos), "problemas": problems}
+    from . import goal
+    goals = {}
+    for key in dict.fromkeys(channel_of(folder) for folder in folders):  # cada canal vê só a própria meta
+        try:
+            numbers = goal.fetch(key)
+            goals[key] = {**numbers, "perto": goal.closer([v for v in videos if v["canal"] == key])}
+        except Exception as error:
+            problems.append(f"meta do canal: {error}")
+    data = {"lido_em": time.time(), "videos": videos, "licoes": lessons(videos) + compare_lessons(videos), "problemas": problems,
+            "metas": goals}
     SUMMARY.parent.mkdir(parents=True, exist_ok=True)
     SUMMARY.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     return data
@@ -491,6 +500,9 @@ def context(aspect: str, channel: str = "", data: dict | None = None) -> str:
     if part["piores"]:
         lines.append(f"- Seguraram menos: {show(part['piores'])}")
     lines += [f"- {text}" for text in part["licoes"]]
+    from .goal import context as goal_line
+    if line := goal_line(((load() if data is None else data).get("metas") or {}).get(channel)):
+        lines.append(line)
     lines.append("- Use isso para escolher os trechos, a ordem, o gancho e o título: repita o tipo de momento que segurou o "
                  "público e evite o que fez sair. Não copie títulos.")
     return "\n".join(lines)

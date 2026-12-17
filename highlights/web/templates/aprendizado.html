@@ -23,6 +23,30 @@
   {% endfor %}
 </div>
 {% endif %}
+{% for g in goals %}
+<div class="pj-card mb-3" id="meta">
+  <div class="label">💰 Meta do canal{{ " · " ~ g.canal if goals|length > 1 }}</div>
+  {% if not g.etapa %}<div>✅ Os números já passam das regras que o Pajau conhece. Confira no YouTube Studio, aba <b>Ganhar</b>.</div>
+  {% else %}
+  <div class="mb-2">Próxima etapa: <b>{{ g.etapa.nome }}</b> · {{ g.etapa.inscritos }} inscritos e {{ "{:,}".format(g.etapa.horas).replace(",", ".") }} h <i>ou</i> {{ "{:,}".format(g.etapa.shorts).replace(",", ".") }} views de Short{% if g.etapa.nota %}<small class="muted d-block">{{ g.etapa.nota }}</small>{% endif %}</div>
+  {% for r in g.linhas %}
+  <div class="small d-flex justify-content-between mt-2"><span>{{ r.nome }}</span><span>{% if r.valor is none %}<span class="muted">não deu para ler</span>{% else %}<b>{{ "{:,}".format(r.valor|round|int).replace(",", ".") }}</b> de {{ "{:,}".format(r.meta).replace(",", ".") }}{% endif %}</span></div>
+  {% if r.valor is not none %}<div class="progress" style="height: 6px" role="progressbar" aria-label="{{ r.nome }}" aria-valuenow="{{ (r.parte * 100)|round|int }}" aria-valuemin="0" aria-valuemax="100"><div class="progress-bar bg-warning" style="width: {{ (r.parte * 100)|round(1) }}%"></div></div>
+  <small class="muted">{% if r.falta %}faltam {{ "{:,}".format(r.falta|round|int).replace(",", ".") }}{% if r.quando %} · {{ r.quando }}{% endif %}{% else %}✅ alcançado{% endif %}</small>{% endif %}
+  {% endfor %}
+  <small class="muted d-block mt-2">Precisa dos inscritos <b>e</b> de um dos outros dois. {% if not g.ritmo %}O ritmo aparece quando o canal tiver 4 semanas. {% endif %}É estimativa: o número oficial está no YouTube Studio, aba <b>Ganhar</b>.</small>
+  {% endif %}
+  {% if g.perto.horas or g.perto.inscritos %}
+  <div class="small fw-bold mt-3">🎯 O que mais aproxima (vídeos do Pajau)</div>
+  <ul class="small mb-0">
+    {% for v in g.perto.horas %}<li><a class="link" href="{{ v.url }}" target="_blank" rel="noopener">{{ v.titulo }}</a> <span class="muted">· {{ v.valor }} h assistidas</span></li>{% endfor %}
+    {% for v in g.perto.inscritos %}<li><a class="link" href="{{ v.url }}" target="_blank" rel="noopener">{{ v.titulo }}</a> <span class="muted">· {{ v.valor|int }} inscritos · {{ "Short" if v.short else "vídeo longo" }}</span></li>{% endfor %}
+  </ul>
+  <small class="muted">Horas de Short não contam para a meta: quem traz horas é vídeo longo e live.</small>
+  {% endif %}
+  {% if g.erros %}<small class="muted d-block mt-2">Não deu para ler tudo: {{ g.erros|join(" · ") }}</small>{% endif %}
+</div>
+{% endfor %}
 {% if not published %}<p class="muted">Quando o Pajau publicar vídeos no YouTube, os números deles aparecem aqui.</p>{% endif %}
 
 {% if resumo %}
