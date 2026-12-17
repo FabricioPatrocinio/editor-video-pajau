@@ -31,6 +31,12 @@
     · <button type="button" class="btn btn-sm btn-link link p-0 align-baseline" hx-get="/canais?canal={{ channel.id }}&painel=editar" hx-target="#canal" hx-swap="outerHTML" hx-params="none">editar</button>
     {% if channel.sobre %}<span class="d-block text-truncate" title="{{ channel.sobre }}">{{ channel.sobre }}</span>{% endif %}
   </small>
+  <div class="d-flex align-items-center gap-2 mt-2">
+    <label class="small muted text-nowrap" for="canal-idioma">Títulos, descrição e capa em</label>
+    <select class="form-select form-select-sm w-auto" name="idioma" id="canal-idioma" hx-post="/canais/idioma" hx-trigger="change" hx-include="#canal" hx-params="canal,idioma" hx-target="#canal" hx-swap="outerHTML">
+      {% for key, text in languages.items() %}<option value="{{ key }}" {% if key == channel.idioma %}selected{% endif %}>{{ text }}</option>{% endfor %}
+    </select>
+  </div>
   {% endif %}
 </div>
 {% if moved %}<textarea class="form-control" name="estilo" id="estilo" rows="2" hx-swap-oob="true" placeholder="Ex.: cortes secos, manter a reação depois da vitória"></textarea>{% endif %}

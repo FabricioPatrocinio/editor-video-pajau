@@ -19,6 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
+from . import language
 from .ai.config import env_int
 from .ai.plan import Candidate, PlanItem, ReviewPlan, build_review_plan
 from .analysis.transcribe import transcribe_windows, transcription_enabled
@@ -484,7 +485,7 @@ def _teach(output: Path, clean: list[dict], sheet: dict, briefing: str, plan: Re
     from .ai import tutorial
     try:
         clean, titles, usage = tutorial.teach(video_path(output), clean, sheet.get("mecanica", ""), briefing,
-                                              output / "tutorial")
+                                              output / "tutorial", (plan.publication or {}).get("idioma", "pt"))
     except Exception as error:
         problem("ia.tutorial", error, pasta=output.name)
         warnings.append(f"⚠️ Não consegui escrever os passos do tutorial ({error}): o vídeo sai sem os textos.")
@@ -631,11 +632,13 @@ def _mark_dominance(output: Path, candidates: list[Candidate], ranges: list[tupl
 
 def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid: str, target_duration: float,
                  aspect: str = "16:9", progress: Progress = _no_progress, sheet: dict | None = None,
-                 channel: str = "", used: list[tuple[float, float]] = (), quality: bool = True) -> ReviewPlan:
+                 channel: str = "", used: list[tuple[float, float]] = (), quality: bool = True,
+                 choice: str = "pt") -> ReviewPlan:
     """Plano da IA com as regras do pedido valendo à força (ver analysis/rules.py): o que é proibido é medido
     antes, vai para a IA evitar, e o que ainda sobrar é cortado do plano. `sheet` é a ficha do pedido (ai/intent.py);
     sem ela (linha de comando), as regras saem das palavras do texto. `channel` é o canal em texto (channel_prompt).
-    `used`: o que já está em outro Short do mesmo pedido. `quality`: "1440p 60FPS" no título do vídeo longo."""
+    `used`: o que já está em outro Short do mesmo pedido. `quality`: "1440p 60FPS" no título do vídeo longo.
+    `choice`: o idioma da publicação (language.py)."""
     from . import montage
     from .ai import intent, who
     from .ai.config import env_flag
@@ -673,7 +676,9 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
     proven, _ = prove(guard.feats(output, [(c.start, c.end) for c in candidates]), briefing)
     progress(0.5, "A IA está montando o vídeo…")
     plan = build_review_plan(candidates, f"{asked}\nfeitos_comprovados: {', '.join(sorted(proven)) or 'nenhum'}",
-                             target_duration, avoid=avoid, aspect=aspect, channel=channel)
+                             target_duration, avoid=avoid, aspect=aspect, channel=channel, choice=choice)
+    if choice != "pt":  # vai junto dos textos: capa, capítulos e envio seguem o mesmo idioma
+        plan.publication = {**(plan.publication or {}), "idioma": choice}
     if whole and plan.items:
         only = max(plan.items, key=lambda item: item.end - item.start)
         start, end = min(i.start for i in plan.items), max(i.end for i in plan.items)
@@ -717,7 +722,7 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
         clean, spare = tidy(clean, spare, aspect == "9:16")
     if clean and not whole:  # #47: começo e fim nunca no meio de uma frase
         try:
-            spoken = [tuple(p) for p in json.loads((output / "falas.json").read_text(encoding="utf-8"))]
+            spoken = [tuple(p) for p in json.loads((guard.live_folder(output) / "falas.json").read_text(encoding="utf-8"))]
         except (OSError, ValueError):
             spoken = []
         clean = montage.whole_speech(clean, spoken, banned())
@@ -754,7 +759,7 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
     proven, denied = prove(guard.feats(output, used), briefing)
     plan.warnings += denied
     plan.publication = clean_publication(
-        plan.publication, next((i.chapter for i in plan.items if i.chapter), "Melhores momentos"), proven)
+        plan.publication, next((i.chapter for i in plan.items if i.chapter), language.fallback_title(choice)), proven)
     if sheet and sheet["gancho"] == "nao":
         plan.publication["hook"] = ""
     elif sheet and sheet["gancho_texto"]:
@@ -764,6 +769,7 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
     plan.publication = no_false_quality(plan.publication, label)
     if quality and aspect != "9:16":
         plan.publication = quality_tag(plan.publication, label)
+    _translate(output, plan)
     write_publication(output, plan.publication, [asdict(item) for item in plan.items], aspect)
     log_run(output, candidates, plan, briefing, avoid, target_duration, time.monotonic() - started)
     (output / "ia-plan.json").write_text(json.dumps({
@@ -783,6 +789,22 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
         "ficha": sheet,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
     return plan
+
+
+def _translate(output: Path, plan: ReviewPlan) -> None:
+    """Canal com dois idiomas: guarda a tradução junto dos textos. Se falhar, o vídeo sai só no idioma principal."""
+    target = language.second(plan.publication.get("idioma", "pt"))
+    if not target or not plan.items or not plan.publication.get("titles"):
+        return
+    from .ai.translate import translate
+    try:
+        plan.publication["traducao"], usage = translate(
+            plan.publication, [i.chapter for i in plan.items + plan.reserves], target)
+        plan.usage = f"{plan.usage} · tradução: {usage}" if plan.usage else usage
+    except Exception as error:
+        problem("ia.traducao", error, pasta=output.name)
+        plan.warnings.append(f"⚠️ Não consegui traduzir os textos para o {language.NAMES[target]} ({error}): "
+                             "eles saem só no idioma principal.")
 
 
 def video_path(output: Path) -> str:
@@ -894,7 +916,8 @@ def quality_tag(publication: dict, label: str) -> dict:
     pub["titles"] = [t if label.lower() in t.lower() or len(t) + len(label) + 1 > 100 else f"{t} {label}"
                      for t in pub.get("titles", [])]
     if label.lower() not in pub.get("description", "").lower():
-        pub["description"] = f"{pub.get('description', '').rstrip()}\n\n🎮 Gameplay em {label}.".lstrip()
+        pub["description"] = (f"{pub.get('description', '').rstrip()}\n\n🎮 Gameplay "
+                              f"{'in' if language.main(pub.get('idioma', 'pt')) == 'en' else 'em'} {label}.").lstrip()
     pub["hashtags"] = list(pub.get("hashtags", [])) + [t for t in ("#1440p", "#60fps") if t not in pub.get("hashtags", [])]
     return pub
 
@@ -915,6 +938,8 @@ def publication_text(publication: dict, items: list[dict], aspect: str) -> str:
     lines = ["## Títulos", ""] + [f"{i}. {title}" for i, title in enumerate(publication.get("titles", []), 1)]
     lines += ["", "## Descrição", "", publication.get("description", "").strip()]
     marks = chapters(items)
+    if language.main(publication.get("idioma", "pt")) == "en":  # trecho sem nome usa a etiqueta interna, que é em português
+        marks = chapters([{**i, "chapter": i.get("chapter") or "Gameplay"} for i in items])
     # O YouTube só mostra capítulos com 3 ou mais, começando em 0:00 e com pelo menos 10 s cada.
     long_enough = all(b[0] - a[0] >= 10 for a, b in zip(marks, marks[1:]))
     if aspect != "9:16" and len(marks) >= 3 and long_enough:
@@ -956,7 +981,7 @@ def make_publication_covers(output: Path, publication: dict, items: list[dict], 
                     context += ("\nA capa sai SEM TEXTO: a imagem precisa se segurar sozinha. Prefira o personagem inteiro, em "
                                 "pose forte ou no meio de um golpe, grande no quadro e com o fundo simples.")
                 picked, usage = pick_covers(scenes, folder / "cenas", context, aspect,
-                                            (publication or {}).get("feitos"))
+                                            (publication or {}).get("feitos"), (publication or {}).get("idioma", "pt"))
                 if picked:
                     ideas = picked
                     notes.append(f"Capas escolhidas pela IA · {usage}")

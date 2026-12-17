@@ -12,9 +12,11 @@ import uuid
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from . import language
+
 CHANNELS_FILE = Path("data") / "canais.json"
 DAY = 24 * 3600
-EMPTY = {"id": "", "endereco": "", "sobre": "", "nome": "", "arroba": "", "inscritos": 0, "shorts": [], "videos": [], "lido_em": 0}
+EMPTY = {"id": "", "endereco": "", "sobre": "", "idioma": "pt", "nome": "", "arroba": "", "inscritos": 0, "shorts": [], "videos": [], "lido_em": 0}
 
 
 def channel_url(text: str) -> str:
@@ -61,6 +63,12 @@ def remember(key: str) -> None:
     data = _load()
     if data["canais"]:
         _write({**data, "ultimo": key})
+
+
+def set_language(key: str, choice: str) -> None:
+    """O idioma do que este canal publica (language.py)."""
+    data = _load()
+    _write({**data, "canais": [{**c, "idioma": choice} if c["id"] == key else c for c in data["canais"]]})
 
 
 def remove_channel(key: str) -> None:
@@ -127,6 +135,7 @@ def save_channel(who: str, about: str, key: str = "") -> dict:
     identity = lambda c: (c["arroba"] or c["endereco"] or c["nome"]).lower()
     data = _load()
     same = [c["id"] for c in data["canais"] if c["id"] == key or identity(c) == identity(channel)]
+    channel["idioma"] = (old if old["id"] else get_channel(same[0] if same else ""))["idioma"]
     channel["id"] = old["id"] or (same[0] if same else uuid.uuid4().hex[:8])
     place = next((i for i, c in enumerate(data["canais"]) if c["id"] in same), len(data["canais"]))
     others = [c for c in data["canais"] if c["id"] not in same]
@@ -203,6 +212,7 @@ def channel_prompt(channel: dict, aspect: str) -> str:
     if posts or stats:
         lines.append("- Escreva no tom do canal, para o público dele, sem repetir título já usado. Views são só uma pista "
                      "(poucos vídeos, idades diferentes): aproveite o jeito dos que foram melhor, sem copiar. Esses títulos "
-                     "são de OUTROS vídeos: não provam nada sobre este. Escreva em português do Brasil, a não ser que "
-                     "\"Do que é\" peça outro idioma.")
+                     "são de OUTROS vídeos: não provam nada sobre este. " +
+                     ("Escreva em inglês, mesmo que eles estejam em português." if language.main(channel.get("idioma", "pt")) == "en" else
+                      "Escreva em português do Brasil, a não ser que \"Do que é\" peça outro idioma."))
     return "\n".join(lines)

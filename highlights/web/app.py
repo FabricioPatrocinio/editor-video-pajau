@@ -22,7 +22,7 @@ from fastapi.templating import Jinja2Templates
 
 from .. import tiktok, youtube
 from ..log import problem, warnings as log_warnings
-from ..channel import channel_prompt, channels, get_channel, last_used, refresh, remember, remove_channel, save_channel
+from ..channel import channel_prompt, channels, get_channel, last_used, refresh, remember, remove_channel, save_channel, set_language
 from ..ai.style import load_style, save_style_text
 from ..export.covers import COLORS, FONT_NAMES, FONTS, load_covers, restyle_cover, use_scene
 from ..export.shorts import CORNERS, camera_moment, camera_timeline, load_settings, preview_frame, save_settings, video_size, with_camera
@@ -117,7 +117,8 @@ def _channel_context(selected: str, panel: str = "", **extra) -> dict:
     panel = panel or ("" if known else "novo")
     typed = {"who": channel["arroba"] or channel["endereco"] or channel["nome"], "about": channel["sobre"]} \
         if panel == "editar" else {"who": "", "about": "" if known else load_style()["estilo"]}
-    return {"channels": known, "channel": channel, "panel": panel, **typed, **extra}
+    from ..language import CHOICES
+    return {"channels": known, "channel": channel, "panel": panel, "languages": CHOICES, **typed, **extra}
 
 
 def _channel_box(request: Request, **context) -> HTMLResponse:
@@ -143,6 +144,15 @@ def set_channel(request: Request, canal_id: str = Form(""), canal: str = Form(""
     if moved:  # o texto virou a descrição deste canal: deixar em "Meu estilo" valeria para os outros também
         save_style_text("")
     return _channel_box(request, **_channel_context(saved["id"]), moved=moved)
+
+
+@app.post("/canais/idioma", response_class=HTMLResponse)
+def channel_language(request: Request, canal: str = Form(""), idioma: str = Form("pt")):
+    from .. import language
+    if idioma not in language.CHOICES:
+        raise HTTPException(400, "Idioma desconhecido.")
+    set_language(canal, idioma)
+    return _channel_box(request, **_channel_context(canal))
 
 
 @app.post("/canais/remover", response_class=HTMLResponse)
@@ -402,6 +412,9 @@ def _start_analysis(draft: dict) -> str:
             shorts[name] = sheet[field] == "sim"
     channel = draft["channel"]
     tags = chips(sheet, aspect, target, count) + ([f"📺 {channel['nome']}"] if channel["id"] else [])
+    if channel.get("idioma", "pt") != "pt":
+        from ..language import CHOICES
+        tags.append(f"🌎 {CHOICES[channel['idioma']]}")
 
     def work(job: jobs.Job) -> str:
         from datetime import datetime
@@ -432,7 +445,7 @@ def _start_analysis(draft: dict) -> str:
         live = Path(output).resolve()
         info = {"pedido": request_text, "jogo": game, "aspect": aspect, "duracao": duration, "canal": channel["id"]}
         extra = {"aspect": aspect, "duration": duration, "shorts": shorts, "sheet": sheet, "chips": tags,
-                 "quality": draft.get("quality", True),
+                 "quality": draft.get("quality", True), "language": channel.get("idioma", "pt"),
                  "channel": "\n".join(t for t in (channel_prompt(channel, aspect), learned(aspect, channel["id"])) if t),
                  "warning": " ".join(w for w in (sheet.get("aviso", "").replace("⚠️ ", ""), muted_warning(live)) if w)}
         if count == 1:
@@ -474,7 +487,8 @@ def _make_cut(live: Path, candidates: list, brief: str, avoid: str, target: floa
     (folder / "candidates.json").write_text(json.dumps([asdict(c) for c in candidates], ensure_ascii=False),
                                             encoding="utf-8")
     plan = plan_with_ai(folder, candidates, brief, avoid, target, info["aspect"], progress=progress,
-                        sheet=extra["sheet"], channel=extra["channel"], used=list(used), quality=extra.get("quality", True))
+                        sheet=extra["sheet"], channel=extra["channel"], used=list(used), quality=extra.get("quality", True),
+                        choice=extra.get("language", "pt"))
     if not plan.items:
         shutil.rmtree(folder, ignore_errors=True)
         raise RuntimeError(f"A IA não escolheu nenhum trecho. {plan.summary}")
@@ -1049,7 +1063,9 @@ def _youtube_context(folder: Path, pub: dict) -> dict:
         suggested = [] if suggested == youtube.options(key)["horarios"] else suggested
     return {"configured": youtube.configured(), "account": youtube.account(key), "channel": get_channel(key), "sent": sent,
             "when": _day_hour(sent["agendado"]) if sent and sent.get("agendado") else "", "free": free, "short": short, "suggested": suggested, "options": youtube.options(key), "playlists": youtube.edits_playlists(key), "visibility": youtube.VISIBILITY, "error": error,
-            "title": draft.get("titulo") or (pub["titles"] or [""])[0], "description": draft.get("descricao") or pub["description"]}
+            "title": draft.get("titulo") or (pub["titles"] or [""])[0], "description": draft.get("descricao") or pub["description"],
+            "translation": {"titulo": (pub["traducao"]["titles"] or [""])[0], "descricao": pub["traducao"]["description"],
+                            **(draft.get("traducao") or {}), "nome": pub["traducao"]["nome"]} if pub["traducao"] else None}
 
 
 def _tiktok_context(folder: Path, pub: dict) -> dict:
@@ -1069,15 +1085,21 @@ def _day_hour(iso: str) -> str:
 
 
 def _publish(folder: Path, report, title: str = "", visibility: str = "", publish_at: str = "",
-             description: str | None = None, pace: bool = True) -> None:
+             description: str | None = None, pace: bool = True, translation: dict | None = None) -> None:
+    """`translation`: {"titulo", "descricao"} como a pessoa deixou na tela Pronto. Sem isso, vale a que a IA escreveu."""
     review = load_review(folder)
     aspect = review.get("aspect", "16:9")
     pub = publication_parts(review.get("publication") or {}, kept_items(review), aspect)
     covers = _covers_context(folder)
     cover = Path(covers["covers"][covers["selected"] - 1]["path"]) if covers["covers"] else None
-    youtube.publish(folder, _cut_channel(folder), title or (pub["titles"] or [""])[0],
+    title, other = title or (pub["titles"] or [""])[0], pub["traducao"]
+    if other:
+        pair = dict(zip(pub["titles"], other["titles"]))  # título mudado à mão não tem tradução pronta
+        translation = {"titulo": pair.get(title, ""), "descricao": other["description"], **(translation or {}), "idioma": other["idioma"]}
+    youtube.publish(folder, _cut_channel(folder), title,
                     pub["description"] if description is None else description, aspect == "9:16",
-                    (review.get("publication") or {}).get("hashtags") or [], cover, visibility, publish_at, report, pace)
+                    (review.get("publication") or {}).get("hashtags") or [], cover, visibility, publish_at, report, pace,
+                    choice=(review.get("publication") or {}).get("idioma", "pt"), translation=translation if other else None)
     _into_playlist(folder, aspect)
 
 
@@ -1455,7 +1477,8 @@ def youtube_cover(name: str, n: int = Form(0)):
 
 
 @app.post("/youtube/publicar/{name}", dependencies=[Depends(same_site)])
-def youtube_publish(name: str, titulo: str = Form(""), descricao: str | None = Form(None), visibilidade: str = Form("publico"), agendar: str = Form("")):
+def youtube_publish(name: str, titulo: str = Form(""), descricao: str | None = Form(None), visibilidade: str = Form("publico"), agendar: str = Form(""),
+                    titulo2: str | None = Form(None), descricao2: str | None = Form(None)):
     from datetime import datetime
     folder, publish_at = folder_of(name), ""
     if visibilidade == "agendar":
@@ -1475,7 +1498,8 @@ def youtube_publish(name: str, titulo: str = Form(""), descricao: str | None = F
 
     def work(job: jobs.Job) -> str:
         try:
-            _publish(folder, job.report, titulo, visibilidade, publish_at, descricao)
+            edited = {k: v for k, v in (("titulo", titulo2), ("descricao", descricao2)) if v is not None}
+            _publish(folder, job.report, titulo, visibilidade, publish_at, descricao, translation=edited)
         except Exception as error:
             problem("youtube.publicar", error, pasta=web_name(folder))
             _NOTICE[web_name(folder)] = str(error)

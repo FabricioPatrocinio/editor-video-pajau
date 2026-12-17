@@ -12,13 +12,19 @@ _KINDS = {
     "sem tomar dano": r"sem\s*(?:(?:tomar|levar|sofrer|receber|perder)\s*(?:\w+\s+){0,2})?(?:danos?|vida)\b"
                       r"|(?:zero|nenhum|0)\s*danos?\b|no[\s-]*damage\b|damageless\b"
                       r"|\bsem\s*apanhar\b"
+                      r"|\bflawless(?:ly)?\b|\buntouched\b|\bunscathed\b|\bunharmed\b|\bdamage[\s-]*free\b"
+                      r"|\bwithout\s+(?:(?:taking|getting|receiving)\s+)?(?:any\s+|a\s+single\s+)?damage\b"
+                      r"|\b(?:didn['’]?t|did\s+not|never)\s+(?:take|took)\s+(?:any\s+)?damage\b"
                       r"|\bnao\s+(?:tomei|levei|sofri|perdi)\s+(?:(?:nenhum\w*|um|uma|nada de)\s+)?(?:dano|vida)\b",
     "sem levar golpe": r"sem\s*(?:(?:tomar|levar|sofrer|receber)\s*(?:\w+\s+){0,2})?(?:golpes?|hits?)\b"
                        r"|(?:zero|nenhum|0)\s*(?:golpes?|hits?)\b|no[\s-]*hits?\b|hitless\b"
+                       r"|\bwithout\s+(?:(?:getting|being|taking)\s+)?(?:a\s+(?:single\s+)?|any\s+)?hits?\b"
+                       r"|\b(?:never|didn['’]?t|did\s+not)\s+(?:got|get|take|took)\s+(?:a\s+(?:single\s+)?|any\s+)?hits?\b"
                        r"|\bnao\s+(?:tomei|levei|sofri)\s+(?:(?:nenhum\w*|um)\s+)?(?:golpe|hit)\b",
     "sem morrer": r"sem\s*(?:morrer|mortes?)\b|(?:zero|nenhuma|0)\s*mortes?\b|no[\s-]*deaths?\b|deathless\b|\bnao\s+morri\b"
-                  r"|\binvict[oa]s?\b",
-    "de primeira": r"de\s*primeira\b|(?:na|em)\s*(?:uma\s*)?(?:primeira|unica)\s*tentativa|(?:first|1st|one)\s*try",
+                  r"|\binvict[oa]s?\b|\bwithout\s+(?:dying|(?:a\s+(?:single\s+)?|any\s+)?deaths?)\b"
+                  r"|\b(?:never|didn['’]?t|did\s+not)\s+die[d]?\b|\bundefeated\b|\bunbeaten\b",
+    "de primeira": r"de\s*primeira\b|(?:na|em)\s*(?:uma\s*)?(?:primeira|unica)\s*tentativa|(?:first|1st|one|single)[\s-]*(?:try|attempt)\b",
     "recorde": r"recorde?\s*mundial|world\s*record",
 }
 _CLAIM = re.compile("|".join(_KINDS.values()))
@@ -76,7 +82,7 @@ def trim(text: str, proven: set[str] | frozenset = frozenset()) -> str:
         text = text[:match.start()] + text[match.end():]
     text = re.sub(r"\(\s*\)|\[\s*\]", "", text)
     text = re.sub(r"\s*[|:–—-]\s*(?=[|:–—-]|$)", " ", re.sub(r"\s+", " ", text)).strip(" ,;|:–—-")
-    text = re.sub(r"\s+(?:e|com|em|no|na|de|do|da|o|a|and|with)[\s!?.]*$", "", text, flags=re.I).strip()
+    text = re.sub(r"(?:\s+(?:e|com|em|no|na|de|do|da|o|a|and|with|on|in|my|the|an|at|by|was|is))+[\s!?.]*$", "", text, flags=re.I).strip()
     return text if len(text.split()) >= 3 else ""
 
 

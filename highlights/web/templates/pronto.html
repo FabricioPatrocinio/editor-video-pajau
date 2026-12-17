@@ -15,12 +15,18 @@
       {% if pub.titles %}
       <div class="label">Títulos sugeridos</div>
       {% for t in pub.titles %}
-      <div class="copy-row"><span>{{ t }}</span><span class="text-nowrap">{% if yt.account %}<button class="btn btn-link link p-0 me-3" data-title="{{ t }}" onclick="document.querySelector('#yt-form [name=titulo]').value = this.dataset.title">usar</button>{% endif %}<button class="btn btn-link link p-0" data-copy="{{ t }}">copiar</button></span></div>
+      <div class="copy-row"><span>{{ t }}</span><span class="text-nowrap">{% if yt.account %}<button class="btn btn-link link p-0 me-3" data-title="{{ t }}"{% if pub.traducao %} data-other="{{ pub.traducao.titles[loop.index0] if pub.traducao.titles|length > loop.index0 else '' }}"{% endif %} onclick="document.querySelector('#yt-form [name=titulo]').value = this.dataset.title; const o = document.getElementById('titulo2'); if (o) o.value = this.dataset.other">usar</button>{% endif %}<button class="btn btn-link link p-0" data-copy="{{ t }}">copiar</button></span></div>
       {% endfor %}
       {% endif %}
       {% if pub.description or yt.account %}
       <div class="d-flex justify-content-between mt-3"><div class="label">Descrição</div><button class="btn btn-link link p-0 copy" data-copy-from="#descricao">copiar</button></div>
       <textarea id="descricao" class="form-control small" rows="7" name="descricao" form="yt-form" aria-label="Descrição">{{ yt.description }}</textarea>
+      {% endif %}
+      {% if yt.translation %}
+      <div class="label mt-4">🌎 Em {{ yt.translation.nome }}</div>
+      <small class="muted d-block mb-2">O YouTube mostra este título e esta descrição a quem usa {{ yt.translation.nome }}. Título em branco: vai sem tradução.</small>
+      <input class="form-control mb-2" id="titulo2" name="titulo2" form="yt-form" maxlength="100" value="{{ yt.translation.titulo }}" aria-label="Título em {{ yt.translation.nome }}">
+      <textarea class="form-control small" rows="6" name="descricao2" form="yt-form" aria-label="Descrição em {{ yt.translation.nome }}">{{ yt.translation.descricao }}</textarea>
       {% endif %}
     </div>
     {% include "_youtube.html" %}
