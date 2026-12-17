@@ -195,6 +195,38 @@ def _map_frames(path: Path, output: Path, duration: float, interval: float,
     return kept + _loud_photos(path, output, duration, [t for t, _ in kept], sound, progress)
 
 
+def live_output(path: Path) -> Path:
+    """A pasta da live em output/: sempre a mesma para o mesmo arquivo."""
+    stem = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in path.stem)[:40] or "live"
+    return Path("output") / f"{stem}-{_fingerprint(path)[:10]}"
+
+
+def _scout(path: Path, output: Path, duration: float, segments: list[dict], who_text: str, progress: Progress) -> list[dict]:
+    """As melhores sequências de luta da live (ai/scout.py). A IA revê as lutas uma vez só; sem ela, tudo segue como antes."""
+    from .ai import scout
+    if not scout.enabled():
+        return []
+    notes = scout.saved(output)
+    folder = output / "olheiro"
+    if notes is None:
+        try:
+            try:
+                from .analysis.audio import hot_blocks
+                hot = [(i * 10.0, i * 10.0 + 10) for i, loud in enumerate(hot_blocks(_sound(path, output, duration)[0])) if loud]
+            except Exception as error:  # sem som, só as lutas que o mapa achou
+                problem("som para o olheiro", error)
+                hot = []
+            spans = scout.fights(segments, hot, duration)
+            notes, usage = scout.watch(path, spans, folder, who_text, progress) if spans else ([], "sem lutas")
+            scout.save(output, notes, usage)
+        except Exception as error:
+            problem("ia.olheiro", error, pasta=output.name)
+            return []
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+    return scout.sequences(notes)
+
+
 def find_segments_with_map(
     source: str,
     briefing: str,
@@ -205,6 +237,7 @@ def find_segments_with_map(
     reuse_map: bool = True,
     whole: bool = False,
     each: float = 0.0,
+    game: str = "",
 ) -> tuple[Path, list[Candidate], str]:
     """Etapa 1 (mapa da live) + preparação da etapa 2 (zoom e fala nos trechos escolhidos).
 
@@ -212,14 +245,14 @@ def find_segments_with_map(
     Se o índice não tiver o que foi pedido, olha a live inteira como da primeira vez.
     each: duração de cada Short (0 no horizontal). Short precisa de espaço em volta do momento para a cena correr.
     whole (sem cortes no meio): não precisa de mapa, o único trecho é o vídeo todo."""
-    from .ai.plan import build_live_map
+    from .ai import scout, who
+    from .ai.plan import build_live_map, build_map_from_index
     from .analysis.audio import extract_mono_audio
     from .analysis.frames import sample_frames
     from .download.youtube import probe_video
 
     path = Path(source)
-    stem = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in path.stem)[:40] or "live"
-    output = Path("output") / f"{stem}-{_fingerprint(path)[:10]}"
+    output = live_output(path)
     output.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
 
@@ -239,7 +272,13 @@ def find_segments_with_map(
     # Até ~900 fotos pequenas (uns 45 mil tokens): com uma a cada 20 s, quase toda finalização ficava entre duas fotos.
     interval = min(float(os.getenv("PAJAU_MAPA_SEGUNDOS", "20") or 20), max(4.0, math.ceil(duration / 900)))
     index_file = output / "mapa.json"
-    live_map = None
+    live_map, found = None, []
+    people = {} if whole else who.identify(path, output, duration, game)
+    who_text = who.prompt_text(people)
+    briefing = f"{briefing}\n{who_text}".strip()
+    look = lambda index, low, high: [] if people.get("tem_luta") is False else _scout(
+        path, output, duration, index.get("segmentos", []), who_text,
+        lambda fraction, text: progress(low + (high - low) * fraction, text))
     if whole:
         low, high = 0.0, duration
         for start, end in sorted(ignore_intervals or []):  # "pular" só vale nas pontas
@@ -248,9 +287,9 @@ def find_segments_with_map(
             high = start if start < high <= end + 1 else high
         live_map, usage_text = {"segmentos": []}, "sem mapa (vídeo sem cortes no meio)"
     elif reuse_map and (index := _good_index(index_file)):
-        from .ai.plan import build_map_from_index
+        found = look(index, 0.05, 0.15)
         progress(0.15, "Live já mapeada: a IA escolhe pelo índice, sem olhar as fotos de novo...")
-        live_map, usage_text = build_map_from_index(index, briefing, avoid, target_duration)
+        live_map, usage_text = build_map_from_index(index, briefing, avoid, target_duration, _for_choice(found))
         if any(raw.get("usar") for raw in live_map.get("segmentos", [])):
             usage_text = f"pelo índice, sem fotos: {usage_text}"
         else:
@@ -265,9 +304,19 @@ def find_segments_with_map(
         progress(0.15, f"IA olhando o mapa da live ({len(frames)} fotos)...")
         live_map, usage_text = build_live_map(frames, output / f"mapa-{interval:g}-folhas", briefing, avoid, target_duration)
         index_file.write_text(json.dumps(live_map, ensure_ascii=False, indent=2), encoding="utf-8")
+        found = look(live_map, 0.22, 0.31)
+        if any(q["forca"] == 3 for q in found):  # o mapa escolheu de longe; agora escolhe sabendo o que o olheiro viu
+            progress(0.31, "A IA está escolhendo os trechos com o que o olheiro viu...")
+            try:
+                better, more = build_map_from_index(live_map, briefing, avoid, target_duration, _for_choice(found), True)
+                if any(raw.get("usar") for raw in better.get("segmentos", [])):
+                    live_map, usage_text = better, f"{usage_text} · escolha: {more}"
+            except Exception as error:
+                problem("ia.escolha com olheiro", error, pasta=output.name)
 
     chosen = [(low, high, "O vídeo inteiro, já pronto", 0)] if whole and high - low >= 5 else []
-    segments = _strongest(live_map.get("segmentos", []), target_duration, each)
+    live_map["segmentos"] = scout.strengthen(live_map.get("segmentos", []), found)
+    segments = _strongest(live_map["segmentos"], target_duration, each)
     if not each and not whole:
         segments = _with_story(live_map.get("segmentos", []), segments, avoid)
     for raw in segments:
@@ -281,6 +330,8 @@ def find_segments_with_map(
         if end - start >= 5:
             label = STORY.get(raw.get("cena") or "")
             text = str(raw.get("descricao", ""))
+            if raw.get("luta") == "boss" and not label and not scout.BOSS.search(text):
+                text = f"Boss: {text}"
             chosen.append((start, end, f"[{label}] {text}" if label else text, int(raw.get("short") or 0)))
     if not chosen:
         return output, [], live_map.get("resumo", "")
@@ -295,6 +346,9 @@ def find_segments_with_map(
         silent = sum(max(0.0, min(end, b) - max(start, a)) for a, b in muted)
         if silent > 0.5 * (end - start):
             description += " [ATENÇÃO: este trecho está sem áudio na live original]"
+        for seq in found:
+            if seq["forca"] > 1 and min(end, seq["end"]) - max(start, seq["start"]) >= 0.5 * (seq["end"] - seq["start"]):
+                description += f" [OLHEIRO, força {seq['forca']}: {scout.describe(seq)}]"
         candidates.append(Candidate(
             id=f"segmento-{index:02d}", start=start, end=end, score=1.0,
             previews=[str(f) for _, f in zoom], frame_times=[t for t, _ in zoom], description=description, short=short,
@@ -318,6 +372,14 @@ def find_segments_with_map(
         "segundos": round(time.monotonic() - started), "mapa_uso": usage_text,
     }, ensure_ascii=False), encoding="utf-8")
     return output, candidates, muted_warning(output) + live_map.get("resumo", "")
+
+
+def _for_choice(found: list[dict]) -> list[dict]:
+    """O que o olheiro viu, em texto curto, só as sequências que valem a pena (as 40 melhores, na ordem da live)."""
+    from .ai import scout
+    best = sorted((q for q in found if q["forca"] > 1), key=lambda q: -q["pontos"])[:40]
+    return [{"start": round(q["start"]), "end": round(q["end"]), "forca": q["forca"], "o_que": scout.describe(q)}
+            for q in sorted(best, key=lambda q: q["start"])]
 
 
 def _good_index(path: Path) -> dict | None:
@@ -548,6 +610,25 @@ def _boss_falls(output: Path, items: list[dict], warnings: list[str]) -> list[fl
     return found
 
 
+def _mark_dominance(output: Path, candidates: list[Candidate], ranges: list[tuple], warnings: list[str]) -> None:
+    """Modo Estilo: nas lutas de boss, o PC mede onde o jogador mais tirou vida sem apanhar e conta para quem monta."""
+    from .ai.scout import BOSS
+    from .analysis import boss
+    from .analysis.rules import live_folder
+    fights = [c for c in candidates if BOSS.search(c.description) and not c.description.startswith("[CENA DO JOGO")]
+    try:
+        found = boss.dominate(video_path(output), live_folder(output), [(c.start, c.end) for c in fights],
+                              [(a, b) for a, b, _ in ranges], warnings)
+    except Exception as error:
+        problem("domínio no boss", error, pasta=output.name)
+        return
+    for c in fights:
+        for w in found:
+            if c.start <= w["start"] and w["end"] <= c.end:
+                c.description += (f" [DOMÍNIO medido: t={w['start']:.0f} a {w['end']:.0f}, tirou {100 * w['tirou']:.0f}% da vida "
+                                  "do boss sem apanhar]")
+
+
 def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid: str, target_duration: float,
                  aspect: str = "16:9", progress: Progress = _no_progress, sheet: dict | None = None,
                  channel: str = "", used: list[tuple[float, float]] = (), quality: bool = True) -> ReviewPlan:
@@ -556,7 +637,7 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
     sem ela (linha de comando), as regras saem das palavras do texto. `channel` é o canal em texto (channel_prompt).
     `used`: o que já está em outro Short do mesmo pedido. `quality`: "1440p 60FPS" no título do vídeo longo."""
     from . import montage
-    from .ai import intent
+    from .ai import intent, who
     from .ai.config import env_flag
     from .analysis import rules as guard
     started = time.monotonic()
@@ -567,6 +648,7 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
     if not whole and not (sheet and sheet["mostrar_derrotas"]):
         rules = rules | {"surra", "tela de morte"}
     avoid, asked = intent.full_avoid(avoid, sheet or {}), f"{briefing}\n{intent.for_planner(sheet or {})}".strip()
+    asked = f"{asked}\n{who.prompt_text(who.load(guard.live_folder(output)))}".strip()
     ranges, warnings = [], []
     if whole and (strict or avoid.strip()):
         warnings.append("⚠️ Você pediu sem cortes no meio: o que era para ignorar só saiu se estava no começo ou no fim.")
@@ -584,6 +666,8 @@ def plan_with_ai(output: Path, candidates: list[Candidate], briefing: str, avoid
     for candidate in candidates:
         candidate.forbidden = [{"de": round(a, 1), "ate": round(b, 1), "motivo": kind} for a, b, kind in ranges
                                if b > candidate.start and a < candidate.end]
+    if sheet and sheet.get("modo_estilo") and env_flag("PAJAU_BARRA_BOSS", True):
+        _mark_dominance(output, candidates, ranges, warnings)
     from .honesty import clean_publication, prove
     # Antes da escolha não se sabe quais trechos entram: só é feito comprovado o que vale para todos os candidatos.
     proven, _ = prove(guard.feats(output, [(c.start, c.end) for c in candidates]), briefing)
@@ -706,7 +790,9 @@ def video_path(output: Path) -> str:
 
 
 def export_plan(output: Path, items: list[PlanItem] | list[dict], aspect: str, shorts: dict | None = None,
-                notes: list[str] | None = None, progress=None, hook: str = "", fade_out: float = 0.0) -> Path:
+                notes: list[str] | None = None, progress=None, hook: str = "", fade_out: float = 0.0,
+                titles: bool = True) -> Path:
+    """`titles`: o nome do capítulo na tela do vídeo longo (o Modo Estilo sai sem texto nenhum)."""
     from .export.ffmpeg import export_cuts
     from .export.transitions import join_with_transitions, recompresses
 
@@ -714,7 +800,7 @@ def export_plan(output: Path, items: list[PlanItem] | list[dict], aspect: str, s
     rows = [item if isinstance(item, dict) else asdict(item) for item in items]
     if not rows:
         raise RuntimeError("Nenhum trecho aprovado para exportar.")
-    if aspect != "9:16":
+    if aspect != "9:16" and titles:
         from .export.cards import chapter_cards
         rows = chapter_cards(rows)
     cuts = [Cut(start=float(row["start"]), end=float(row["end"]), score=float(row.get("confidence", 1.0))) for row in rows]
@@ -850,7 +936,8 @@ def write_publication(output: Path, publication: dict, items: list[dict], aspect
 
 
 def make_publication_covers(output: Path, publication: dict, items: list[dict], aspect: str,
-                            notes: list[str] | None = None, about: str = "", game: str = "") -> list[dict]:
+                            notes: list[str] | None = None, about: str = "", game: str = "",
+                            textless: bool = False) -> list[dict]:
     """3 capas. A IA escolhe as cenas olhando as 12 mais fortes (uma imagem só, ~2 mil tokens);
     desligue com PAJAU_CAPA_IA=false. Sem IA, usa as ideias de capa que vieram no plano."""
     from .ai.config import env_flag
@@ -865,6 +952,9 @@ def make_publication_covers(output: Path, publication: dict, items: list[dict], 
                 from .ai.covers_ai import pick_covers
                 titles = (publication or {}).get("titles") or []
                 context = (titles[0] if titles else "gameplay") + (f"\nCanal: {about[:300]}" if about else "")
+                if textless:
+                    context += ("\nA capa sai SEM TEXTO: a imagem precisa se segurar sozinha. Prefira o personagem inteiro, em "
+                                "pose forte ou no meio de um golpe, grande no quadro e com o fundo simples.")
                 picked, usage = pick_covers(scenes, folder / "cenas", context, aspect,
                                             (publication or {}).get("feitos"))
                 if picked:
@@ -873,6 +963,9 @@ def make_publication_covers(output: Path, publication: dict, items: list[dict], 
         except Exception as error:
             problem("ia.capas", error, pasta=folder.name)
             notes.append(f"Capas feitas sem a IA ({error})")
+    if textless:
+        ideas = [{**idea, "text": ""} for idea in ideas] or [
+            {"time": (i["start"] + i["end"]) / 2, "text": ""} for i in items[:3]]
     try:
         return make_covers(video, ideas, items, folder, aspect, game)
     except Exception as error:

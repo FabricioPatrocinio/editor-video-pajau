@@ -3,7 +3,7 @@
 <form id="entendi" method="post" action="/comecar/{{ key }}" class="pj-card mx-auto" style="max-width: 720px">
   <h4 class="fw-bold mb-1">Entendi assim. Está certo?</h4>
   <p class="muted mb-3">O que você escreveu vale mais do que o que estava marcado. Corrija aqui se precisar: a análise ainda não começou.</p>
-  <div class="reuse mb-4">{% for c in draft.changes %}<div>✏️ {{ c }}</div>{% endfor %}</div>
+  {% if draft.changes %}<div class="reuse mb-4">{% for c in draft.changes %}<div>✏️ {{ c }}</div>{% endfor %}</div>{% endif %}
   {% if sheet.duvida %}
   <div class="pj-card mb-4" style="border-color: var(--pj-accent, #f5c518)">
     <div class="label">❓ {{ sheet.duvida }}</div>
@@ -11,6 +11,23 @@
     <div class="form-check"><input class="form-check-input" type="radio" name="duvida" value="{{ option }}" id="d{{ loop.index }}" {% if loop.first %}checked{% endif %}><label class="form-check-label" for="d{{ loop.index }}">{{ option }}</label></div>
     {% endfor %}
     <div class="form-check"><input class="form-check-input" type="radio" name="duvida" value="" id="d0"><label class="form-check-label" for="d0">Tanto faz, a IA decide</label></div>
+  </div>
+  {% endif %}
+
+  {% if draft.who %}
+  <div class="pj-card mb-4">
+    <div class="label">🎮 Quem é quem</div>
+    <p class="muted mb-3">Para a IA nunca confundir você com um inimigo. Só pergunto na primeira vez de cada personagem. Corrija se precisar.</p>
+    <div class="row g-3">
+      <div class="col-md-5"><img src="/quem/{{ key }}.jpg" class="w-100 rounded" alt="Foto da gravação com o seu personagem"></div>
+      <div class="col-md-7">
+        {% for name, title in [("jogo", "Jogo"), ("personagem", "Você joga com"), ("aparencia", "Como ele é"), ("vida", "Sua barra de vida"), ("inimigos", "Os inimigos")] %}
+        <label class="label" for="quem_{{ name }}">{{ title }}</label>
+        {% if name in ("jogo", "personagem") %}<input class="form-control mb-2" id="quem_{{ name }}" name="quem_{{ name }}" maxlength="400" value="{{ draft.who[name] }}">
+        {% else %}<textarea class="form-control mb-2" rows="2" id="quem_{{ name }}" name="quem_{{ name }}" maxlength="400">{{ draft.who[name] }}</textarea>{% endif %}
+        {% endfor %}
+      </div>
+    </div>
   </div>
   {% endif %}
 

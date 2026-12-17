@@ -11,6 +11,7 @@ import unicodedata
 _KINDS = {
     "sem tomar dano": r"sem\s*(?:(?:tomar|levar|sofrer|receber|perder)\s*(?:\w+\s+){0,2})?(?:danos?|vida)\b"
                       r"|(?:zero|nenhum|0)\s*danos?\b|no[\s-]*damage\b|damageless\b"
+                      r"|\bsem\s*apanhar\b"
                       r"|\bnao\s+(?:tomei|levei|sofri|perdi)\s+(?:(?:nenhum\w*|um|uma|nada de)\s+)?(?:dano|vida)\b",
     "sem levar golpe": r"sem\s*(?:(?:tomar|levar|sofrer|receber)\s*(?:\w+\s+){0,2})?(?:golpes?|hits?)\b"
                        r"|(?:zero|nenhum|0)\s*(?:golpes?|hits?)\b|no[\s-]*hits?\b|hitless\b"

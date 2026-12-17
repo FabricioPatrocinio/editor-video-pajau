@@ -156,6 +156,7 @@ def render_cover(frame: Path, text: str, output: Path, aspect: str = "16:9", fon
                  sub: list[tuple[str, str]] = (), badge: str = "", level: str = "meio") -> Path:
     """`sub`: linhas menores embaixo do texto, [(texto, "pt", "en" ou "ja")]. `badge`: etiqueta no topo (a parte da série)."""
     middle = HEIGHTS.get(level, HEIGHTS["meio"])
+    bare = not text.replace("*", "").strip() and not sub and not badge  # capa sem texto: nem o nome do jogo, nem a sombra
     width, height = SIZES.get(aspect, SIZES["16:9"])
     side = side if side in SIDES else "direita"
     if aspect == "9:16":
@@ -169,7 +170,8 @@ def render_cover(frame: Path, text: str, output: Path, aspect: str = "16:9", fon
     x = max(0.0, min(photo.width - crop_w, focus * photo.width - crop_w / 2))
     y = (photo.height - crop_h) / 2
     image = _grade(photo.crop((int(x), int(y), int(x + crop_w), int(y + crop_h))).resize((width, height), Image.LANCZOS))
-    image = Image.composite(Image.new("RGB", (width, height), BLACK), image, _shade(width, height, side, middle))
+    if not bare:
+        image = Image.composite(Image.new("RGB", (width, height), BLACK), image, _shade(width, height, side, middle))
 
     marked = _marked(text)
     lines = _lines(" ".join(text.replace("*", "").split()))
@@ -220,7 +222,7 @@ def render_cover(frame: Path, text: str, output: Path, aspect: str = "16:9", fon
         image.paste(layer, (0, 0), layer)
     if badge:
         _badge(image, badge, side, accent if lines and lines[0] else COLORS.get(color, COLORS["amarelo"]))
-    if aspect == "9:16" and game.strip():
+    if aspect == "9:16" and game.strip() and not bare:
         _game_tag(image, game.strip(), COLORS[readable(color, image.crop((0, 0, width, int(height * 0.14))))])
 
     output.parent.mkdir(parents=True, exist_ok=True)
