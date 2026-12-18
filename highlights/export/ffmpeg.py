@@ -73,7 +73,8 @@ def _opened(keys, moment: float, width: int, height: int, shorts: dict) -> bool:
 
 def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspect: str = "16:9", mode: str = "precise",
                 focuses: list[float] | None = None, shorts: dict | None = None, notes: list[str] | None = None,
-                progress=None, hook: str = "", fade_out: float = 0.0, looks: list[dict] | None = None, draft: bool = False) -> list[Path]:
+                progress=None, hook: str = "", fade_out: float = 0.0, looks: list[dict] | None = None, draft: bool = False,
+                fps: str = "") -> list[Path]:
     """Corta cada trecho, com o efeito no golpe que estiver em `looks` ("impact" e "effect", effects.py). draft: os trechos ainda vão ser juntados
     com transições. No 9:16 aplica o layout do Short e, se ligada, a legenda. Áudio sempre normalizado."""
     from .shorts import (_clean, camera_timeline, caption_top, copy_fonts, punch_filter, reaction_peaks, subtitles_ass, track_action,
@@ -205,7 +206,7 @@ def export_cuts(video: str | Path, cuts: list[Cut], output_dir: str | Path, aspe
         command += ["-ar", "48000",
                     *(quality.DRAFT if draft else quality.FINAL),
                     # Mantém o fps da gravação (60 do OBS continua 60); acima de 60, limita em 60.
-                    "-fpsmax", "60", "-movflags", "+faststart", str(path)]
+                    *(["-r", fps] if fps else ["-fpsmax", "60"]), "-movflags", "+faststart", str(path)]
         # Roda dentro da pasta dos cortes: o filtro da legenda recebe só o nome do arquivo, sem caminho.
         subprocess.run(command, check=True, cwd=output_dir)
         paths.append(path)

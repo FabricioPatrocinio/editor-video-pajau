@@ -8,6 +8,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageOps
 
+from .. import language
 from ..export.covers import COLORS, FONTS, _font
 from ..honesty import claims
 from . import usage as usage_ledger
@@ -104,15 +105,15 @@ def scenes_sheet(scenes: list[dict], output: Path) -> Path:
 
 
 def pick_covers(scenes: list[dict], folder: Path, context: str, aspect: str = "16:9",
-                proven: list[str] | None = None) -> tuple[list[dict], str]:
-    """Devolve as ideias de capa (com o segundo da cena) e o texto de uso de tokens."""
+                proven: list[str] | None = None, choice: str = "pt") -> tuple[list[dict], str]:
+    """`choice`: o idioma da publicação (language.py). Devolve as ideias de capa (com o segundo da cena) e o texto de uso de tokens."""
     settings = load_ai_settings()
     usage_ledger.ensure_budget(settings.daily_limit_usd)
     sheet = scenes_sheet(scenes, folder / "folha.jpg")
     parts = [TextPart(f"Sobre o vídeo: {context or 'gameplay'}\nFeitos comprovados: {', '.join(proven or []) or 'nenhum'}\nCenas numeradas de 1 a {len(scenes)}:"),
              ImagePart(sheet)]
     result, usage = get_provider(settings).generate_plan(
-        COVER_PROMPT + (VERTICAL if aspect == "9:16" else ""), parts, COVER_SCHEMA, COVER_JSON)
+        language.prompt(COVER_PROMPT + (VERTICAL if aspect == "9:16" else ""), choice), parts, COVER_SCHEMA, COVER_JSON)
     usage_ledger.record(usage)
     ideas, used = [], set()
     for raw in result.get("covers", []):

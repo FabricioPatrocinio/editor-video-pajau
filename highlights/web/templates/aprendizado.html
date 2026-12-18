@@ -23,6 +23,30 @@
   {% endfor %}
 </div>
 {% endif %}
+{% for g in goals %}
+<div class="pj-card mb-3" id="meta">
+  <div class="label">💰 Meta do canal{{ " · " ~ g.canal if goals|length > 1 }}</div>
+  {% if not g.etapa %}<div>✅ Os números já passam das regras que o Pajau conhece. Confira no YouTube Studio, aba <b>Ganhar</b>.</div>
+  {% else %}
+  <div class="mb-2">Próxima etapa: <b>{{ g.etapa.nome }}</b> · {{ g.etapa.inscritos }} inscritos e {{ "{:,}".format(g.etapa.horas).replace(",", ".") }} h <i>ou</i> {{ "{:,}".format(g.etapa.shorts).replace(",", ".") }} views de Short{% if g.etapa.nota %}<small class="muted d-block">{{ g.etapa.nota }}</small>{% endif %}</div>
+  {% for r in g.linhas %}
+  <div class="small d-flex justify-content-between mt-2"><span>{{ r.nome }}</span><span>{% if r.valor is none %}<span class="muted">não deu para ler</span>{% else %}<b>{{ "{:,}".format(r.valor|round|int).replace(",", ".") }}</b> de {{ "{:,}".format(r.meta).replace(",", ".") }}{% endif %}</span></div>
+  {% if r.valor is not none %}<div class="progress" style="height: 6px" role="progressbar" aria-label="{{ r.nome }}" aria-valuenow="{{ (r.parte * 100)|round|int }}" aria-valuemin="0" aria-valuemax="100"><div class="progress-bar bg-warning" style="width: {{ (r.parte * 100)|round(1) }}%"></div></div>
+  <small class="muted">{% if r.falta %}faltam {{ "{:,}".format(r.falta|round|int).replace(",", ".") }}{% if r.quando %} · {{ r.quando }}{% endif %}{% else %}✅ alcançado{% endif %}</small>{% endif %}
+  {% endfor %}
+  <small class="muted d-block mt-2">Precisa dos inscritos <b>e</b> de um dos outros dois. {% if not g.ritmo %}O ritmo aparece quando o canal tiver 4 semanas. {% endif %}É estimativa: o número oficial está no YouTube Studio, aba <b>Ganhar</b>.</small>
+  {% endif %}
+  {% if g.perto.horas or g.perto.inscritos %}
+  <div class="small fw-bold mt-3">🎯 O que mais aproxima (vídeos do Pajau)</div>
+  <ul class="small mb-0">
+    {% for v in g.perto.horas %}<li><a class="link" href="{{ v.url }}" target="_blank" rel="noopener">{{ v.titulo }}</a> <span class="muted">· {{ v.valor }} h assistidas</span></li>{% endfor %}
+    {% for v in g.perto.inscritos %}<li><a class="link" href="{{ v.url }}" target="_blank" rel="noopener">{{ v.titulo }}</a> <span class="muted">· {{ v.valor|int }} inscritos · {{ "Short" if v.short else "vídeo longo" }}</span></li>{% endfor %}
+  </ul>
+  <small class="muted">Horas de Short não contam para a meta: quem traz horas é vídeo longo e live.</small>
+  {% endif %}
+  {% if g.erros %}<small class="muted d-block mt-2">Não deu para ler tudo: {{ g.erros|join(" · ") }}</small>{% endif %}
+</div>
+{% endfor %}
 {% if not published %}<p class="muted">Quando o Pajau publicar vídeos no YouTube, os números deles aparecem aqui.</p>{% endif %}
 
 {% if resumo %}
@@ -53,6 +77,44 @@
   {% endfor %}
 </div>
 {% endif %}
+
+{% if by %}
+<div class="pj-card mb-3">
+  <div class="label">🎮 Por jogo e por duração · views com 3 dias de vida</div>
+  <small class="muted d-block mb-2">Comparar na mesma idade é justo com vídeo novo. Mediana: metade foi melhor, metade pior. Grupo com menos de {{ min_videos }} vídeos ainda não vale como lição.</small>
+  <div class="row g-3">
+  {% for title, rows in by.items() %}
+  <div class="col-md-6"><div class="small fw-bold mb-1">{{ title }}</div>
+    <table class="table table-sm table-dark small mb-0"><tbody>
+    {% for g in rows %}<tr class="{{ 'muted' if g.videos < min_videos }}"><td>{{ g.nome }}</td><td class="text-end">{{ "{:,}".format(g.mediana).replace(",", ".") }} views</td><td class="text-end muted">{{ g.videos }} vídeo(s){{ " · poucos" if g.videos < min_videos }}</td></tr>{% endfor %}
+    </tbody></table></div>
+  {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+<div class="pj-card mb-3" id="testes">
+  <div class="label">🧪 Testes do canal</div>
+  <small class="muted d-block mb-2">Uma dúvida, como "DMC5 funciona no canal?". O Pajau diz quantos vídeos fazer, junta os que saírem e mostra a resposta.</small>
+  {% for t in tests %}
+  <div class="border-top border-secondary pt-2 mt-2">
+    <div class="d-flex justify-content-between gap-2"><b>{{ t.pergunta }}</b>
+      <form method="post" action="/aprendizado/teste" class="m-0" onsubmit="return confirm('Apagar este teste? Os vídeos continuam.')"><input type="hidden" name="apagar" value="{{ t.id }}"><button class="btn btn-link link p-0 small">apagar</button></form></div>
+    <div class="small">{{ "✅" if t.resultado.teste is defined else "⏳" }} {{ t.resultado.resposta }}</div>
+    {% if t.resultado.teste is not defined %}<small class="muted d-block">{{ t.conselho }}</small>{% endif %}
+    {% if t.resultado.videos %}<small class="muted d-block">No teste: {% for v in t.resultado.videos %}<a class="link" href="{{ v.url }}" target="_blank" rel="noopener">{{ v.titulo }}</a>{{ "" if v.pronto else " (esperando 3 dias)" }}{{ " · " if not loop.last }}{% endfor %}</small>{% endif %}
+  </div>
+  {% endfor %}
+  <form method="post" action="/aprendizado/teste" class="row g-2 mt-2">
+    <div class="col-12"><input class="form-control form-control-sm" name="pergunta" maxlength="200" placeholder="A dúvida. Ex.: DMC5 funciona no canal?" aria-label="A dúvida"></div>
+    <div class="col-md-3"><select class="form-select form-select-sm" name="formato" aria-label="Formato"><option value="9:16">Shorts</option><option value="16:9">Vídeos longos</option></select></div>
+    <div class="col-md-3"><select class="form-select form-select-sm" name="chave" aria-label="O que muda" onchange="document.getElementById('teste-jogo').classList.toggle('d-none', this.value !== 'jogo'); document.getElementById('teste-faixa').classList.toggle('d-none', this.value === 'jogo'); document.getElementById('teste-jogo').disabled = this.value !== 'jogo'; document.getElementById('teste-faixa').disabled = this.value === 'jogo'"><option value="jogo">Um jogo</option><option value="faixa">Uma duração</option></select></div>
+    <div class="col-md-4"><input class="form-control form-control-sm" name="valor" id="teste-jogo" list="teste-jogos" placeholder="Nome do jogo" aria-label="Jogo">
+      <datalist id="teste-jogos">{% for g in games %}<option value="{{ g }}">{% endfor %}</datalist>
+      <select class="form-select form-select-sm d-none" name="valor" id="teste-faixa" disabled aria-label="Duração">{% for _, name in bands %}<option>{{ name }}</option>{% endfor %}</select></div>
+    <div class="col-md-2"><button class="btn btn-ghost btn-sm w-100">Começar</button></div>
+  </form>
+</div>
 
 {% if waiting %}<small class="muted d-block mb-3">⏳ Ainda sem números ({{ waiting|length }}): {% for v in waiting %}{{ v.titulo }}{{ " · " if not loop.last }}{% endfor %}. O YouTube costuma levar 1 ou 2 dias.</small>{% endif %}
 

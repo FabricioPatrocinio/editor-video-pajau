@@ -10,6 +10,7 @@ from .config import AISettings, check_ai_ready, load_ai_settings
 from .prompt import MAP_JSON_INSTRUCTION, MAP_PROMPT, MAP_SCHEMA, SYSTEM_PROMPT
 from .providers import AIProvider, ImagePart, Part, TextPart, get_provider
 from .style import style_prompt
+from .. import language
 from ..export.sheets import build_sheets, build_timeline_sheets
 from ..export.transitions import TRANSITIONS
 
@@ -54,6 +55,7 @@ class PlanItem:
     effect: str = ""
     focus: float = 0.5  # onde está a ação na largura da tela (0 = esquerda, 1 = direita), para o Short
     steps: list = field(default_factory=list)  # modo tutorial: [{"em", "texto", "efeito"}] (export/tutorial.py)
+    source: str = ""  # vídeo com várias lives (#57): a gravação deste trecho; vazio = a do projeto
 
 
 @dataclass
@@ -231,6 +233,7 @@ def build_review_plan(
     provider: AIProvider | None = None,
     aspect: str = "16:9",
     channel: str = "",
+    choice: str = "pt",
 ) -> ReviewPlan:
     settings = settings or load_ai_settings()
     problem = check_ai_ready(settings)
@@ -243,7 +246,7 @@ def build_review_plan(
         return ReviewPlan([], [], "Nenhum candidato para analisar.", settings.label, "")
 
     provider = provider or get_provider(settings)
-    result, usage = provider.generate_plan(SYSTEM_PROMPT, parts)
+    result, usage = provider.generate_plan(language.prompt(SYSTEM_PROMPT, choice), parts)
     usage_ledger.record(usage)
     return plan_from_result(result, ranked, target_duration, settings.label, usage.text)
 

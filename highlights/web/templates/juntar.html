@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block content %}
+<form method="post" action="/juntar/{{ quote(name) }}" class="pj-card mx-auto" style="max-width: 760px" onsubmit="this.querySelector('[type=submit]').disabled = true">
+  <h4 class="fw-bold mb-1">Os bosses dessas lives</h4>
+  <p class="muted mb-3">A melhor vitória de cada já está marcada: menos golpes sofridos, depois a mais curta. Corrija o nome se o mesmo boss apareceu com nomes diferentes: com o mesmo nome, viram um só.</p>
+  {% for note in notes %}<div class="small mb-1">{{ note }}</div>{% endfor %}
+  {% for boss in data.bosses %}{% set n = loop.index0 %}
+  <div class="pj-card mt-3">
+    <div class="d-flex gap-2 align-items-center">
+      <input class="form-check-input mt-0" type="checkbox" name="incluir-{{ n }}" id="incluir-{{ n }}" {% if boss.incluir %}checked{% endif %} aria-label="Incluir {{ boss.nome }}">
+      <input class="form-control form-control-sm fw-bold" name="nome-{{ n }}" value="{{ boss.nome }}" maxlength="60" aria-label="Nome do boss">
+    </div>
+    {% for a in boss.tentativas if a.venceu %}
+    <div class="form-check mt-2 ms-4"><input class="form-check-input" type="radio" name="tentativa-{{ n }}" value="{{ a.id }}" id="t-{{ n }}-{{ loop.index }}" {% if a.id == boss.escolhida %}checked{% endif %}>
+      <label class="form-check-label small" for="t-{{ n }}-{{ loop.index }}">✅ {{ when[a.live] }} · {{ a.segundos // 60 }} min {{ a.segundos % 60 }} s · {% if a.golpes is none %}<span class="muted">sem barra para medir</span>{% else %}{{ a.golpes }} golpe(s) sofrido(s){% endif %}<span class="muted d-block">{{ a.descricao }}</span></label></div>
+    {% else %}
+    <small class="muted d-block mt-2 ms-4">Nenhuma vitória contra este boss nessas lives: fica de fora.</small>
+    {% endfor %}
+    {% set lost = boss.tentativas|rejectattr("venceu")|list %}{% if lost %}<small class="muted d-block ms-4 mt-1">+ {{ lost|length }} tentativa(s) que não venceram.</small>{% endif %}
+  </div>
+  {% endfor %}
+  <button type="submit" class="btn btn-pj w-100 mt-4">Montar o vídeo · {{ total }} com as escolhas de agora</button>
+  <small class="muted d-block mt-2 text-center">Depois você confere e troca a luta de cada boss na tela Conferir, como num vídeo comum.</small>
+</form>
+{% endblock %}

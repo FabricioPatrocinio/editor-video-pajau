@@ -14,6 +14,9 @@ def own_files(tmp_path, monkeypatch):
     from highlights import log
     from highlights import learn
     monkeypatch.setattr(learn, "SUMMARY", tmp_path / "aprendizado-de-teste.json")
+    monkeypatch.setattr(learn, "TESTS", tmp_path / "testes-de-teste.json")
+    from highlights import references
+    monkeypatch.setattr(references, "FILE", tmp_path / "referencias-de-teste.json")
     monkeypatch.setattr(log, "FOLDER", tmp_path / "logs-de-teste")
     monkeypatch.setattr(tiktok, "WAIT", 0.0)
     monkeypatch.setattr(youtube, "channel_agenda", lambda channel: [])  # nunca lê o canal de verdade

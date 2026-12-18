@@ -179,6 +179,11 @@ def previous_lives(limit: int = 6) -> list[dict]:
     return sorted(lives, key=lambda l: l["sort"], reverse=True)[:limit]
 
 
+def item_video(folder: Path, item: dict) -> str:
+    """A gravação de um trecho: a dele (vídeo com várias lives, #57) ou a do projeto."""
+    return item.get("source") or video_path(folder)
+
+
 def _plan_item(raw: dict) -> dict:
     names = {f.name for f in fields(PlanItem)}
     return asdict(PlanItem(**{k: v for k, v in raw.items() if k in names}))
@@ -244,8 +249,19 @@ def total_seconds(items: list[dict]) -> float:
 
 
 def publication_parts(publication: dict, items: list[dict], aspect: str) -> dict:
-    """Títulos separados e a descrição pronta (com capítulos e hashtags), para copiar com um clique."""
+    """Títulos separados e a descrição pronta (com capítulos e hashtags), para copiar com um clique. Em canal com dois
+    idiomas, "traducao" traz o mesmo no segundo: {"idioma", "titles" (na ordem dos originais), "description"}."""
+    from .. import language
+    saved = (publication or {}).get("traducao")
+    other = None
+    if saved:
+        names = saved.get("capitulos") or {}
+        told = publication_parts({**publication, "idioma": saved["idioma"], "titles": ["-"], "traducao": None,
+                                  "description": saved.get("description", "")},
+                                 [{**i, "chapter": names.get(i.get("chapter"), i.get("chapter"))} for i in items], aspect)
+        other = {"idioma": saved["idioma"], "nome": language.NAMES[saved["idioma"]], "titles": saved.get("titles") or [],
+                 "description": told["description"]}
     text = publication_text(publication, items, aspect)
     description = text.split("## Descrição", 1)[1] if "## Descrição" in text else ""
     description = description.split("## Ideias de capa", 1)[0].strip()
-    return {"titles": [t for t in (publication or {}).get("titles", []) if t], "description": description}
+    return {"titles": [t for t in (publication or {}).get("titles", []) if t], "description": description, "traducao": other}

@@ -109,12 +109,15 @@ def test_le_tres_relatorios_e_explica_permissao(tmp_path):
         if query.get("dimensions") == "insightTrafficSourceType":
             return httpx.Response(200, json={"columnHeaders": [{"name": "insightTrafficSourceType"}, {"name": "views"}],
                                              "rows": [["SHORTS", 900], ["YT_SEARCH", 40]]})
+        if query.get("dimensions") == "day":
+            return httpx.Response(200, json={"columnHeaders": [{"name": "day"}, {"name": "views"}], "rows": [["2026-12-01", 7]]})
         return httpx.Response(200, json={"columnHeaders": [{"name": "views"}, {"name": "averageViewPercentage"}],
                                          "rows": [[940, 81.5]]})
 
     found = learn.fetch("abc", "", httpx.Client(transport=httpx.MockTransport(api)))
     assert found["totais"] == {"views": 940, "averageViewPercentage": 81.5} and found["origens"]["SHORTS"] == 900
-    assert found["retencao"] == [[0.01, 1.0, 0.5], [0.02, 0.9, 0.5]] and len(asked) == 3
+    assert found["retencao"] == [[0.01, 1.0, 0.5], [0.02, 0.9, 0.5]] and len(asked) == 4
+    assert found["por_dia"] == {"2026-12-01": 7}
     for status, text, message in ((403, "insufficientPermissions", "Dar permissão de estatísticas"),
                                   (403, "accessNotConfigured", "YouTube Analytics API")):
         refuse = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(status, text=text)))
@@ -157,3 +160,42 @@ def test_tela_mostra_a_curva_e_pede_permissao(published, monkeypatch):
     assert "Meu Short" in page and "1.234 views" in page and "<polyline" in page and "feed de Shorts" in page
     assert "reviram" in page and "Dar permissão de estatísticas" not in page
     assert (published / learn.FILE).exists()  # guardado na pasta do corte: não lê de novo por 12 h
+
+
+def test_views_na_mesma_idade_sem_inventar_o_que_falta():
+    from datetime import date
+    days = {"2026-12-01": 100, "2026-12-02": 50, "2026-12-03": 30, "2026-12-05": 10}
+    assert learn.at_age(days, date(2026, 12, 20)) == {"1d": 100, "3d": 180, "7d": 190}
+    assert learn.at_age(days, date(2026, 12, 5)) == {"1d": 100, "3d": 180}  # o 7º dia ainda não fechou
+    assert learn.at_age(days, date(2026, 12, 2)) == {}
+    assert learn.length_band(64, True) == "50 a 75 s" and learn.length_band(30, True) == "até 30 s"
+
+
+def made(n, game, seconds, views, short=True, day="2026-12-01", channel="UC1"):
+    return {"id": f"{game}{n}", "titulo": f"{game} {n}", "short": short, "canal": channel, "analise": {"pronto": False},
+            "perfil": {"jogo": game.lower(), "jogo_nome": game, "faixa": learn.length_band(seconds, short), "dia": day,
+                       "idade": {"3d": views} if views is not None else {}}}
+
+
+def test_por_jogo_e_duracao_com_regra_dos_tres_e_mistura():
+    videos = [made(n, "Onimusha", 40, 300 + n) for n in range(4)] + [made(n, "DMC5", 40, 100) for n in range(3)]
+    found = learn.compare_lessons(videos)
+    assert len(found) == 1 and "Onimusha têm mediana de 302" in found[0]["texto"] and "não dá para saber" not in found[0]["texto"]
+    assert not learn.compare_lessons(videos[:6])  # DMC5 com 2 vídeos: nenhuma lição
+    mixed = [made(n, "Onimusha", 40, 300) for n in range(3)] + [made(n, "DMC5", 65, 100) for n in range(3)]
+    texts = [l["texto"] for l in learn.compare_lessons(mixed)]
+    assert len(texts) == 2 and all("não dá para saber" in t for t in texts)
+
+
+def test_teste_do_canal_responde_ou_espera():
+    test = learn.new_test("DMC5 funciona no canal?", True, "jogo", "dmc5")
+    assert "4 Shorts com dmc5" in learn.advice(test) and learn.load_tests()[0]["pergunta"] == "DMC5 funciona no canal?"
+    today = test["desde"]
+    others = [made(n, "Onimusha", 40, 300, day="2026-01-01") for n in range(5)]
+    old_dmc = [made(9, "DMC5", 40, 5, day="2026-01-01")]  # antes do teste: não conta
+    waiting = learn.test_result(test, others + old_dmc + [made(n, "DMC5", 40, 100, day=today) for n in range(3)])
+    assert "Ainda não dá para saber: 3 de 4" in waiting["resposta"] and len(waiting["videos"]) == 3
+    done = learn.test_result(test, others + old_dmc + [made(n, "DMC5", 40, 100, day=today) for n in range(4)])
+    assert done["resposta"].startswith("Não funcionou") and done["teste"] == 100 and done["outros"] == 300
+    learn.drop_test(test["id"])
+    assert learn.load_tests() == []

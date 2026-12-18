@@ -17,10 +17,11 @@
       <div class="col-md-5"><input class="form-control" name="canal_quem" value="{{ who }}" placeholder="@seucanal ou link" aria-label="@ ou link do canal"></div>
       <div class="col-md-7"><input class="form-control" name="canal_sobre" maxlength="800" value="{{ about }}" placeholder="Do que ele é? Ex.: bosses de jogos de ação" aria-label="Do que é o canal"></div>
     </div>
+    <input class="form-control mt-2" name="canal_inspira" maxlength="400" value="{{ inspiring }}" placeholder="Canais que me inspiram (opcional): até 5 @, separados por vírgula" aria-label="Canais que me inspiram">
     {% if error %}<div class="text-warning small mt-2" role="alert">⚠️ {{ error }}</div>{% endif %}
     <small class="muted d-block mt-2">Os títulos, a descrição e a capa passam a combinar com ele. Leio só o que é público, sem login. Canal novo, sem @? Escreva só um nome.</small>
     <div class="d-flex align-items-center gap-3 mt-2">
-      <button type="button" class="btn btn-ghost btn-sm" id="salvar-canal" hx-post="/canais" hx-include="#canal" hx-params="canal,canal_id,canal_quem,canal_sobre" hx-target="#canal" hx-swap="outerHTML" hx-disabled-elt="this">Salvar canal</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="salvar-canal" hx-post="/canais" hx-include="#canal" hx-params="canal,canal_id,canal_quem,canal_sobre,canal_inspira" hx-target="#canal" hx-swap="outerHTML" hx-disabled-elt="this">Salvar canal</button>
       {% if channels %}<button type="button" class="btn btn-sm btn-link link p-0" hx-get="/canais?canal={{ channel.id }}" hx-target="#canal" hx-swap="outerHTML" hx-params="none">Cancelar</button>{% endif %}
       {% if panel == "editar" %}<button type="button" class="btn btn-sm btn-link link p-0 ms-auto" hx-post="/canais/remover" hx-include="#canal" hx-params="canal_id" hx-confirm="Remover {{ channel.nome }} daqui? Nada muda no YouTube." hx-target="#canal" hx-swap="outerHTML">Remover</button>{% endif %}
     </div>
@@ -31,6 +32,19 @@
     · <button type="button" class="btn btn-sm btn-link link p-0 align-baseline" hx-get="/canais?canal={{ channel.id }}&painel=editar" hx-target="#canal" hx-swap="outerHTML" hx-params="none">editar</button>
     {% if channel.sobre %}<span class="d-block text-truncate" title="{{ channel.sobre }}">{{ channel.sobre }}</span>{% endif %}
   </small>
+  {% if outliers %}
+  <details class="pj-details mt-2"><summary class="small">💡 Fora da curva nos canais que inspiram ({{ outliers|length }})</summary>
+    {% for m in medians %}<small class="muted d-block mt-1">{{ m }}</small>{% endfor %}
+    <ul class="small mt-2 mb-0">{% for p in outliers %}<li><span>{{ p.titulo }}</span> <span class="muted">· {{ p.canal }} · {{ p.vezes }}× a mediana dele</span>
+      <button type="button" class="btn btn-link link p-0 small align-baseline" data-ideia="{{ p.titulo }}" onclick="const t = document.querySelector('textarea[name=pedido]'); t.value = 'Um vídeo com o mesmo tipo de ideia de \u201c' + this.dataset.ideia + '\u201d, mas com o meu jogo e do meu jeito. Sem copiar o título.'; t.focus()">Fazer algo assim</button></li>{% endfor %}</ul>
+  </details>
+  {% elif channel.inspira %}<small class="muted d-block mt-2">💡 Os canais que inspiram são lidos ao fazer o próximo vídeo. As views dos Shorts deles só vêm com o YouTube conectado neste canal.</small>{% endif %}
+  <div class="d-flex align-items-center gap-2 mt-2">
+    <label class="small muted text-nowrap" for="canal-idioma">Títulos, descrição e capa em</label>
+    <select class="form-select form-select-sm w-auto" name="idioma" id="canal-idioma" hx-post="/canais/idioma" hx-trigger="change" hx-include="#canal" hx-params="canal,idioma" hx-target="#canal" hx-swap="outerHTML">
+      {% for key, text in languages.items() %}<option value="{{ key }}" {% if key == channel.idioma %}selected{% endif %}>{{ text }}</option>{% endfor %}
+    </select>
+  </div>
   {% endif %}
 </div>
 {% if moved %}<textarea class="form-control" name="estilo" id="estilo" rows="2" hx-swap-oob="true" placeholder="Ex.: cortes secos, manter a reação depois da vitória"></textarea>{% endif %}

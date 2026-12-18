@@ -57,9 +57,17 @@ O FFmpeg corta e monta tudo em **1440p a 60 fps** (Short em 1440×2560). No Shor
 - **TikTok:** o Short chega como rascunho na caixa de entrada do app.
 
 ### 8. Aprender
+**Música no Short:** na tela Pronto, o Pajau mede em que segundos o Short corta e os golpes acertam, e diz qual BPM faz a batida cair neles, onde a música deve começar e onde fica o golpe mais forte (o lugar do refrão). A música em si você escolhe no app do TikTok, porque a biblioteca dele não abre para programas.
+
+**Várias lives num vídeo:** em "🎬 Juntar várias lives", na tela inicial, marque as lives do mesmo jogo. O Pajau usa o índice que já tem de cada uma (só uma chamada de texto, barata), junta as lutas por boss e marca a melhor vitória de cada: menos golpes sofridos pela barra de vida, depois a mais curta. Você corrige nomes e tentativas antes de montar, e em Conferir troca a luta de um boss pelas outras vitórias. Cada boss vira um capítulo. "Sem tomar dano" só se for verdade em todas as lutas.
+
+**Canais que inspiram:** ao editar o canal, escreva até 5 @ de canais do nicho. Uma vez por dia, ao fazer um vídeo, o Pajau lê o que é público deles e acha os vídeos que saíram da curva (3 vezes a mediana do próprio canal ou mais). A IA recebe a ideia com a ordem de nunca copiar título, capa ou marca, e título quase igual ao de outro canal é barrado. As views dos Shorts deles só vêm com o YouTube conectado.
+
+**Idioma:** em "Para qual canal?", escolha português, inglês ou os dois. Vale para títulos, descrição, hashtags, gancho, capa e capítulos. Com os dois, o YouTube mostra a cada pessoa o título e a descrição no idioma dela, e você edita ambos na tela Pronto. A capa e os capítulos na tela do vídeo ficam no idioma principal. A legenda continua no idioma da fala.
+
 **Do Short ao vídeo completo:** para cada Short publicado, o Pajau acha o vídeo longo com a mesma luta (ou da mesma live, ou o mais novo do mesmo jogo). O YouTube não deixa programas preencherem o "Vídeo relacionado", então o Pajau dá o título para copiar, abre o Short no Studio e lembra em **🎞️ Vídeos** até você marcar **Já liguei**. Se o longo sair depois do Short, o lembrete aparece quando ele estiver no ar. O 📈 Aprendizado mostra as views por dia do longo antes e depois da ligação.
 
-Na tela **📈 Aprendizado**, o Pajau lê a curva de retenção de cada vídeo publicado e cruza com a edição: em que trecho o público sai, onde volta para rever, se câmera lenta ou cutscene seguram ou espantam. Só vira lição o que se repete em 3 vídeos ou mais.
+Na tela **📈 Aprendizado**, o Pajau lê a curva de retenção de cada vídeo publicado e cruza com a edição: em que trecho o público sai, onde volta para rever, se câmera lenta ou cutscene seguram ou espantam. Só vira lição o que se repete em 3 vídeos ou mais. Ele também compara jogo e duração pelas views com 3 dias de vida (justo com vídeo novo) e avisa quando duas coisas mudaram juntas e não dá para saber qual pesou. No alto, **💰 Meta do canal** mostra inscritos, horas de vídeo longo e live (12 meses) e views de Short (90 dias), quanto falta para a próxima etapa de monetização e, com 4 semanas de canal, quando chegaria no ritmo atual. Horas de Short não contam. É estimativa: o número oficial está no YouTube Studio, aba Ganhar. As regras ficam em `highlights/monetizacao.json`. Em **🧪 Testes do canal**, você escreve uma dúvida ("DMC5 funciona no canal?"), faz os vídeos sugeridos e o Pajau responde quando eles tiverem 3 dias.
 
 ## O que usa IA e o que roda no PC
 

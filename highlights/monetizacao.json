@@ -1,0 +1,10 @@
+{
+ "fonte": "Conferido em 17/12/2026: https://support.google.com/youtube/answer/72851 e https://blog.youtube/news-and-events/youtube-partner-program-updates-2027-new-opportunities-earn/",
+ "etapas": [
+  {"nome": "Apoio dos fãs", "inscritos": 500, "horas": 3000, "shorts": 3000000, "desde": "2000-01-01",
+   "nota": "Clubes de canais, Super Thanks e compras. Também pede 3 vídeos públicos em 90 dias."},
+  {"nome": "Anúncios", "inscritos": 1000, "horas": 4000, "shorts": 10000000, "desde": "2000-01-01", "ate": "2027-01-31"},
+  {"nome": "Anúncios", "inscritos": 1000, "horas": 8000, "shorts": 20000000, "desde": "2027-02-01",
+   "nota": "Para quem entra no Programa de Parcerias a partir de 01/02/2027. Quem já está nele não muda."}
+ ]
+}

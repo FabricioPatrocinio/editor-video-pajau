@@ -12,9 +12,11 @@ import uuid
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from . import language
+
 CHANNELS_FILE = Path("data") / "canais.json"
 DAY = 24 * 3600
-EMPTY = {"id": "", "endereco": "", "sobre": "", "nome": "", "arroba": "", "inscritos": 0, "shorts": [], "videos": [], "lido_em": 0}
+EMPTY = {"id": "", "endereco": "", "sobre": "", "idioma": "pt", "inspira": "", "nome": "", "arroba": "", "inscritos": 0, "shorts": [], "videos": [], "lido_em": 0}
 
 
 def channel_url(text: str) -> str:
@@ -63,6 +65,12 @@ def remember(key: str) -> None:
         _write({**data, "ultimo": key})
 
 
+def set_language(key: str, choice: str) -> None:
+    """O idioma do que este canal publica (language.py)."""
+    data = _load()
+    _write({**data, "canais": [{**c, "idioma": choice} if c["id"] == key else c for c in data["canais"]]})
+
+
 def remove_channel(key: str) -> None:
     data = _load()
     _write({"canais": [c for c in data["canais"] if c["id"] != key],
@@ -96,7 +104,8 @@ def read_channel(url: str) -> dict:
         result.setdefault("arroba", page.get("uploader_id") or "")
         result.setdefault("descricao", (page.get("description") or "").strip()[:600])
         result.setdefault("inscritos", int(page.get("channel_follower_count") or 0))
-        result[tab] = [{"titulo": str(e["title"])[:120], "views": int(e.get("view_count") or 0)}
+        result[tab] = [{"titulo": str(e["title"])[:120], "views": int(e.get("view_count") or 0), "id": str(e.get("id") or ""),
+                        **({"segundos": int(e["duration"])} if e.get("duration") else {})}
                        for e in page.get("entries") or [] if e and e.get("title")]
     if len(failures) == 2:
         missing = any("404" in str(e) or "does not exist" in str(e) for e in failures)
@@ -105,7 +114,7 @@ def read_channel(url: str) -> dict:
     return result
 
 
-def save_channel(who: str, about: str, key: str = "") -> dict:
+def save_channel(who: str, about: str, key: str = "", inspiring: str | None = None) -> dict:
     """Cadastra ou muda um canal. `who` é o @, o link ou só um nome (canal novo, ou que não está no YouTube)."""
     who, about, old = " ".join((who or "").split()), (about or "").strip()[:800], get_channel(key)
     url = channel_url(who)
@@ -127,6 +136,9 @@ def save_channel(who: str, about: str, key: str = "") -> dict:
     identity = lambda c: (c["arroba"] or c["endereco"] or c["nome"]).lower()
     data = _load()
     same = [c["id"] for c in data["canais"] if c["id"] == key or identity(c) == identity(channel)]
+    before = old if old["id"] else get_channel(same[0] if same else "")
+    channel["idioma"] = before["idioma"]
+    channel["inspira"] = before["inspira"] if inspiring is None else " ".join(inspiring.split())[:400]
     channel["id"] = old["id"] or (same[0] if same else uuid.uuid4().hex[:8])
     place = next((i for i, c in enumerate(data["canais"]) if c["id"] in same), len(data["canais"]))
     others = [c for c in data["canais"] if c["id"] not in same]
@@ -203,6 +215,7 @@ def channel_prompt(channel: dict, aspect: str) -> str:
     if posts or stats:
         lines.append("- Escreva no tom do canal, para o público dele, sem repetir título já usado. Views são só uma pista "
                      "(poucos vídeos, idades diferentes): aproveite o jeito dos que foram melhor, sem copiar. Esses títulos "
-                     "são de OUTROS vídeos: não provam nada sobre este. Escreva em português do Brasil, a não ser que "
-                     "\"Do que é\" peça outro idioma.")
+                     "são de OUTROS vídeos: não provam nada sobre este. " +
+                     ("Escreva em inglês, mesmo que eles estejam em português." if language.main(channel.get("idioma", "pt")) == "en" else
+                      "Escreva em português do Brasil, a não ser que \"Do que é\" peça outro idioma."))
     return "\n".join(lines)

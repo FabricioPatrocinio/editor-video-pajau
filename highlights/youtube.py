@@ -18,6 +18,7 @@ from pathlib import Path
 
 import httpx
 
+from . import language
 from .realtime import real_now
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -230,21 +231,35 @@ def clean_text(text: str, limit: int) -> str:
     return (text or "").replace("<", "‹").replace(">", "›").strip()[:limit]
 
 
+def _description(text: str, vertical: bool) -> str:
+    if vertical and "#shorts" not in (text or "").lower():
+        text = f"{text or ''}\n\n#Shorts"
+    text = clean_text(text, 5000)
+    while len(text.encode()) > 5000:  # o limite é em bytes: acento conta dois
+        text = text[:-50]
+    return text
+
+
 def video_metadata(title: str, description: str, visibility: str, publish_at: str = "", vertical: bool = False,
-                   tags: list[str] | None = None) -> dict:
-    if vertical and "#shorts" not in (description or "").lower():
-        description = f"{description or ''}\n\n#Shorts"
-    description = clean_text(description, 5000)
-    while len(description.encode()) > 5000:  # o limite é em bytes: acento conta dois
-        description = description[:-50]
+                   tags: list[str] | None = None, choice: str = "pt", translation: dict | None = None) -> dict:
+    """`choice`: o idioma da publicação (language.py). Só português não informa nada, como sempre foi. `translation`:
+    {"idioma", "titulo", "descricao"}, que o YouTube mostra a quem usa aquele idioma."""
+    description = _description(description, vertical)
     status = {"privacyStatus": VISIBILITY.get(visibility, VISIBILITY["privado"])[0], "selfDeclaredMadeForKids": False}
     if publish_at:  # agendado: o YouTube exige que fique privado até a hora, e ele mesmo põe no ar
         status.update(privacyStatus="private", publishAt=publish_at)
-    snippet = {"title": " ".join(clean_text(title, 100).split()) or "Melhores momentos", "description": description,
+    snippet = {"title": " ".join(clean_text(title, 100).split()) or language.fallback_title(choice), "description": description,
                "categoryId": GAMING}
     if tags:
         snippet["tags"] = [t.lstrip("#") for t in tags][:15]
-    return {"snippet": snippet, "status": status}
+    if choice != "pt":
+        snippet["defaultLanguage"] = language.CODES[language.main(choice)]
+    result = {"snippet": snippet, "status": status}
+    other = " ".join(clean_text((translation or {}).get("titulo", ""), 100).split())
+    if choice != "pt" and other:
+        result["localizations"] = {language.CODES[translation["idioma"]]: {
+            "title": other, "description": _description(translation.get("descricao", ""), vertical)}}
+    return result
 
 
 def upload(video: Path, metadata: dict, channel: str, progress=lambda fraction, text: None,
@@ -253,7 +268,7 @@ def upload(video: Path, metadata: dict, channel: str, progress=lambda fraction, 
     zero poderia publicar o mesmo vídeo duas vezes."""
     size = video.stat().st_size
     with client or httpx.Client(timeout=120) as http:
-        start = _send(http, channel, "POST", f"{UPLOAD}/videos", params={"uploadType": "resumable", "part": "snippet,status"},
+        start = _send(http, channel, "POST", f"{UPLOAD}/videos", params={"uploadType": "resumable", "part": ",".join(metadata)},
                       json=metadata, headers={"X-Upload-Content-Type": "video/mp4", "X-Upload-Content-Length": str(size)})
         if start.status_code != 200:
             raise RuntimeError(f"O YouTube recusou o envio: {_error(start)}")
@@ -355,6 +370,22 @@ def _channel_videos(channel: str, client: httpx.Client | None = None) -> list[di
         ids = [i["contentDetails"]["videoId"] for i in get("playlistItems", part="contentDetails", playlistId=uploads,
                                                             maxResults=50).get("items", [])]
         return get("videos", part="snippet,statistics,contentDetails,status", id=",".join(ids)).get("items", []) if ids else []
+
+
+def public_stats(ids: list[str], channel: str, client: httpx.Client | None = None) -> dict[str, dict]:
+    """Views e duração de vídeos públicos de qualquer canal, 50 por consulta (a leitura sem login não traz as views dos
+    Shorts). Precisa de uma conta conectada, só para ler."""
+    found: dict[str, dict] = {}
+    with client or httpx.Client(timeout=30) as http:
+        for start in range(0, len(ids), 50):
+            answer = _send(http, channel, "GET", f"{API}/videos", params={
+                "part": "statistics,contentDetails", "id": ",".join(ids[start:start + 50]), "maxResults": 50})
+            if answer.status_code != 200:
+                raise RuntimeError(_error(answer))
+            for item in answer.json().get("items", []):
+                found[item["id"]] = {"views": int(item.get("statistics", {}).get("viewCount", 0)),
+                                     "segundos": _seconds(item.get("contentDetails", {}).get("duration", ""))}
+    return found
 
 
 def channel_stats(channel: str, client: httpx.Client | None = None) -> list[dict]:
@@ -582,7 +613,8 @@ def _book(channel: str, when: str, short: bool | None = None, keep: bool = True)
 
 
 def publish(folder: Path, channel: str, title: str, description: str, vertical: bool, tags: list[str], cover: Path | None,
-            visibility: str = "", publish_at: str = "", progress=lambda fraction, text: None, pace: bool = True) -> dict:
+            visibility: str = "", publish_at: str = "", progress=lambda fraction, text: None, pace: bool = True,
+            choice: str = "pt", translation: dict | None = None) -> dict:
     """Envia o vídeo pronto desta pasta e anota o que foi enviado. pace=False: a pessoa pediu "todos agora"."""
     key = str(folder.resolve())
     with _LOCK:
@@ -601,8 +633,8 @@ def publish(folder: Path, channel: str, title: str, description: str, vertical: 
         when = publish_at or real_now().isoformat(timespec="seconds")
         if visibility in ("publico", "ja"):
             _book(channel, when, vertical)
-        record(folder, titulo=title, descricao=description)  # se falhar, o que a pessoa escreveu continua na tela
-        meta = video_metadata(title, description, visibility, publish_at, vertical, tags)
+        record(folder, titulo=title, descricao=description, **({"traducao": translation} if translation else {}))  # se falhar, o que a pessoa escreveu continua na tela
+        meta = video_metadata(title, description, visibility, publish_at, vertical, tags, choice, translation)
         owner = account(channel) or {}
         try:
             video_id = upload(Path(read_result(folder)["video"]), meta, channel, progress)

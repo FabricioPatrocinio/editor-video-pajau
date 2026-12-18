@@ -22,7 +22,7 @@ from fastapi.templating import Jinja2Templates
 
 from .. import tiktok, youtube
 from ..log import problem, warnings as log_warnings
-from ..channel import channel_prompt, channels, get_channel, last_used, refresh, remember, remove_channel, save_channel
+from ..channel import channel_prompt, channels, get_channel, last_used, refresh, remember, remove_channel, save_channel, set_language
 from ..ai.style import load_style, save_style_text
 from ..export.covers import COLORS, FONT_NAMES, FONTS, load_covers, restyle_cover, use_scene
 from ..export.shorts import CORNERS, camera_moment, camera_timeline, load_settings, preview_frame, save_settings, video_size, with_camera
@@ -106,7 +106,8 @@ def home(request: Request, live: str = "", repetir: int = 0):
                       "has_map": (folder / "mapa.json").exists()}
         except (FileNotFoundError, OSError, ValueError, KeyError):
             chosen = None
-    return page(request, "pedido.html", step=1, lives=previous_lives(), chosen=chosen,
+    mapped = [l for l in previous_lives(50) if l["has_map"] and l["video_ok"] and not l["name"].startswith("varias-lives-")]
+    return page(request, "pedido.html", step=1, lives=previous_lives(), chosen=chosen, mapped=mapped,
                 past=past_requests(logic.OUTPUT_DIR), repeat=bool(repetir), style=load_style()["estilo"],
                 short=load_settings(), DURATION=DURATION, CORNERS=CORNERS, **_channel_context(last_used()))
 
@@ -115,9 +116,15 @@ def _channel_context(selected: str, panel: str = "", **extra) -> dict:
     """"Para qual canal?". Sem nenhum cadastrado, o cadastro já aparece aberto (com "Meu estilo", que costuma ser isso)."""
     known, channel = channels(), get_channel(selected)
     panel = panel or ("" if known else "novo")
-    typed = {"who": channel["arroba"] or channel["endereco"] or channel["nome"], "about": channel["sobre"]} \
-        if panel == "editar" else {"who": "", "about": "" if known else load_style()["estilo"]}
-    return {"channels": known, "channel": channel, "panel": panel, **typed, **extra}
+    typed = {"who": channel["arroba"] or channel["endereco"] or channel["nome"], "about": channel["sobre"],
+             "inspiring": channel["inspira"]} if panel == "editar" else {"who": "", "about": "" if known else load_style()["estilo"],
+                                                                          "inspiring": ""}
+    from .. import references
+    read = {u: c for u, c in references._load().items() if u in references.handles(channel["inspira"])}
+    extra.setdefault("outliers", references.outliers(read, "9:16")[:5] + references.outliers(read, "16:9")[:5])
+    extra.setdefault("medians", references.medians(read))
+    from ..language import CHOICES
+    return {"channels": known, "channel": channel, "panel": panel, "languages": CHOICES, **typed, **extra}
 
 
 def _channel_box(request: Request, **context) -> HTMLResponse:
@@ -131,10 +138,12 @@ def choose_channel(request: Request, canal: str = "", painel: str = ""):
 
 @app.post("/canais", response_class=HTMLResponse)
 def set_channel(request: Request, canal_id: str = Form(""), canal: str = Form(""), canal_quem: str = Form(""),
-                canal_sobre: str = Form("")):
+                canal_sobre: str = Form(""), canal_inspira: str = Form("")):
     first = not channels()
     try:
-        saved = save_channel(canal_quem, canal_sobre, canal_id)
+        saved = save_channel(canal_quem, canal_sobre, canal_id, canal_inspira)
+        from .. import references
+        references.refresh(references.handles(saved["inspira"]), stats=_public_stats(saved["id"]))  # já mostra a mediana
     except RuntimeError as error:
         return _channel_box(request, **_channel_context(canal_id or canal, "editar" if canal_id else "novo",
                                                         who=canal_quem, about=canal_sobre, error=str(error)))
@@ -143,6 +152,15 @@ def set_channel(request: Request, canal_id: str = Form(""), canal: str = Form(""
     if moved:  # o texto virou a descrição deste canal: deixar em "Meu estilo" valeria para os outros também
         save_style_text("")
     return _channel_box(request, **_channel_context(saved["id"]), moved=moved)
+
+
+@app.post("/canais/idioma", response_class=HTMLResponse)
+def channel_language(request: Request, canal: str = Form(""), idioma: str = Form("pt")):
+    from .. import language
+    if idioma not in language.CHOICES:
+        raise HTTPException(400, "Idioma desconhecido.")
+    set_language(canal, idioma)
+    return _channel_box(request, **_channel_context(canal))
 
 
 @app.post("/canais/remover", response_class=HTMLResponse)
@@ -296,6 +314,9 @@ async def analyze(request: Request):
         if problem:
             raise RuntimeError(problem)
         draft["channel"] = refresh(draft["channel"]["id"])
+        from .. import references
+        references.refresh(references.handles(draft["channel"].get("inspira", "")),  # uma vez por dia; fora do ar não trava
+                           stats=_public_stats(draft["channel"]["id"]))
         style = "\n".join(t for t in (load_style()["estilo"], draft["channel"]["sobre"]) if t)
         sheet, _ = intent.read_request(draft["request"], draft["avoid"], style)
         sheet["inteiro"] = sheet["inteiro"] or draft["whole"]
@@ -389,6 +410,20 @@ async def begin(request: Request, key: str):
                                              "sheet": sheet}), status_code=303)
 
 
+def _public_stats(key: str):
+    """Ler views de Shorts de outros canais pela API, se este canal tem conta conectada."""
+    return (lambda ids: youtube.public_stats(ids, key)) if youtube.account(key) else None
+
+
+def _inspiration(channel: dict, aspect: str) -> tuple[str, list[str]]:
+    """O resumo dos canais que inspiram, para a IA, e os nomes deles para a tela (#56)."""
+    from .. import references
+    urls = references.handles(channel.get("inspira", ""))
+    read = {u: c for u, c in references._load().items() if u in urls}
+    text = references.prompt(read, aspect)
+    return text, sorted({p["canal"] for p in references.outliers(read, aspect)[:8]}) if text else []
+
+
 def _start_analysis(draft: dict) -> str:
     """Começa a análise com tudo já decidido. Devolve o endereço da tela de progresso."""
     from ..ai.intent import chips, for_planner, full_avoid
@@ -402,6 +437,11 @@ def _start_analysis(draft: dict) -> str:
             shorts[name] = sheet[field] == "sim"
     channel = draft["channel"]
     tags = chips(sheet, aspect, target, count) + ([f"📺 {channel['nome']}"] if channel["id"] else [])
+    if inspired := _inspiration(channel, aspect)[1]:
+        tags.append(f"💡 Inspirado em {', '.join(inspired)}")
+    if channel.get("idioma", "pt") != "pt":
+        from ..language import CHOICES
+        tags.append(f"🌎 {CHOICES[channel['idioma']]}")
 
     def work(job: jobs.Job) -> str:
         from datetime import datetime
@@ -432,8 +472,9 @@ def _start_analysis(draft: dict) -> str:
         live = Path(output).resolve()
         info = {"pedido": request_text, "jogo": game, "aspect": aspect, "duracao": duration, "canal": channel["id"]}
         extra = {"aspect": aspect, "duration": duration, "shorts": shorts, "sheet": sheet, "chips": tags,
-                 "quality": draft.get("quality", True),
-                 "channel": "\n".join(t for t in (channel_prompt(channel, aspect), learned(aspect, channel["id"])) if t),
+                 "quality": draft.get("quality", True), "language": channel.get("idioma", "pt"),
+                 "channel": "\n".join(t for t in (channel_prompt(channel, aspect), learned(aspect, channel["id"]),
+                                                   _inspiration(channel, aspect)[0]) if t),
                  "warning": " ".join(w for w in (sheet.get("aviso", "").replace("⚠️ ", ""), muted_warning(live)) if w)}
         if count == 1:
             folder = _make_cut(live, candidates, brief, avoid, target, info, extra,
@@ -474,11 +515,20 @@ def _make_cut(live: Path, candidates: list, brief: str, avoid: str, target: floa
     (folder / "candidates.json").write_text(json.dumps([asdict(c) for c in candidates], ensure_ascii=False),
                                             encoding="utf-8")
     plan = plan_with_ai(folder, candidates, brief, avoid, target, info["aspect"], progress=progress,
-                        sheet=extra["sheet"], channel=extra["channel"], used=list(used), quality=extra.get("quality", True))
+                        sheet=extra["sheet"], channel=extra["channel"], used=list(used), quality=extra.get("quality", True),
+                        choice=extra.get("language", "pt"))
     if not plan.items:
         shutil.rmtree(folder, ignore_errors=True)
         raise RuntimeError(f"A IA não escolheu nenhum trecho. {plan.summary}")
     review = load_review(folder)
+    from .. import references
+    channel = get_channel(info.get("canal", ""))
+    read = {u: c for u, c in references._load().items() if u in references.handles(channel["inspira"])}
+    titles = (review.get("publication") or {}).get("titles") or []
+    kept = [t for t in titles if not references.too_close(t, read)]  # título quase igual ao de outro canal não passa
+    if read and kept != titles:
+        review["publication"] = {**review["publication"], "titles": kept or [next(
+            (i["chapter"] for i in review["items"] if i.get("chapter")), "Melhores momentos")]}
     warning = extra.get("warning")
     review.update(aspect=extra["aspect"], duration=extra["duration"], shorts=extra["shorts"], usage=plan.usage,
                   roteiro=getattr(plan, "script", {}),
@@ -486,6 +536,110 @@ def _make_cut(live: Path, candidates: list, brief: str, avoid: str, target: floa
                   summary=(f"⚠️ {warning} " if warning else "") + plan.summary)
     save_review(folder, review)
     return folder
+
+
+# ---------------- Várias lives (#57) ----------------
+
+def _same_site(request: Request) -> None:
+    same_site(request)  # a de verdade fica mais abaixo, com o YouTube
+
+
+@app.post("/juntar", dependencies=[Depends(_same_site)])
+async def join_lives(request: Request):
+    from .. import compilation
+    form = await request.form()
+    lives = [live_dir(name) for name in form.getlist("live")]
+    if len(lives) < 2:
+        raise HTTPException(400, "Marque pelo menos 2 lives.")
+    lives.sort(key=lambda l: l.name)  # a ordem das gravações é a do jogo
+    game, channel = str(form.get("jogo") or "").strip(), str(form.get("canal") or "")
+
+    def work(job: jobs.Job) -> str:
+        folder = compilation.prepare(lives, game, logic.OUTPUT_DIR, job.report)
+        data = json.loads((folder / compilation.GROUPS).read_text(encoding="utf-8"))
+        (folder / compilation.GROUPS).write_text(json.dumps({**data, "canal": channel}, ensure_ascii=False, indent=1),
+                                                 encoding="utf-8")
+        return f"/juntar/{quote(folder.name)}"
+    return RedirectResponse(f"/progresso/{jobs.start('Juntando as lives', jobs.ANALYSIS_STEPS, work)}", status_code=303)
+
+
+def _joined(name: str) -> tuple[Path, dict, dict[str, Path]]:
+    from .. import compilation
+    folder = live_dir(name)
+    try:
+        data = json.loads((folder / compilation.GROUPS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise HTTPException(404, "Não achei essas lives juntas.")
+    return folder, data, {n: live_dir(n) for n in data["lives"] if (logic.OUTPUT_DIR / n / "project.json").exists()}
+
+
+@app.get("/juntar/{name}", response_class=HTMLResponse)
+def joined_page(request: Request, name: str):
+    from .. import compilation
+    folder, data, lives = _joined(name)
+    chosen, _ = compilation.items(data, lives)
+    seconds = sum(i["end"] - i["start"] for i in chosen)
+    when = {n: n[:10] if n[:4].isdigit() else n[:24] for n in data["lives"]}
+    return page(request, "juntar.html", step=1, name=folder.name, data=data, when=when, total=time_text(seconds),
+                notes=compilation.check(list(lives.values()), seconds))
+
+
+@app.post("/juntar/{name}", dependencies=[Depends(_same_site)])
+async def joined_build(request: Request, name: str):
+    """Grava os nomes e as tentativas escolhidas e monta o vídeo para conferir."""
+    from .. import compilation, language
+    folder, data, lives = _joined(name)
+    form = await request.form()
+    merged: dict[str, dict] = {}
+    for number, boss in enumerate(data["bosses"]):
+        boss["nome"] = " ".join(str(form.get(f"nome-{number}") or boss["nome"]).split())[:60] or boss["nome"]
+        boss["incluir"] = form.get(f"incluir-{number}") == "on"
+        boss["escolhida"] = str(form.get(f"tentativa-{number}") or boss.get("escolhida") or "")
+        same = merged.get(boss["nome"].lower())
+        if same:  # o mesmo boss com outro nome em outra live: vira um só, fica a escolha do primeiro
+            same["tentativas"] += boss["tentativas"]
+            same["encontro"] += boss["encontro"]
+            same["vitoria"] += boss["vitoria"]
+            same["incluir"] = same["incluir"] or boss["incluir"]
+            if not same["escolhida"] or not same["incluir"]:
+                same["escolhida"] = boss["escolhida"]
+        else:
+            merged[boss["nome"].lower()] = boss
+    data["bosses"] = list(merged.values())
+    (folder / compilation.GROUPS).write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    chosen, spare = compilation.items(data, lives)
+    if not chosen:
+        raise HTTPException(400, "Escolha pelo menos um boss.")
+    channel = get_channel(data.get("canal", ""))
+
+    def work(job: jobs.Job) -> str:
+        from ..pipeline import write_publication
+        job.report(0.3, "Conferindo os feitos em todas as lutas…")
+        feats = compilation.proven(data, chosen, lives)
+        job.report(0.5, "A IA está escrevendo o título e a descrição…")
+        pub, usage = compilation.publication(data, chosen, feats, channel_prompt(channel, "16:9"), channel.get("idioma", "pt"))
+        if language.second(pub.get("idioma", "pt")):
+            from ..ai.translate import translate
+            try:
+                pub["traducao"], _ = translate(pub, [i["chapter"] for i in chosen], language.second(pub["idioma"]))
+            except Exception as error:
+                problem("ia.traducao", error, pasta=folder.name)
+        (folder / "ia-plan.json").write_text(json.dumps({
+            "provider": "", "briefing": f"Todos os bosses: {', '.join(b['nome'] for b in data['bosses'] if b['incluir'])}",
+            "summary": f"{len({i['chapter'] for i in chosen})} bosses, a melhor vitória de cada, de {len(lives)} lives.",
+            "usage": f"{data.get('uso', '')} · publicação: {usage}", "approved": chosen, "reservas": spare,
+            "publication": pub}, ensure_ascii=False, indent=2), encoding="utf-8")
+        (folder / "revisao.json").unlink(missing_ok=True)  # monta a conferência de novo com as escolhas novas
+        review = load_review(folder)
+        review.update(aspect="16:9", duration=round(sum(i["end"] - i["start"] for i in chosen) / 60, 1),
+                      chips=[f"🎬 {len(lives)} lives", f"⚔️ {len({i['chapter'] for i in chosen})} bosses"])
+        save_review(folder, review)
+        (folder / "pedido.json").write_text(json.dumps({"pedido": review["chips"][1] + " · a melhor luta de cada",
+                                                        "jogo": data.get("jogo", ""), "aspect": "16:9", "canal": channel["id"]},
+                                                       ensure_ascii=False), encoding="utf-8")
+        write_publication(folder, pub, chosen, "16:9")
+        return f"/conferir/{quote(web_name(folder))}"
+    return RedirectResponse(f"/progresso/{jobs.start('Montando o vídeo', jobs.ANALYSIS_STEPS, work)}", status_code=303)
 
 
 # ---------------- Progresso ----------------
@@ -520,7 +674,7 @@ def review_page(request: Request, name: str, trecho: int = 0):
     folder = folder_of(name)
     review = load_review(folder)
     from ..pipeline import video_path
-    missing = not Path(video_path(folder)).exists()
+    missing = not all(Path(v).exists() for v in {video_path(folder)} | {i["source"] for i in review["items"] if i.get("source")})
     return page(request, "conferir.html", step=2, missing=missing, batch_nav=_batch_nav(folder),
                 **_review_context(folder, review, trecho if 0 <= trecho < len(review["items"]) else 0))
 
@@ -540,21 +694,27 @@ def relink(name: str, caminho: str = Form("")):
 def thumbnail(name: str, index: int):
     folder = folder_of(name)
     item = load_review(folder)["items"][index]
-    path = folder / "miniaturas" / f"{item['start']:.1f}-{item['end']:.1f}.jpg"
+    path = folder / "miniaturas" / f"{item['start']:.1f}-{item['end']:.1f}{_tag(item)}.jpg"
     if not path.exists():
         from ..pipeline import video_path
         path.parent.mkdir(parents=True, exist_ok=True)
         middle = item["start"] + min(3.0, (item["end"] - item["start"]) / 2)
         subprocess.run([shutil.which("ffmpeg") or "ffmpeg", "-y", "-v", "error", "-ss", f"{middle:.2f}", "-i",
-                        video_path(folder), "-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "4", str(path)],
+                        logic.item_video(folder, item), "-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "4", str(path)],
                        check=True)
     return FileResponse(path, headers={"Cache-Control": "no-cache"})  # o trecho desta posição pode ser trocado
 
 
+def _tag(item: dict) -> str:
+    """Trechos de lives diferentes podem ter o mesmo horário: o nome do arquivo leva a gravação."""
+    import hashlib
+    return f"-{hashlib.sha1(item['source'].encode()).hexdigest()[:6]}" if item.get("source") else ""
+
+
 def _player(request: Request, folder: Path, review: dict, index: int) -> HTMLResponse:
-    from ..pipeline import video_path
     item = review["items"][index]
-    stem = f"{item['start']:.1f}-{item['end']:.1f}"
+    stem = f"{item['start']:.1f}-{item['end']:.1f}{_tag(item)}"
+    video_path = lambda folder: logic.item_video(folder, item)
     effect = f"{item['effect']}{item['impact']:.1f}" if moment({"effect": "", **item}) is not None else ""
     if review.get("aspect") == "9:16":  # a prévia do Short é o Short: vertical e com o enquadramento escolhido
         import hashlib
@@ -632,8 +792,7 @@ def adjust_clip(request: Request, name: str, index: int, campo: str = Form(""), 
         item = review["items"][index] = {**review["items"][index], "effect": efeito}
         if efeito and moment(item) is None:  # ainda sem golpe marcado: usa o som mais forte do trecho
             from ..export.shorts import reaction_peaks
-            from ..pipeline import video_path
-            loud = reaction_peaks(video_path(folder), item["start"], item["end"], 1)
+            loud = reaction_peaks(logic.item_video(folder, item), item["start"], item["end"], 1)
             item["impact"] = round(item["start"] + (loud[0] if loud else (item["end"] - item["start"]) / 2), 2)
     save_review(folder, review)
     return _player(request, folder, review, index)
@@ -869,6 +1028,7 @@ def _covers_context(folder: Path, selected: int | None = None, link=None, action
 
 @app.get("/pronto/{name}", response_class=HTMLResponse)
 def done_page(request: Request, name: str):
+    from .. import music
     folder = folder_of(name)
     review = load_review(folder)
     result = json.loads((folder / "resultado.json").read_text(encoding="utf-8"))
@@ -878,7 +1038,8 @@ def done_page(request: Request, name: str):
     return page(request, "pronto.html", step=3, video_url=file_url(folder, result["video"]),
                 video_gone=not Path(result["video"]).exists(),
                 video_name=Path(result["video"]).name, notes=result.get("notes", []), pub=pub, yt=_youtube_context(folder, pub),
-                tt=_tiktok_context(folder, pub), link=_link_status(folder), batch_nav=_batch_nav(folder),
+                tt=_tiktok_context(folder, pub), link=_link_status(folder),
+                song=music.suggest(review, items), batch_nav=_batch_nav(folder),
                 **context)
 
 
@@ -895,7 +1056,8 @@ def cover_action(request: Request, name: str, n: int = Form(1), texto: str | Non
         select_cover(covers_dir, n)
         if cena is not None:
             from ..pipeline import video_path
-            use_scene(covers_dir, n, video_path(folder), cena)
+            kept = kept_items(load_review(folder))
+            use_scene(covers_dir, n, (kept[-1].get("source") if kept else "") or video_path(folder), cena)
         if any(v is not None for v in (texto, fonte, cor, lado, altura)) or mover:
             restyle_cover(covers_dir, n, text=texto, font=fonte, color=cor, side=lado, level=altura, move=mover)
     return templates.TemplateResponse(request, "_capas.html", _covers_context(folder, n))
@@ -1049,7 +1211,9 @@ def _youtube_context(folder: Path, pub: dict) -> dict:
         suggested = [] if suggested == youtube.options(key)["horarios"] else suggested
     return {"configured": youtube.configured(), "account": youtube.account(key), "channel": get_channel(key), "sent": sent,
             "when": _day_hour(sent["agendado"]) if sent and sent.get("agendado") else "", "free": free, "short": short, "suggested": suggested, "options": youtube.options(key), "playlists": youtube.edits_playlists(key), "visibility": youtube.VISIBILITY, "error": error,
-            "title": draft.get("titulo") or (pub["titles"] or [""])[0], "description": draft.get("descricao") or pub["description"]}
+            "title": draft.get("titulo") or (pub["titles"] or [""])[0], "description": draft.get("descricao") or pub["description"],
+            "translation": {"titulo": (pub["traducao"]["titles"] or [""])[0], "descricao": pub["traducao"]["description"],
+                            **(draft.get("traducao") or {}), "nome": pub["traducao"]["nome"]} if pub["traducao"] else None}
 
 
 def _tiktok_context(folder: Path, pub: dict) -> dict:
@@ -1069,15 +1233,21 @@ def _day_hour(iso: str) -> str:
 
 
 def _publish(folder: Path, report, title: str = "", visibility: str = "", publish_at: str = "",
-             description: str | None = None, pace: bool = True) -> None:
+             description: str | None = None, pace: bool = True, translation: dict | None = None) -> None:
+    """`translation`: {"titulo", "descricao"} como a pessoa deixou na tela Pronto. Sem isso, vale a que a IA escreveu."""
     review = load_review(folder)
     aspect = review.get("aspect", "16:9")
     pub = publication_parts(review.get("publication") or {}, kept_items(review), aspect)
     covers = _covers_context(folder)
     cover = Path(covers["covers"][covers["selected"] - 1]["path"]) if covers["covers"] else None
-    youtube.publish(folder, _cut_channel(folder), title or (pub["titles"] or [""])[0],
+    title, other = title or (pub["titles"] or [""])[0], pub["traducao"]
+    if other:
+        pair = dict(zip(pub["titles"], other["titles"]))  # título mudado à mão não tem tradução pronta
+        translation = {"titulo": pair.get(title, ""), "descricao": other["description"], **(translation or {}), "idioma": other["idioma"]}
+    youtube.publish(folder, _cut_channel(folder), title,
                     pub["description"] if description is None else description, aspect == "9:16",
-                    (review.get("publication") or {}).get("hashtags") or [], cover, visibility, publish_at, report, pace)
+                    (review.get("publication") or {}).get("hashtags") or [], cover, visibility, publish_at, report, pace,
+                    choice=(review.get("publication") or {}).get("idioma", "pt"), translation=translation if other else None)
     _into_playlist(folder, aspect)
 
 
@@ -1277,14 +1447,46 @@ def learning_page(request: Request):
     for_ai = {name: learn.context(aspect, data=data) for name, aspect in (("Shorts", "9:16"), ("vídeos longos", "16:9"))} if data else {}
     waiting = [v for v in data.get("videos", []) if not int((v["analise"].get("totais") or {}).get("views") or 0)]
     data = {**data, "videos": [v for v in data.get("videos", []) if v not in waiting]} if data else data
+    videos = data.get("videos", []) if data else []
+    by = {f"{name} por {label}": learn.groups(videos, short, key)
+          for short, name in ((True, "Shorts"), (False, "Vídeos longos")) for key, label in (("jogo_nome", "jogo"), ("faixa", "duração"))}
+    tests = [{**t, "conselho": learn.advice(t), "resultado": learn.test_result(t, videos)} for t in learn.load_tests()]
+    games = sorted({v["perfil"]["jogo_nome"] for v in videos if (v.get("perfil") or {}).get("jogo_nome")})
     return page(request, "aprendizado.html", data=data, published=len(published), missing=missing, enable_api=learn.ENABLE_API,
-                resumo=resumo, for_ai=for_ai, waiting=waiting,
+                by={k: v for k, v in by.items() if v}, tests=tests, games=games, bands=learn.SHORT_LENGTHS + learn.LONG_LENGTHS,
+                min_videos=learn.MIN_VIDEOS, goals=_goals(data), resumo=resumo, for_ai=for_ai, waiting=waiting,
                 notice=_NOTICE.pop("aprendizado", ""), when=_day_hour_ts(data.get("lido_em")))
+
+
+def _goals(data: dict) -> list[dict]:
+    """Um cartão de meta por canal (#59)."""
+    from .. import goal
+    found = []
+    for key, numbers in ((data or {}).get("metas") or {}).items():
+        account = youtube.account(key)
+        found.append({**goal.progress(numbers), "canal": (account or {}).get("nome") or get_channel(key)["nome"] or "Seu canal",
+                      "erros": numbers.get("erros") or [], "perto": numbers.get("perto") or {}})
+    return found
 
 
 def _day_hour_ts(stamp: float | None) -> str:
     from datetime import datetime
     return _day_hour(datetime.fromtimestamp(stamp).astimezone().isoformat()) if stamp else ""
+
+
+@app.post("/aprendizado/teste", dependencies=[Depends(same_site)])
+def learning_test(pergunta: str = Form(""), formato: str = Form("9:16"), chave: str = Form("jogo"), valor: str = Form(""),
+                  apagar: str = Form("")):
+    """Cria ou apaga um teste do canal (#58)."""
+    from .. import learn
+    if apagar:
+        learn.drop_test(apagar)
+    else:
+        try:
+            learn.new_test(pergunta, formato == "9:16", chave, valor)
+        except ValueError as error:
+            _NOTICE["aprendizado"] = str(error)
+    return RedirectResponse("/aprendizado#testes", status_code=303)
 
 
 @app.get("/aprendizado/conectar/{channel}")
@@ -1305,7 +1507,7 @@ def learning_read():
         try:
             learn.gather(folders, _cut_channel, load_review, kept_items,
                          lambda done, total, text: job.report(done / max(1, total), f"Vídeo {done + 1} de {total} · {text[:50]}"),
-                         linked=links.linked(_link_entries()))
+                         linked=links.linked(_link_entries()), info_of=logic.asked_info)
         except Exception as error:
             problem("aprendizado", error)
             _NOTICE["aprendizado"] = str(error)
@@ -1455,7 +1657,8 @@ def youtube_cover(name: str, n: int = Form(0)):
 
 
 @app.post("/youtube/publicar/{name}", dependencies=[Depends(same_site)])
-def youtube_publish(name: str, titulo: str = Form(""), descricao: str | None = Form(None), visibilidade: str = Form("publico"), agendar: str = Form("")):
+def youtube_publish(name: str, titulo: str = Form(""), descricao: str | None = Form(None), visibilidade: str = Form("publico"), agendar: str = Form(""),
+                    titulo2: str | None = Form(None), descricao2: str | None = Form(None)):
     from datetime import datetime
     folder, publish_at = folder_of(name), ""
     if visibilidade == "agendar":
@@ -1475,7 +1678,8 @@ def youtube_publish(name: str, titulo: str = Form(""), descricao: str | None = F
 
     def work(job: jobs.Job) -> str:
         try:
-            _publish(folder, job.report, titulo, visibilidade, publish_at, descricao)
+            edited = {k: v for k, v in (("titulo", titulo2), ("descricao", descricao2)) if v is not None}
+            _publish(folder, job.report, titulo, visibilidade, publish_at, descricao, translation=edited)
         except Exception as error:
             problem("youtube.publicar", error, pasta=web_name(folder))
             _NOTICE[web_name(folder)] = str(error)

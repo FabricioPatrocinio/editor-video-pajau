@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .. import language
 from ..analysis.frames import sample_frames
 from ..export.sheets import build_timeline_sheets
 from . import usage as usage_ledger
@@ -50,7 +51,7 @@ JSON_HINT = ('Responda só com JSON: {"passos": [{"cena": 1, "em": 12.5, "texto"
 
 
 def teach(video: str | Path, items: list[dict], mechanic: str, request: str,
-          folder: Path) -> tuple[list[dict], list[str], str]:
+          folder: Path, choice: str = "pt") -> tuple[list[dict], list[str], str]:
     """Os itens com "steps" preenchidos (e a câmera lenta onde a IA pediu), os títulos de dica e o uso de tokens."""
     settings = load_ai_settings()
     usage_ledger.ensure_budget(settings.daily_limit_usd)
@@ -65,7 +66,7 @@ def teach(video: str | Path, items: list[dict], mechanic: str, request: str,
         parts += [TextPart(text), ImagePart(sheet)]
     scenes = "\n".join(f"CENA {n}: {i['start']:.1f} a {i['end']:.1f} s" for n, i in enumerate(items, 1))
     parts.append(TextPart(f"Cenas:\n{scenes}\n\nMecânica a ensinar: {mechanic or 'a do pedido'}\nPedido do criador: {request}"))
-    result, usage = get_provider(settings).generate_plan(PROMPT, parts, SCHEMA, JSON_HINT)
+    result, usage = get_provider(settings).generate_plan(language.prompt(PROMPT, choice), parts, SCHEMA, JSON_HINT)
     usage_ledger.record(usage)
     items = [{**item, "steps": []} for item in items]
     for raw in result.get("passos", []):
