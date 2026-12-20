@@ -875,7 +875,7 @@ def export_cut(folder: Path, report) -> None:
     step = lambda done, total, text: report(0.85 * done / max(1, total), f"{text}: trecho {min(done + 1, total)} de {total}")
     path = export_plan(folder, items, aspect, review.get("shorts") if aspect == "9:16" else None, notes, step,
                        hook=review.get("hook", "") if aspect == "9:16" else "",
-                       fade_out=1.5 if review.get("whole") else 0.0, titles=not review.get("estilo"))
+                       fade_out=1.5 if review.get("whole") else (0.4 if aspect == "9:16" else 0.0), titles=not review.get("estilo"))
     write_publication(folder, review.get("publication") or {}, items, aspect)
     report(0.9, "A IA está escolhendo as capas…")
     asked = logic.asked_info(folder)

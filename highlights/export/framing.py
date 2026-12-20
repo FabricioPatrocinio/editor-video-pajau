@@ -103,8 +103,8 @@ def graph(keys: list[tuple[float, float, float, float]], width: int, out_w: int,
     desfocado. Mostrando a cena inteira vira uma faixa no meio; aproximado, enche a tela."""
     scale = _curve([(t, out_w / (shown * width)) for t, _, _, shown in keys])
     x, y = _curve([(t, cx) for t, cx, _, _ in keys]), _curve([(t, cy) for t, _, cy, _ in keys])
-    return (f"[0:v]split=2[a][b];[b]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,"
-            f"boxblur=8:4,scale={out_w}:{out_h},eq=brightness=-0.12,setsar=1[bg];"
+    return (f"[0:v]split=2[a][b];[b]crop=iw*0.4:ih*0.6,scale=270:480:force_original_aspect_ratio=increase,crop=270:480,"
+            f"boxblur=10:4,scale={out_w}:{out_h},eq=brightness=-0.3:saturation=0.6,setsar=1[bg];"
             f"[a]scale=w='trunc((iw*({scale})+1)/2)*2':h='trunc((ih*({scale})+1)/2)*2':eval=frame:flags=bicubic,setsar=1[fg];"
             # clip() com o mínimo acima do máximo some com o jogo: menor que a tela, centraliza.
             f"[bg][fg]overlay=x='if(gte(w,W),clip(W/2-({x})*w,W-w,0),(W-w)/2)'"

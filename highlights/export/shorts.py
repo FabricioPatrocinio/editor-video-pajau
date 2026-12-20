@@ -24,8 +24,8 @@ AUTO = "detectar sozinho"
 CORNERS = [AUTO, "inferior direito", "inferior esquerdo", "superior direito", "superior esquerdo"]
 # zoom: 0 = vídeo inteiro (faixa no meio), 100 = tela cheia. follow = o recorte acompanha a ação.
 DEFAULTS = {"layout": "jogo", "zoom": 35, "follow": True, "corner": AUTO, "camera_size": 25, "camera_height": 42,
-            "subtitles": True, "punch": True, "smart": False, "aspect": "16:9"}
-# aspect: o último formato escolhido na tela. smart: câmera inteligente (IA marca jogador e alvo), desligada por padrão
+            "subtitles": False, "punch": False, "smart": True, "aspect": "16:9"}
+# aspect: o último formato escolhido na tela. smart: câmera inteligente (IA marca jogador e alvo), ligada por padrão desde 20/12/2026
 
 W, H = SHORT_SIZE
 TEXT_W, TEXT_H = 1080, 1920  # legenda e gancho são medidos neste tamanho e crescem junto com o vídeo
@@ -284,8 +284,8 @@ def vertical_graph(width: int, height: int, settings: dict, focus: float = 0.5, 
     if box_h >= H:
         return f"[0:v]{game}[v]"
     # Fundo: o próprio vídeo, desfocado e mais escuro (desfocar pequeno e ampliar é bem mais rápido).
-    return (f"[0:v]split=2[a][b];[b]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,"
-            f"boxblur=8:4,scale={W}:{H},eq=brightness=-0.12,setsar=1[bg];[a]{game}[fg];"
+    return (f"[0:v]split=2[a][b];[b]crop=iw*0.4:ih*0.6,scale=270:480:force_original_aspect_ratio=increase,crop=270:480,"
+            f"boxblur=10:4,scale={W}:{H},eq=brightness=-0.3:saturation=0.6,setsar=1[bg];[a]{game}[fg];"
             f"[bg][fg]overlay=0:(H-h)/2[v]")
 
 
