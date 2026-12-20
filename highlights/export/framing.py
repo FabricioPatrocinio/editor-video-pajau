@@ -1,15 +1,20 @@
 """Câmera inteligente do Short, no PC: a partir das marcas da IA (onde estão o jogador e o alvo em cada foto),
 calcula para onde a câmera olha e quanto da cena mostra, andando suave.
 
-- Abre quando a ação não cabe no recorte (golpe largo, inimigo longe): até a cena inteira, com o fundo desfocado em
-  cima e embaixo. Abre um pouco antes, para não perder o começo do golpe, e fecha de novo quando volta a caber.
-- Aproxima quando estão perto ou pequenos (até MAX_ZOOM). Se o recorte de sempre já enquadra bem, não mexe.
+- O jogador fica no centro. Com o inimigo longe, a proporção muda: o quadro alarga (fica quase horizontal, até
+  OPEN_MAX da largura) em vez de cortar o inimigo, com o fundo desfocado em cima e embaixo. Abre um pouco antes, para
+  não perder o começo do golpe, e fecha de novo quando volta a caber.
+- Se nem aberto cabe tudo (boss enorme), o jogador fica no quadro, puxado para o lado do inimigo: nunca vira uma
+  faixa fina com o jogo inteiro.
+- Não aproxima além do recorte de sempre (no canal, o zoom a mais tirava nitidez e escondia o inimigo).
 - Não treme: mudança pequena é ignorada, e a câmera só anda quando precisa.
 """
 from __future__ import annotations
 
-MAX_ZOOM = 1.6   # só com os dois perto e parados: aí vale perder a barra do boss no alto por um instante
-MOVING_ZOOM = 1.2  # com movimento, mais que isso perde nitidez e corta o que está no alto (barra do boss)
+MAX_ZOOM = 1.0   # não aproxima além do recorte de sempre (pedido do canal, 20/12/2026)
+MOVING_ZOOM = 1.0
+OPEN_MAX = 0.8   # abre no máximo 80% da largura: o jogo fica grande (~1080x760 num Short), nunca a faixa fina
+BASE_MIN = 0.5   # o recorte de sempre mostra pelo menos metade da largura: menos zoom, mais luta na tela
 STILL_MOVE = 0.03  # o jogador andou menos que isso (fração da tela) em volta da foto: está parado
 SMOOTH = 0.5     # segundos de cada lado na média da câmera (com marcas densas, do rastreio)
 PAD_X, PAD_Y = 0.04, 0.08   # folga em volta de quem importa (fração da tela)
@@ -18,7 +23,7 @@ STILL_X, STILL_ZOOM = 0.05, 0.08  # abaixo disso, a câmera não se mexe
 
 def _target(mark: dict, width: float, most: float = MOVING_ZOOM) -> tuple[float, float, float] | None:
     """Centro (x, y) e quanto da largura da tela mostrar, para uma foto. `width`: o recorte de sempre, em fração da
-    tela. Mostra entre width / MAX_ZOOM (aproximado) e 1 (a cena inteira)."""
+    tela. Mostra entre width / most e OPEN_MAX. O jogador nunca sai do quadro."""
     player, enemy = mark.get("jogador"), mark.get("alvo")
     if not player:
         return None
@@ -26,8 +31,13 @@ def _target(mark: dict, width: float, most: float = MOVING_ZOOM) -> tuple[float,
     left, right = min(b["x"] for b in boxes), max(b["x"] + b["w"] for b in boxes)
     top, bottom = min(b["y"] for b in boxes), max(b["y"] + b["h"] for b in boxes)
     need_w, need_h = right - left + 2 * PAD_X, bottom - top + 2 * PAD_Y
-    if need_w > width:  # não cabem no recorte: abre até caber (no máximo, a cena inteira)
-        return (left + right) / 2, 0.5, min(1.0, need_w)
+    if need_w > width:  # não cabem no recorte: a proporção muda até caber (no máximo OPEN_MAX)
+        shown = min(OPEN_MAX, need_w)
+        center = (left + right) / 2
+        if need_w > shown:  # nem aberto cabe: o jogador inteiro no quadro, o resto do espaço para o lado do inimigo
+            p_left, p_right = player["x"] - PAD_X, player["x"] + player["w"] + PAD_X
+            center = min(max(center, p_right - shown / 2), p_left + shown / 2)
+        return center, 0.5, shown
     zoom = max(1.0, min(most, width / need_w, 1 / need_h))
     return (left + right) / 2, ((top + bottom) / 2 + 0.5) / 2, width / zoom
 
@@ -36,6 +46,7 @@ def path(marks: list[dict], width: float) -> list[tuple[float, float, float, flo
     """[(segundo, centro x, centro y, largura mostrada)] para o trecho, ou None se a IA viu o jogador em menos da
     metade das fotos (aí fica o enquadramento de sempre). `marks`: [{"t", "jogador", "alvo"}], t do início do trecho."""
     marks = sorted(marks, key=lambda m: m["t"])
+    width = max(width, BASE_MIN)
     gaps = sorted(b["t"] - a["t"] for a, b in zip(marks, marks[1:]))
     near = max(1, round(SMOOTH / max(0.05, gaps[len(gaps) // 2]))) if gaps else 1  # vizinhos de cada lado
     center = lambda m: m["jogador"]["x"] + m["jogador"]["w"] / 2 if m.get("jogador") else None
@@ -50,8 +61,8 @@ def path(marks: list[dict], width: float) -> list[tuple[float, float, float, flo
     x, y, shown = next(aim for _, aim, _ in found if aim)
     keys = []
     for t, aim, lost in found:
-        if lost:  # o rastreio perdeu o jogador: só aqui a câmera abre a cena inteira
-            shown, y = 1.0, 0.5
+        if lost:  # o rastreio perdeu o jogador: abre o máximo, sem virar faixa fina
+            shown, y = max(shown, OPEN_MAX), 0.5
         elif aim:
             if abs(aim[0] - x) > STILL_X * width:
                 x = aim[0]
@@ -77,7 +88,7 @@ def opened(keys: list[tuple[float, float, float, float]], width: float, moment: 
     """A câmera está aberta (mostrando mais que o recorte de sempre) neste segundo do trecho?"""
     before = [k for k in keys if k[0] <= moment] or keys[:1]
     after = [k for k in keys if k[0] >= moment] or keys[-1:]
-    return max(before[-1][3], after[0][3]) > width * (1 + STILL_ZOOM)
+    return max(before[-1][3], after[0][3]) > max(width, BASE_MIN) * (1 + STILL_ZOOM)
 
 
 def _curve(keys: list[tuple[float, float]]) -> str:

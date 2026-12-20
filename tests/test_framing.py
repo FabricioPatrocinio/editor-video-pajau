@@ -16,20 +16,29 @@ def test_segue_jogador_e_alvo_sem_tremer():
     moved = shaky[:3] + [{"t": t * 1.5, "jogador": box(0.70, 0.6), "alvo": box(0.80, 0.5, 0.15, 0.3)} for t in range(3, 6)]
     keys = framing.path(moved, 0.42)
     assert keys[0][1] < 0.5 and keys[-1][1] > 0.7
-    assert all(0.42 / framing.MAX_ZOOM - 1e-3 <= k[3] <= 0.42 + 1e-3 for k in keys)  # cabem: no máximo o de sempre
+    assert all(abs(k[3] - framing.BASE_MIN) < 1e-3 for k in keys)  # cabem: o recorte de sempre, sem zoom
 
 
 def test_golpe_largo_abre_a_camera_antes_e_fecha_depois():
     close = lambda t: {"t": t, "jogador": box(0.45, 0.6), "alvo": box(0.55, 0.5, 0.15, 0.3)}
-    far = {"t": 4.5, "jogador": box(0.15, 0.6), "alvo": box(0.85, 0.5, 0.2, 0.4)}
-    x, _, shown = framing._target(far, 0.42)
-    assert shown > 0.8 and abs(x - 0.5) < 0.05  # mostra os dois, longe um do outro
+    far = {"t": 4.5, "jogador": box(0.25, 0.6), "alvo": box(0.70, 0.5, 0.2, 0.4)}
+    x, _, shown = framing._target(far, 0.5)
+    assert 0.6 < shown <= framing.OPEN_MAX and abs(x - 0.5) < 0.05  # a proporção alarga e mostra os dois
     keys = framing.path([close(0), close(1.5), close(3.0), far, close(6.0), close(7.5), close(9.0)], 0.42)
     widths = {t: w for t, _, _, w in keys}
-    assert widths[3.0] > 0.5 and widths[4.5] > 0.5  # já abre na foto de antes do golpe
-    assert widths[0] <= 0.42 and widths[9.0] <= 0.42  # e volta ao recorte de sempre
+    assert widths[3.0] > 0.55 and widths[4.5] > 0.55  # já abre na foto de antes do golpe
+    assert widths[0] <= 0.5 + 1e-3 and widths[9.0] <= 0.5 + 1e-3  # e volta ao recorte de sempre
     assert framing.opened(keys, 0.42, 4.5) and not framing.opened(keys, 0.42, 0.0)
     assert framing.path([{"t": t, "jogador": None, "alvo": None} for t in range(4)], 0.42) is None
+
+
+def test_boss_enorme_nao_vira_faixa_e_o_jogador_fica_no_quadro():
+    """20/12/2026: com boss gigante a câmera abria a cena inteira e o jogo virava uma faixa fina."""
+    huge = {"t": 0, "jogador": box(0.15, 0.7), "alvo": {"x": 0.1, "y": 0.0, "w": 0.9, "h": 0.9}}
+    x, _, shown = framing._target(huge, 0.5)
+    assert shown == framing.OPEN_MAX
+    left = x - shown / 2
+    assert left <= huge["jogador"]["x"] and huge["jogador"]["x"] + huge["jogador"]["w"] <= left + shown
 
 
 def test_filtro_da_camera_inteligente_roda_no_ffmpeg(tmp_path):
@@ -105,11 +114,12 @@ def test_rastreio_segue_entre_as_fotos_da_ia():
     lost = [m for m in long if m.get("incerto")]
     assert lost and all(not m["jogador"] for m in lost)
     keys = framing.path(long, 0.42)
-    assert max(k[3] for k in keys) == 1.0 and min(k[3] for k in keys) < 0.5  # abre no buraco, fecha fora dele
+    assert max(k[3] for k in keys) == framing.OPEN_MAX and min(k[3] for k in keys) < 0.6  # abre no buraco, fecha fora dele
 
 
-def test_parado_e_perto_aproxima_mais():
+def test_parado_e_perto_nao_aproxima():
+    """Sem zoom além do recorte de sempre (pedido do canal): parado e perto fica igual."""
     still = [{"t": t * 0.1, "jogador": box(0.48, 0.6, 0.04, 0.12), "alvo": box(0.53, 0.6, 0.04, 0.12)} for t in range(30)]
     keys = framing.path(still, 0.42)
-    assert min(k[3] for k in keys) < 0.42 / framing.MOVING_ZOOM - 1e-3  # passou do zoom de quando se mexem
+    assert min(k[3] for k in keys) >= framing.BASE_MIN - 1e-3
     assert len(keys) <= 8  # um ponto a cada 0,5 s para o FFmpeg
