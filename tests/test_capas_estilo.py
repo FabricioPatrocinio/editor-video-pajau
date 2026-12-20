@@ -11,21 +11,24 @@ def test_cada_jogo_tem_o_estilo_do_seu_publico():
     assert "SSS" in cover_styles.prompt("Devil May Cry 5")
 
 
-def test_video_longo_so_olha_de_perto_os_picos(tmp_path):
-    """11 min de vídeo: uma foto a cada poucos segundos, e só os instantes fortes viram janelas de 4 s."""
+def test_video_longo_olha_fotos_rapidas_espalhadas(tmp_path):
+    """11 min de vídeo: no máximo ~160 fotos, pulando direto no segundo, de todos os trechos."""
+    asked = []
+
     def snap(seconds, path):
-        image = Image.new("RGB", (320, 180), (40, 40, 40))
-        if 400 <= seconds <= 412 or 610 <= seconds <= 618:  # dois momentos de ação: cor forte que muda
-            draw = ImageDraw.Draw(image)
-            x = int(seconds * 37) % 240
-            draw.rectangle((x, 40, x + 80, 140), fill=(255, 40 + int(seconds) % 200, 0))
-            draw.line((0, 0, 320, 180), fill=(0, 220, 255), width=6)
-        image.save(path)
+        asked.append(seconds)
+        Image.new("RGB", (32, 18), (int(seconds) % 255, 40, 40)).save(path)
         return path
 
-    items = [{"start": 0.0, "end": 660.0, "kind": "jogada_habilidosa"}]
-    windows = covers.peak_windows("video.mp4", items, tmp_path, windows=2, snap=snap)
-    assert len(windows) == 2 and all(b - a == 4.0 for a, b in windows)
-    centers = sorted((a + b) / 2 for a, b in windows)
-    assert 395 <= centers[0] <= 415 and 605 <= centers[1] <= 620
-    assert not list(tmp_path.glob("olhar-*.jpg"))  # as fotos do olhar rápido não ficam
+    items = [{"start": 0.0, "end": 300.0}, {"start": 400.0, "end": 760.0}]
+    frames = covers.quick_frames("video.mp4", items, tmp_path, snap=snap)
+    assert 100 <= len(frames) <= 170
+    assert {number for _, _, number in frames} == {0, 1}
+    assert all(0 <= t < 300 or 400 <= t < 760 for t in asked)
+
+
+def test_texto_vai_do_lado_oposto_ao_personagem():
+    assert covers.text_side("esquerda", 0.3) == "direita"
+    assert covers.text_side("direita", 0.7) == "esquerda"
+    assert covers.text_side("direita", 0.3) == "direita"
+    assert covers.text_side("baixo", 0.2) == "baixo"

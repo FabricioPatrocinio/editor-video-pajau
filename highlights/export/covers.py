@@ -361,6 +361,16 @@ def series_extras(serie: dict | None) -> dict:
     return {"sub": [line for line in sub if line[0]], "badge": serie.get("etiqueta", "")}
 
 
+def text_side(side: str, focus: float) -> str:
+    """Texto do lado oposto ao assunto medido na gravação: a IA escolhe o lado vendo foto pequena e às vezes põe o
+    texto em cima do personagem. Assunto no meio: mantém o que a IA pediu."""
+    if side == "esquerda" and focus < 0.42:
+        return "direita"
+    if side == "direita" and focus > 0.58:
+        return "esquerda"
+    return side
+
+
 def make_covers(video: str | Path, ideas: list[dict], items: list[dict], folder: Path, aspect: str,
                 game: str = "", serie: dict | None = None) -> list[dict]:
     """Gera até 3 capas. Sem ideias da IA, usa o meio dos primeiros trechos com o nome do capítulo."""
@@ -381,6 +391,8 @@ def make_covers(video: str | Path, ideas: list[dict], items: list[dict], folder:
         found = subject(frame, aspect, video, seconds)
         style = _style({**idea, "focus": found["focus"], **({"level": found["level"]} if aspect == "9:16" and
                                                            not idea.get("level") else {})})
+        if aspect != "9:16":
+            style["side"] = text_side(style["side"], found["focus"])
         path = render_cover(frame, str(idea.get("text", "")), folder / f"capa-{number}.jpg", aspect, game=game,
                             **series_extras(serie), **style)
         covers.append({"path": str(path), "frame": str(frame), "time": seconds, "text": str(idea.get("text", "")),
@@ -511,73 +523,49 @@ def _snapshot(ffmpeg: str, video: str | Path, seconds: float, path: Path) -> Pat
     return path if path.exists() else None
 
 
-def peak_windows(video: str | Path, items: list[dict], folder: Path, windows: int = 6, every: float = 0.0,
-                 snap=None) -> list[tuple[float, float]]:
-    """Vídeo longo: uma foto a cada poucos segundos (pula direto no segundo, rápido mesmo com 15 min) e fica com os
-    `windows` instantes mais fortes (nítido, colorido, mudando de um quadro para o outro, golpe de chefe ou impacto
-    marcado ganham peso), afastados entre si. Só em volta deles a capa é procurada de perto."""
-    import numpy as np
+def quick_frames(video: str | Path, items: list[dict], folder: Path, limit: int = 160, snap=None) -> list[tuple[float, Path, int]]:
+    """Vídeo longo: uma foto pequena a cada poucos segundos, espalhada por todos os trechos, pulando direto no segundo
+    (sem decodificar os minutos todos). Até `limit` fotos, seja o vídeo de 5 ou de 20 min."""
     ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
     snap = snap or (lambda seconds, path: _snapshot(ffmpeg, video, seconds, path))
     total = sum(max(0.0, i["end"] - i["start"]) for i in items)
-    every = every or max(3.0, total / 160)  # no máximo ~160 fotos
-    shots: list[tuple[float, Path, float]] = []
+    every = max(2.0, total / limit)
+    frames: list[tuple[float, Path, int]] = []
     for number, item in enumerate(items):
-        bonus = 0.25 if re.search(r"boss|chefe|vitoria", str(item.get("kind", ""))) else 0.0
         seconds = item["start"] + min(1.0, (item["end"] - item["start"]) / 2)
         while seconds < item["end"]:
-            near_impact = bool(item.get("impact")) and abs(seconds - float(item["impact"])) < every
-            path = snap(seconds, folder / f"olhar-{len(shots):03d}.jpg")
+            path = snap(seconds, folder / f"cena-{number:02d}-{len(frames):03d}.jpg")
             if path:
-                shots.append((seconds, path, bonus + (0.3 if near_impact else 0.0)))
+                frames.append((seconds, path, number))
             seconds += every
-    if not shots:
-        return []
-    data = [_frame_scores(path) for _, path, _ in shots]
-    rank = lambda values: np.argsort(np.argsort(values)) / max(1, len(values) - 1)
-    sharp, color = rank(np.array([d[0] for d in data])), rank(np.array([d[1] for d in data]))
-    change = rank(np.array([np.abs(d[4] - data[max(0, i - 1)][4]).mean() for i, d in enumerate(data)]))
-    scores = [0.3 * min(sharp[i], 0.7) + 0.3 * color[i] + 0.4 * change[i] + shots[i][2]
-              - max(0.0, 50 - d[3]) / 25 - max(0.0, d[3] - 200) / 25 for i, d in enumerate(data)]
-    picked: list[float] = []
-    for i in np.argsort(scores)[::-1]:
-        if all(abs(shots[i][0] - t) >= 3 * every for t in picked):
-            picked.append(shots[i][0])
-        if len(picked) == windows:
-            break
-    for _, path, _ in shots:
-        path.unlink(missing_ok=True)
-    return [(max(t - 2.0, 0.0), t + 2.0) for t in sorted(picked)]
+    return frames
 
 
 def scene_candidates(video: str | Path, items: list[dict], folder: Path, count: int = 24) -> list[dict]:
     """As cenas mais chamativas dos trechos do vídeo: nítidas, coloridas, com contraste e sem repetir.
-    Short: olha os trechos inteiros. Vídeo longo: acha antes os instantes mais fortes (`peak_windows`) e só olha de
-    perto 4 s em volta de cada um, em vez de decodificar os minutos todos. Tudo medido no seu PC, sem IA."""
+    Short: olha os trechos inteiros. Vídeo longo: fotos rápidas espalhadas pelo vídeo todo (`quick_frames`), sem
+    decodificar os minutos todos. Tudo medido no seu PC, sem IA. (Testado em 20/12 no longo de DMC5: procurar só em
+    volta dos instantes mais agitados trazia clarão e personagem pequeno; a capa boa é o personagem grande, muitas
+    vezes num instante calmo.)"""
     import numpy as np
     folder.mkdir(parents=True, exist_ok=True)
     for old in folder.glob("cena-*.jpg"):
         old.unlink()
     ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
-    if sum(max(0.0, i["end"] - i["start"]) for i in items) > SHORT_SCAN:
-        windows = peak_windows(video, items, folder)
-        spans = [{"start": a, "end": b} for a, b in windows]
-        fps_of = lambda duration: 1 / 0.5  # 8 fotos em 4 s
-    else:
-        spans = items
-        fps_of = lambda duration: 1 / max(0.5, duration / 40)  # até 40 fotos por trecho
     frames: list[tuple[float, Path, int]] = []
-    for number, item in enumerate(spans):
-        duration = max(1.0, item["end"] - item["start"])
-        step = 1 / fps_of(duration)
-        subprocess.run([ffmpeg, "-v", "error", "-y", "-ss", f"{item['start']:.2f}", "-t", f"{duration:.2f}",
-                        "-i", str(video), "-vf", f"fps=1/{step:.3f}:round=up,scale=320:-2", "-q:v", "4",
-                        str(folder / f"cena-{number:02d}-%03d.jpg")], check=True)
-        for index, path in enumerate(sorted(folder.glob(f"cena-{number:02d}-*.jpg"))):
-            frames.append((item["start"] + index * step, path, number))
+    if sum(max(0.0, i["end"] - i["start"]) for i in items) > SHORT_SCAN:
+        frames = quick_frames(video, items, folder)
+    else:
+        for number, item in enumerate(items):
+            duration = max(1.0, item["end"] - item["start"])
+            step = max(0.5, duration / 40)  # até 40 fotos por trecho
+            subprocess.run([ffmpeg, "-v", "error", "-y", "-ss", f"{item['start']:.2f}", "-t", f"{duration:.2f}",
+                            "-i", str(video), "-vf", f"fps=1/{step:.3f}:round=up,scale=320:-2", "-q:v", "4",
+                            str(folder / f"cena-{number:02d}-%03d.jpg")], check=True)
+            for index, path in enumerate(sorted(folder.glob(f"cena-{number:02d}-*.jpg"))):
+                frames.append((item["start"] + index * step, path, number))
     if not frames:
         return []
-    items = spans
 
     data = [_frame_scores(path) for _, path, _ in frames]
     rank = lambda values: np.argsort(np.argsort(values)) / max(1, len(values) - 1)
@@ -585,7 +573,8 @@ def scene_candidates(video: str | Path, items: list[dict], folder: Path, count: 
     scores = []
     for i, d in enumerate(data):
         brightness = d[3]
-        penalty = max(0.0, 50 - brightness) / 25 + max(0.0, brightness - 215) / 25  # escuro ou estourado demais
+        # Escuro ou estourado demais. Capa escura some no feed (20/12: cena de 60 de brilho virou capa sem assunto).
+        penalty = max(0.0, 75 - brightness) / 20 + max(0.0, brightness - 215) / 25
         # Só tira o que é ruim (borrado, escuro, estourado). Qual cena é boa, quem julga é a IA ou você: premiar
         # detalhe e contraste trazia explosão e chão cheio de coisa em vez do personagem.
         scores.append(0.6 * min(sharp[i], 0.6) + 0.2 * color[i] - penalty)
