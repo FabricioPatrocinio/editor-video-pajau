@@ -1089,10 +1089,30 @@ def _live_cover_context(folder: Path, selected: int | None = None) -> dict:
     return context
 
 
+def _live_youtube() -> dict:
+    """O canal com YouTube que recebe título e capa da live sozinho (o pacote é guardado pelo Claude ou pela CLI)."""
+    from .. import live
+    channel = live.channel()
+    account = youtube.account(channel)
+    return {"canal": channel, "nome": account["nome"] if account else "", "pode": bool(account) and youtube.edits_videos(channel),
+            "pacote": live.load(), "aviso": _NOTICE.pop("capa-live", "")}
+
+
+@app.get("/capa-live/permissao")
+def live_cover_permission(request: Request):
+    """Pede ao Google a permissão de editar vídeos, para o Pajau pôr título, descrição e capa na live."""
+    channel = _live_youtube()["canal"]
+    if not youtube.account(channel):
+        return RedirectResponse("/capa-live", status_code=303)
+    youtube.set_options(channel, live=True)
+    back = f"http://127.0.0.1:{request.url.port or 80}/youtube/voltar"
+    return RedirectResponse(youtube.login_url(channel, "/capa-live", back), status_code=303)
+
+
 def _live_cover_screen(request: Request, folder: Path | None):
     from ..export import series
     last = series.last_game()
-    return page(request, "capa_live.html", game=last.get("jogo", ""), part=int(last.get("parte", 0)) + 1,
+    return page(request, "capa_live.html", yt_live=_live_youtube(), game=last.get("jogo", ""), part=int(last.get("parte", 0)) + 1,
                 japanese=last.get("japones", ""), mode=last.get("modo", ""),
                 call=last.get("chamada", series.CALL), english=last.get("ingles", series.ENGLISH),
                 **(_live_cover_context(folder) if folder else {"covers": []}))
@@ -1359,13 +1379,13 @@ def youtube_back(code: str = "", state: str = "", error: str = ""):
     back = youtube.login_back(state)
     if back == "/":
         return RedirectResponse("/", status_code=303)
-    if back == "/aprendizado":  # veio do botão da tela Aprendizado
+    if back in ("/aprendizado", "/capa-live"):  # veio do botão da tela Aprendizado ou da Capa de live
         try:
             if error or not code:
                 raise RuntimeError("Você não deu a permissão no Google, então nada mudou.")
             youtube.finish_login(code, state, get_channel(youtube.login_channel(state))["arroba"])
         except (RuntimeError, httpx.HTTPError) as problem:
-            _NOTICE["aprendizado"] = str(problem)
+            _NOTICE[back.strip("/")] = str(problem)
         return RedirectResponse(back, status_code=303)
     name = unquote(back.split("/pronto/", 1)[1].split("#")[0])
     try:

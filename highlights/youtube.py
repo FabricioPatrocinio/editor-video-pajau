@@ -38,7 +38,7 @@ VISIBILITY = {"publico": ("public", "🌎 Público assim que o HD ficar pronto")
               "privado": ("private", "🔒 Privado")}
 RELEASE = {"primeiro": "1º agora, os outros nos próximos horários", "fila": "todos nos próximos horários", "agora": "todos agora"}
 # Almoço, fim da tarde e noite: só um ponto de partida. Quem sabe o horário do canal é o YouTube Studio dele.
-OPTIONS = {"conta": "", "visibilidade": "publico", "sozinho": False, "playlist": False, "lancamento": "primeiro", "horarios": ["12:00", "18:00", "21:00"]}
+OPTIONS = {"conta": "", "visibilidade": "publico", "sozinho": False, "playlist": False, "live": False, "lancamento": "primeiro", "horarios": ["12:00", "18:00", "21:00"]}
 _PENDING: dict[str, tuple[str, str, str, str]] = {}  # state -> (code_verifier, canal do Pajau, voltar para, redirect)
 _LOCK = threading.RLock()
 _SENDING: set[str] = set()
@@ -117,6 +117,11 @@ def edits_playlists(channel: str) -> bool:
     return PLAYLISTS in found.get("escopo", "").split()
 
 
+def edits_videos(channel: str) -> bool:
+    """A conta já deu a permissão de editar vídeos (a mesma das playlists)? É ela que deixa pôr título e capa na live."""
+    return edits_playlists(channel)
+
+
 def publishes_alone(channel: str) -> bool:
     return bool(options(channel)["sozinho"] and account(channel))
 
@@ -143,7 +148,7 @@ def login_url(channel: str, back: str, redirect_uri: str) -> str:
     _PENDING[state] = (verifier, channel, back, redirect_uri)
     return str(httpx.URL(AUTH_URL, params={
         "client_id": key["id"], "redirect_uri": redirect_uri, "response_type": "code",
-        "scope": f"{SCOPES} {PLAYLISTS}" if options(channel)["playlist"] else SCOPES,
+        "scope": f"{SCOPES} {PLAYLISTS}" if options(channel)["playlist"] or options(channel)["live"] else SCOPES,
         "access_type": "offline", "prompt": "consent select_account", "state": state,
         "code_challenge": challenge, "code_challenge_method": "S256"}))
 
@@ -326,6 +331,43 @@ def set_thumbnail(video_id: str, image: Path, channel: str, client: httpx.Client
         return ""
     return (f"O vídeo foi enviado, mas o YouTube não aceitou a capa ({_error(answer)}). Costuma ser canal ainda não "
             "verificado por telefone: youtube.com/verify.")
+
+
+def current_live(channel: str, client: httpx.Client | None = None) -> dict | None:
+    """A transmissão no ar agora (ou a próxima agendada): {"id", "titulo", "estado"}. None se não houver."""
+    with client or httpx.Client(timeout=30) as http:
+        for status in ("active", "upcoming"):
+            answer = _send(http, channel, "GET", f"{API}/liveBroadcasts",
+                           params={"part": "snippet,status", "broadcastStatus": status, "broadcastType": "all", "maxResults": 5})
+            if answer.status_code != 200:
+                raise RuntimeError(f"O YouTube não mostrou as lives: {_error(answer)}")
+            items = answer.json().get("items") or []
+            if items:
+                item = sorted(items, key=lambda i: i["snippet"].get("actualStartTime") or i["snippet"].get("scheduledStartTime") or "")[-1]
+                return {"id": item["id"], "titulo": item["snippet"].get("title", ""), "estado": status}
+    return None
+
+
+def update_video(video_id: str, title: str, description: str, channel: str, client: httpx.Client | None = None,
+                 tags: list[str] | None = None) -> None:
+    """Troca título e descrição de um vídeo (ou live) que já está no canal, mantendo categoria e o resto."""
+    if not edits_videos(channel):
+        raise RuntimeError("Falta a permissão de editar vídeos: ligue \"Pôr título e capa na live\" e conecte o YouTube de novo.")
+    with client or httpx.Client(timeout=30) as http:
+        answer = _send(http, channel, "GET", f"{API}/videos", params={"part": "snippet", "id": video_id})
+        items = answer.json().get("items") or [] if answer.status_code == 200 else []
+        if not items:
+            raise RuntimeError(f"O YouTube não achou o vídeo {video_id}.")
+        old = items[0]["snippet"]
+        snippet = {"title": clean_text(title, 100), "description": clean_text(description, 5000),
+                   "categoryId": old.get("categoryId") or GAMING, "tags": tags if tags is not None else old.get("tags", [])}
+        for key in ("defaultLanguage", "defaultAudioLanguage"):
+            if old.get(key):
+                snippet[key] = old[key]
+        answer = _send(http, channel, "PUT", f"{API}/videos", params={"part": "snippet"},
+                       json={"id": video_id, "snippet": snippet})
+        if answer.status_code != 200:
+            raise RuntimeError(f"O YouTube não aceitou o título novo: {_error(answer)}")
 
 
 def processed(video_id: str, channel: str, client: httpx.Client | None = None) -> bool:

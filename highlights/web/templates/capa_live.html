@@ -41,6 +41,22 @@
     <button class="btn btn-pj w-100" id="fazer">🖼️ Fazer as capas</button>
     <div id="fazendo" class="htmx-indicator muted small mt-2">Escolhendo as cenas e desenhando as capas… (até 1 minuto)</div>
   </div>
+  {% if yt_live and yt_live.nome %}
+  <div class="pj-card mt-3">
+    <div class="label">Título e capa na live, sozinho</div>
+    {% if yt_live.aviso %}<div class="alert alert-warning small">{{ yt_live.aviso }}</div>{% endif %}
+    {% if yt_live.pode %}
+      <small class="muted d-block">✅ {{ yt_live.nome }}: quando a live começar, o Pajau põe o título, a descrição e a capa guardados.</small>
+    {% else %}
+      <small class="muted d-block mb-2">O Google pede uma permissão a mais para o Pajau editar a live de {{ yt_live.nome }}. É uma vez só.</small>
+      <a class="btn btn-ghost btn-sm" href="/capa-live/permissao">Dar a permissão de editar a live ↗</a>
+    {% endif %}
+    {% if yt_live.pacote.titulo %}
+      <small class="d-block mt-2">{{ "✅ Aplicado na live " ~ yt_live.pacote.aplicado.id if yt_live.pacote.aplicado else "⏳ Esperando a próxima live:" }}
+        <b>{{ yt_live.pacote.titulo }}</b></small>
+    {% endif %}
+  </div>
+  {% endif %}
 </form>
 <div class="col-lg-6" id="capas">
   {% if covers %}{% include "_capa_live.html" %}{% else %}<div class="pj-card muted">As capas aparecem aqui.</div>{% endif %}

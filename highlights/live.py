@@ -1,0 +1,78 @@
+"""Título, descrição e capa da live, prontos antes de ela começar.
+
+O pacote fica guardado em data/live.json. Quando a transmissão entra no ar, `apply` acha a live no canal (o YouTube
+leva alguns segundos para criá-la depois que o OBS começa a enviar) e troca título, descrição e capa de uma vez.
+Cada pacote vale para uma live só: depois de aplicado, fica marcado com o id dela e não é aplicado de novo.
+"""
+from __future__ import annotations
+
+import json
+import time
+from datetime import datetime
+from pathlib import Path
+
+from . import youtube
+
+FILE = Path("data") / "live.json"
+
+
+def load() -> dict:
+    try:
+        return json.loads(FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _write(data: dict) -> None:
+    FILE.parent.mkdir(parents=True, exist_ok=True)
+    FILE.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def channel(given: str = "") -> str:
+    """O canal do Pajau da live: o pedido, senão o último usado que tem YouTube, senão o primeiro com YouTube."""
+    from .channel import channels, last_used
+    if given:
+        return given
+    linked = [c["id"] for c in channels() if youtube.options(c["id"])["conta"]]
+    return last_used() if last_used() in linked else (linked[0] if linked else "")
+
+
+def prepare(title: str, description: str, cover: str | Path | None, channel: str) -> dict:
+    """Guarda o pacote da próxima live (troca o anterior, mesmo se ele ainda não foi usado)."""
+    if not title.strip():
+        raise RuntimeError("Falta o título da live.")
+    if cover and not Path(cover).is_file():
+        raise RuntimeError(f"A capa não existe: {cover}")
+    data = {"titulo": youtube.clean_text(title, 100), "descricao": youtube.clean_text(description, 5000),
+            "capa": str(Path(cover).resolve()) if cover else "", "canal": channel,
+            "preparado": datetime.now().isoformat(timespec="minutes"), "aplicado": None}
+    _write(data)
+    return data
+
+
+def pending() -> dict | None:
+    data = load()
+    return data if data.get("titulo") and not data.get("aplicado") else None
+
+
+def apply(wait: float = 180, pause: float = 10, client=None, sleep=time.sleep) -> str:
+    """Põe o pacote na live que está no ar. Espera até `wait` segundos ela aparecer. Devolve o que aconteceu.
+    `client` (testes): uma função que devolve um httpx.Client novo; cada chamada ao YouTube fecha o seu."""
+    package = pending()
+    if not package:
+        return "Nenhum pacote de live esperando."
+    channel = package.get("canal", "")
+    http = client or (lambda: None)
+    deadline = time.monotonic() + wait
+    while True:
+        found = youtube.current_live(channel, http())
+        if found or time.monotonic() >= deadline:
+            break
+        sleep(pause)
+    if not found:
+        return "Não achei a live no YouTube. Ela começou? O pacote continua guardado: rode de novo quando estiver no ar."
+    youtube.update_video(found["id"], package["titulo"], package["descricao"], channel, http())
+    notice = youtube.set_thumbnail(found["id"], Path(package["capa"]), channel, http()) if package.get("capa") else ""
+    package["aplicado"] = {"id": found["id"], "quando": datetime.now().isoformat(timespec="minutes"), "capa": notice or "ok"}
+    _write(package)
+    return f"Live https://youtu.be/{found['id']} com título, descrição e capa." + (f" Capa: {notice}" if notice else "")

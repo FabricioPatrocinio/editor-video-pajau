@@ -209,6 +209,30 @@ def gerar(args: argparse.Namespace) -> int:
     return 0
 
 
+def live_package(args: argparse.Namespace) -> int:
+    from . import live, youtube
+    channel = live.channel(args.canal)
+    description = Path(args.descricao_arquivo).read_text(encoding="utf-8") if args.descricao_arquivo else args.descricao
+    live.prepare(args.titulo, description, args.capa or None, channel)
+    youtube.set_options(channel, live=True)
+    print(f"Pacote da próxima live guardado (canal {channel or 'padrão'}).")
+    if not youtube.edits_videos(channel):
+        print("Falta a permissão de editar vídeos: no Pajau, em YouTube, clique em \"Dar a permissão de editar a live\" "
+              "(ou saia e conecte de novo).")
+        return 2
+    return 0
+
+
+def live_apply(args: argparse.Namespace) -> int:
+    from . import live
+    try:
+        print(live.apply(wait=args.esperar))
+    except RuntimeError as error:
+        print(f"Não deu para arrumar a live: {error}")
+        return 1
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pajau", description="Gerador open-source de cortes de lives")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -251,6 +275,18 @@ def build_parser() -> argparse.ArgumentParser:
     gen_parser.add_argument("--pasta", required=True)
     gen_parser.add_argument("--aspect", choices=["16:9", "9:16"], default="16:9")
     gen_parser.set_defaults(func=gerar)
+
+    pack_parser = sub.add_parser("live-pacote", help="Guarda título, descrição e capa da próxima live")
+    pack_parser.add_argument("--titulo", required=True)
+    pack_parser.add_argument("--descricao", default="")
+    pack_parser.add_argument("--descricao-arquivo", help="Lê a descrição de um arquivo de texto")
+    pack_parser.add_argument("--capa", default="")
+    pack_parser.add_argument("--canal", default="", help="Canal do Pajau (padrão: o último usado com YouTube)")
+    pack_parser.set_defaults(func=live_package)
+
+    apply_parser = sub.add_parser("live-aplicar", help="Põe o pacote guardado na live que está no ar")
+    apply_parser.add_argument("--esperar", type=float, default=180, help="Segundos esperando a live aparecer no YouTube")
+    apply_parser.set_defaults(func=live_apply)
 
     ui_parser = sub.add_parser("ui", help="Abrir a interface no navegador")
     ui_parser.add_argument("--host", default="127.0.0.1")
