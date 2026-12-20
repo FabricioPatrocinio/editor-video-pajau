@@ -66,3 +66,23 @@ def test_estilo_da_serie_vale_para_a_proxima_parte_e_aparece_o_historico(tmp_pat
     assert "Part 1" in page and "Part 2" in page and "/capa-live/onimusha-parte-1" in page
     old = client.get("/capa-live/onimusha-parte-1").text
     assert "/capa-live/onimusha-parte-1/capa" in old and "Part 2" in old
+
+
+def test_outra_chamada_vira_outra_serie_do_mesmo_jogo(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PAJAU_CAPA_IA", "false")
+    monkeypatch.setattr(logic, "OUTPUT_DIR", tmp_path / "output")
+    video = _live(tmp_path)
+    client = TestClient(web.app)
+    client.post("/capa-live", data={"caminho": str(video), "jogo": "Devil May Cry 5", "parte": "1",
+                                    "japones": "on", "nome_japones": "デビル メイ クライ 5"})
+    page = client.post("/capa-live", data={"caminho": str(video), "jogo": "Devil May Cry 5", "parte": "1", "modo": "Vergil",
+                                           "chamada": "Bloody Palace", "ingles": "Bloody Palace run", "japones": "on"}).text
+    data = json.loads((tmp_path / "output/capas-de-live/devil-may-cry-5-bloody-palace-parte-1/capas/capas.json").read_text())
+    assert [c["text"] for c in data["covers"]] == ["BLOODY PALACE *DEVIL MAY CRY 5*"] * 3
+    assert data["serie"]["ingles"] == "BLOODY PALACE RUN" and data["serie"]["japones"] == "デビル メイ クライ 5"
+    assert "Devil May Cry 5 · Bloody Palace" in page  # o histórico só mostra as partes desta série
+    assert [p["parte"] for p in series.parts(tmp_path / "output", "Devil May Cry 5")] == [1]
+    assert series.remembered("Devil May Cry 5")["chamada"] == "Zerando"
+    home = client.get("/capa-live").text  # a tela abre na série usada por último
+    assert 'value="Bloody Palace"' in home and 'value="BLOODY PALACE RUN"' in home and 'value="2"' in home

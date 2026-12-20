@@ -1079,12 +1079,13 @@ def _live_cover_context(folder: Path, selected: int | None = None) -> dict:
         return f"/capa-live/{quote(folder.name)}/arquivo/{quote(relative)}?v={int(path.stat().st_mtime)}"
     from ..export import series
     context = _covers_context(folder, selected, link, f"/capa-live/{quote(folder.name)}/capa")
-    game = (load_covers(folder / "capas").get("serie") or {}).get("jogo", "")
-    found = [p for p in series.parts(logic.OUTPUT_DIR, game) if Path(p["capa"]).exists()] if game else []
+    serie = load_covers(folder / "capas").get("serie") or {}
+    game, call = serie.get("jogo", ""), serie.get("chamada", series.CALL)
+    found = [p for p in series.parts(logic.OUTPUT_DIR, game, call) if Path(p["capa"]).exists()] if game else []
     context["parts"] = [{"parte": p["parte"], "pasta": p["pasta"].name, "atual": p["pasta"].name == folder.name,
                          "url": f"/capa-live/{quote(p['pasta'].name)}/arquivo/capas/{quote(Path(p['capa']).name)}"
                                 f"?v={int(Path(p['capa']).stat().st_mtime)}"} for p in found]
-    context["series_game"] = game
+    context["series_game"] = game if call.lower() == series.CALL.lower() else f"{game} · {call}"
     return context
 
 
@@ -1093,6 +1094,7 @@ def _live_cover_screen(request: Request, folder: Path | None):
     last = series.last_game()
     return page(request, "capa_live.html", game=last.get("jogo", ""), part=int(last.get("parte", 0)) + 1,
                 japanese=last.get("japones", ""), mode=last.get("modo", ""),
+                call=last.get("chamada", series.CALL), english=last.get("ingles", series.ENGLISH),
                 **(_live_cover_context(folder) if folder else {"covers": []}))
 
 
@@ -1106,12 +1108,13 @@ def live_cover_page(request: Request):
 def live_cover_japanese(jogo: str = ""):
     """O nome em japonês que já foi usado para este jogo (o campo se preenche ao digitar o jogo)."""
     from ..export import series
-    return HTMLResponse(series.remembered(jogo).get("japones", "") if jogo.strip() else "")
+    return HTMLResponse(series.known_japanese(jogo) if jogo.strip() else "")
 
 
 @app.post("/capa-live", response_class=HTMLResponse)
 def live_cover_make(request: Request, caminho: str = Form(""), jogo: str = Form(""), parte: int = Form(1),
-                    japones: str | None = Form(None), nome_japones: str = Form(""), modo: str = Form("")):
+                    japones: str | None = Form(None), nome_japones: str = Form(""), modo: str = Form(""),
+                    chamada: str = Form(""), ingles: str | None = Form(None)):
     from ..export import series
     notes: list[str] = []
     try:
@@ -1122,11 +1125,12 @@ def live_cover_make(request: Request, caminho: str = Form(""), jogo: str = Form(
             raise RuntimeError("Diga o nome do jogo.")
         japanese = ""
         if japones:
-            japanese = nome_japones.strip() or series.remembered(game).get("japones", "")
+            japanese = nome_japones.strip() or series.known_japanese(game)
             if not japanese:
                 japanese, usage = series.japanese_name(game)
                 notes.append(f"Nome em japonês pela IA · {usage}")
-        folder = series.make(source, game, max(1, parte), japanese, logic.OUTPUT_DIR, notes, modo.strip()[:24])
+        folder = series.make(source, game, max(1, parte), japanese, logic.OUTPUT_DIR, notes, modo.strip()[:24],
+                             chamada, ingles)
     except Exception as error:  # a tela mostra o motivo; o detalhe vai para o log
         problem("capa-live", error)
         return HTMLResponse(f'<div class="alert alert-warning">Não deu para fazer as capas: {html.escape(str(error))}</div>')
@@ -1158,9 +1162,9 @@ def live_cover_action(request: Request, slug: str, n: int = Form(1), texto: str 
                                    move=mover)
             if fonte or cor:  # vira o estilo da série: as próximas partes já saem assim
                 from ..export.series import remember_style
-                game = (load_covers(folder / "capas").get("serie") or {}).get("jogo", "")
-                if game:
-                    remember_style(game, covers[n - 1]["font"], covers[n - 1]["color"])
+                serie = load_covers(folder / "capas").get("serie") or {}
+                if serie.get("jogo"):
+                    remember_style(serie["jogo"], covers[n - 1]["font"], covers[n - 1]["color"], serie.get("chamada"))
     return templates.TemplateResponse(request, "_capa_live.html", _live_cover_context(folder, n))
 
 

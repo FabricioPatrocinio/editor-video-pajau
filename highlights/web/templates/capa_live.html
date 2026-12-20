@@ -3,8 +3,8 @@
 <div class="row g-4 justify-content-center">
 <form id="capa-live" class="col-lg-5" hx-post="/capa-live" hx-target="#capas" hx-indicator="#fazendo" hx-disabled-elt="#fazer">
   <div class="pj-card">
-    <h4 class="fw-bold mb-1">Capa de live: zerando um jogo</h4>
-    <p class="muted mb-4">Três capas com cenas da live, "ZERANDO" grande, a linha em inglês e a parte da série no topo.</p>
+    <h4 class="fw-bold mb-1">Capa de live</h4>
+    <p class="muted mb-4">Três capas com cenas da live, a chamada e o jogo grandes, a linha em inglês e a parte da série no topo.</p>
 
     <input type="hidden" name="caminho" id="caminho">
     <div class="label">Vídeo da live</div>
@@ -22,6 +22,13 @@
                hx-on::after-request="if (event.detail.xhr.responseText) document.getElementById('nome-japones').value = event.detail.xhr.responseText"></div>
       <div class="col-4"><div class="label">Parte</div><input class="form-control" type="number" min="1" name="parte" value="{{ part }}"></div>
     </div>
+    <div class="row g-2 mb-3">
+      <div class="col-5"><div class="label">Chamada</div>
+        <input class="form-control" name="chamada" value="{{ call }}" maxlength="24" placeholder="Zerando"></div>
+      <div class="col-7"><div class="label">Linha em inglês</div>
+        <input class="form-control" name="ingles" value="{{ english }}" maxlength="40" placeholder="Full game playthrough"></div>
+    </div>
+    <small class="muted d-block mb-3" style="margin-top:-.5rem">Ex.: chamada "Bloody Palace" e inglês "Bloody Palace run". Outra chamada vira outra série, com as partes contadas à parte.</small>
     <div class="label">Modo ou dificuldade <span class="text-lowercase fw-normal">(opcional)</span></div>
     <input class="form-control mb-3" name="modo" value="{{ mode }}" maxlength="24" placeholder="Ex.: Carnificina (vira &quot;MODO CARNIFICINA&quot;)">
 
