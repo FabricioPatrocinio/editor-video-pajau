@@ -122,7 +122,8 @@ def test_capa_do_short_deixa_o_rodape_livre_para_o_titulo_do_youtube(tmp_path):
     diff = np.abs(full - plain).mean(axis=(1, 2))
     height = len(diff)
     assert diff[int(height * 0.78):].max() < 3  # título e views do feed ficam ali
-    assert diff[int(height * 0.4):int(height * 0.6)].max() > 20  # o texto da capa, no meio
+    assert diff[int(height * 0.13):int(height * 0.32)].max() > 20  # o texto da capa, acima da faixa da cena
+    assert diff[int(height * 0.36):int(height * 0.7)].max() < 3  # e nunca em cima da cena
     assert diff[int(height * 0.05):int(height * 0.1)].max() > 5  # o nome do jogo, no topo
 
 
@@ -136,7 +137,7 @@ def test_capa_do_short_anda_e_texto_sobe(tmp_path):
     folder = tmp_path / "capas"
     cover = lambda: load_covers(folder)["covers"][0]
     low, high = focus_range(Path(cover()["frame"]), "9:16")
-    assert 0.1 < low < 0.2 and high == round(1 - low, 3)
+    assert 0.2 < low < 0.3 and high == round(1 - low, 3)  # a faixa do Short mostra metade da largura
     before = Path(cover()["path"]).read_bytes()
     restyle_cover(folder, 1, move=-1)  # o foco da IA (0,98) passa do alcance: o primeiro clique já anda
     assert cover()["focus"] < high and Path(cover()["path"]).read_bytes() != before

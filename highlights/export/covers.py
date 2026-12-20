@@ -24,20 +24,27 @@ COLORS = {"amarelo": (255, 214, 0), "laranja": (255, 122, 26), "ciano": (0, 229,
 SIDES = ("esquerda", "direita", "baixo")
 WHITE, BLACK = (255, 255, 255), (0, 0, 0)
 STYLE_DEFAULTS = {"font": "anton", "color": "amarelo", "side": "direita", "focus": 0.5, "level": "meio"}
-HEIGHTS = {"alto": 0.32, "meio": 0.49, "baixo": 0.62}  # Short: o centro do texto; o quarto de baixo é do título do YouTube
-# Capa de Short: a faixa de cima (cronômetro, barra de vida) e a de baixo da gravação ficam fora do recorte vertical.
-HUD_TOP, HUD_BOTTOM = 0.14, 0.08
+HEIGHTS = {"alto": 0.32, "meio": 0.49, "baixo": 0.62}  # (antigo) centro do texto no Short
+# Fora do recorte: a faixa de cima (cronômetro, barra de vida) e a de baixo (legenda do jogo, interface).
+HUD_TOP, HUD_BOTTOM = 0.12, 0.12
+# Capa de Short (avaliação de 20/12/2026): o recorte de 1/4 da largura ampliado 2,3x deixava o personagem cortado e
+# borrado. Agora é uma faixa quase horizontal (metade da largura) com o próprio quadro desfocado em volta, e o texto
+# fica acima da faixa, nunca em cima do personagem.
+BAND_W = 0.52          # quanto da largura do quadro entra na faixa
+BAND_TOP = 0.335       # onde a faixa começa, em fração da altura da capa
+ZOOM_16_9 = 1.2        # capa de vídeo longo: zoom no assunto, sem a interface do jogo
 
 
 def _crop_box(photo_w: int, photo_h: int, aspect: str, focus: float) -> tuple[float, float, float, float]:
     """O recorte da foto (x, y, largura, altura) para a capa: centrado no assunto, sem a interface do jogo nas bordas."""
     width, height = SIZES.get(aspect, SIZES["16:9"])
+    top, crop_h = photo_h * HUD_TOP, photo_h * (1 - HUD_TOP - HUD_BOTTOM)
     if aspect == "9:16":
-        top, crop_h = photo_h * HUD_TOP, photo_h * (1 - HUD_TOP - HUD_BOTTOM)
+        crop_w = min(photo_w, photo_w * BAND_W)
     else:
-        crop_h = photo_h / 1.15
-        top = (photo_h - crop_h) / 2
-    crop_w = min(photo_w, crop_h * width / height)
+        crop_h = min(photo_h, photo_h / ZOOM_16_9)
+        top = (photo_h - crop_h) * 0.55  # um pouco mais de baixo: o cronômetro e a vida ficam no alto
+        crop_w = min(photo_w, crop_h * width / height)
     x = max(0.0, min(photo_w - crop_w, focus * photo_w - crop_w / 2))
     return x, top, crop_w, crop_h
 
@@ -169,10 +176,10 @@ def _grade(image: Image.Image) -> Image.Image:
     """Cores mais vivas, com menos força em foto que já é clara ou colorida (senão a ação vira um borrão estourado)."""
     small = np.asarray(image.resize((64, 64)), dtype=float)
     busy = min(1.0, (small.mean() / 255) + (small.max(axis=2) - small.min(axis=2)).mean() / 255)
-    image = ImageEnhance.Contrast(image).enhance(1.24 - 0.2 * busy)
-    image = ImageEnhance.Color(image).enhance(1.45 - 0.45 * busy)
-    image = ImageEnhance.Brightness(image).enhance(1.15 - 0.15 * busy)
-    return image.filter(ImageFilter.UnsharpMask(radius=2, percent=90, threshold=2))
+    image = ImageEnhance.Contrast(image).enhance(1.16 - 0.12 * busy)
+    image = ImageEnhance.Color(image).enhance(1.2 - 0.2 * busy)
+    image = ImageEnhance.Brightness(image).enhance(1.1 - 0.1 * busy)
+    return image.filter(ImageFilter.UnsharpMask(radius=1.5, percent=60, threshold=3))
 
 
 def _shade(width: int, height: int, side: str, middle: float = 0.49) -> Image.Image:
@@ -181,9 +188,9 @@ def _shade(width: int, height: int, side: str, middle: float = 0.49) -> Image.Im
     distance = np.sqrt(((x - width / 2) / (width / 2)) ** 2 + ((y - height / 2) / (height / 2)) ** 2)
     mask = np.clip((distance - 0.55) / 0.75, 0, 1) * 160
     if side == "esquerda":
-        mask = np.maximum(mask, np.clip(1 - x / (width * 0.62), 0, 1) * 200)
+        mask = np.maximum(mask, np.clip(1 - x / (width * 0.45), 0, 1) * 165)
     elif side == "direita":
-        mask = np.maximum(mask, np.clip((x - width * 0.38) / (width * 0.62), 0, 1) * 200)
+        mask = np.maximum(mask, np.clip((x - width * 0.55) / (width * 0.45), 0, 1) * 165)
     elif side == "meio":  # Short: faixa escura no meio, onde vai o texto
         mask = np.maximum(mask, np.clip(1 - np.abs(y - height * middle) / (height * 0.2), 0, 1) * 150)
         mask = np.maximum(mask, np.clip(1 - y / (height * 0.14), 0, 1) * 170)  # topo, para o nome do jogo
@@ -192,102 +199,155 @@ def _shade(width: int, height: int, side: str, middle: float = 0.49) -> Image.Im
     return Image.fromarray(np.broadcast_to(mask, (height, width)).astype("uint8"))
 
 
-def _game_tag(image: Image.Image, game: str, accent) -> None:
-    """Nome do jogo pequeno no topo do Short: quem rola o feed reconhece o jogo de cara."""
-    width, height = image.size
-    fnt = _font(int(height * 0.03))
+def _pill(image: Image.Image, text: str, left: float | None, top: float, size: int, fill, color=WHITE,
+          line=None, outline=None) -> tuple[float, float, float, float]:
+    """Etiqueta com o texto centrado pela TINTA (a altura real das letras, não a da fonte): cada fonte cai no mesmo
+    lugar e a margem de cima é igual à de baixo. `left` None: centrada na largura. Devolve a caixa."""
     draw = ImageDraw.Draw(image, "RGBA")
-    name = game.upper()
-    while draw.textlength(name, font=fnt) > width * 0.7 and len(name) > 4:
-        name = name.rstrip("…")[:-1].rstrip() + "…"
-    text_w, pad = draw.textlength(name, font=fnt), height * 0.012
-    left, top = (width - text_w) / 2, height * 0.06
-    box = (left - pad * 1.6, top - pad * 0.4, left + text_w + pad * 1.6, top + fnt.size * 1.15 + pad * 0.4)
-    draw.rounded_rectangle(box, radius=int(pad), fill=(0, 0, 0, 175))
-    draw.rectangle((box[0] + pad, box[3] - pad * 0.35, box[2] - pad, box[3]), fill=accent)
-    draw.text((left, top), name, font=fnt, fill=WHITE)
+    fnt = _font(size)
+    x0, y0, x1, y1 = fnt.getbbox(text)
+    pad_x, pad_y = size * 0.35, size * 0.22
+    w, h = x1 - x0 + 2 * pad_x, y1 - y0 + 2 * pad_y
+    left = (image.width - w) / 2 if left is None else left
+    box = (left, top, left + w, top + h)
+    draw.rounded_rectangle(box, radius=int(size * 0.18), fill=fill, outline=outline,
+                           width=max(3, size // 14) if outline else 0)
+    if line:
+        draw.rectangle((box[0] + pad_x * 0.5, box[3] + size * 0.06, box[2] - pad_x * 0.5, box[3] + size * 0.14), fill=line)
+    draw.text((left + pad_x - x0, top + pad_y - y0), text, font=fnt, fill=color)
+    return box
+
+
+def _game_tag(image: Image.Image, game: str, accent) -> float:
+    """Nome curto do jogo no topo do Short ("ONIMUSHA", não o nome inteiro): legível na prateleira de Shorts.
+    Devolve onde a etiqueta termina."""
+    from .series import short_name
+    width, height = image.size
+    name = short_name(game).upper()
+    size = int(height * 0.034)
+    while _font(size).getlength(name) > width * 0.7 and size > 20:
+        size -= 2
+    return _pill(image, name, None, height * 0.045, size, (0, 0, 0, 190), WHITE, line=accent)[3] + size * 0.14
 
 
 def _badge(image: Image.Image, text: str, side: str, accent) -> None:
     """Etiqueta da série no topo, do lado do texto: quem acompanha acha a próxima parte de olho."""
     width, height = image.size
-    fnt = _font(int(height * 0.075))
-    draw = ImageDraw.Draw(image)
-    length, pad = draw.textlength(text, font=fnt), height * 0.018
-    left = {"esquerda": width * 0.05, "direita": width * 0.95 - length - 2 * pad}.get(side, (width - length) / 2 - pad)
-    top = height * 0.06
-    draw.rounded_rectangle((left, top, left + length + 2 * pad, top + fnt.size * 1.2 + pad), radius=int(pad),
-                           fill=accent, outline=BLACK, width=max(3, int(pad / 3)))
-    draw.text((left + pad, top + pad * 0.35), text, font=fnt, fill=BLACK)
+    size = int(height * 0.075)
+    fnt = _font(size)
+    x0, _, x1, _ = fnt.getbbox(text)
+    w = x1 - x0 + 2 * size * 0.35
+    left = {"esquerda": width * 0.05, "direita": width * 0.95 - w}.get(side)
+    _pill(image, text, left, height * 0.06, size, accent, BLACK, outline=BLACK)
+
+
+def _short_canvas(photo: Image.Image, focus: float) -> tuple[Image.Image, int, int]:
+    """Capa de Short: a cena numa faixa quase horizontal (metade da largura, sem a interface) sobre o próprio quadro
+    desfocado e escuro. Devolve a imagem, onde a faixa começa e onde termina."""
+    width, height = SIZES["9:16"]
+    x, y, crop_w, crop_h = _crop_box(photo.width, photo.height, "9:16", focus)
+    piece = photo.crop((int(x), int(y), int(x + crop_w), int(y + crop_h)))
+    band_h = min(int(height * 0.6), int(width * crop_h / crop_w))
+    band = _grade(piece.resize((width, band_h), Image.LANCZOS))
+    back = piece.resize((width // 4, height // 4)).filter(ImageFilter.GaussianBlur(10)).resize((width, height), Image.BILINEAR)
+    back = ImageEnhance.Brightness(back).enhance(0.45)
+    top = int(height * BAND_TOP)
+    back.paste(band, (0, top))
+    return back, top, top + band_h
 
 
 def render_cover(frame: Path, text: str, output: Path, aspect: str = "16:9", font: str = "anton",
                  color: str = "amarelo", side: str = "direita", focus: float = 0.5, game: str = "",
                  sub: list[tuple[str, str]] = (), badge: str = "", level: str = "meio") -> Path:
-    """`sub`: linhas menores embaixo do texto, [(texto, "pt", "en" ou "ja")]. `badge`: etiqueta no topo (a parte da série)."""
-    middle = HEIGHTS.get(level, HEIGHTS["meio"])
+    """`sub`: linhas menores embaixo do texto, [(texto, "pt", "en" ou "ja")]. `badge`: etiqueta no topo (a parte da série).
+    `level`: mantido por compatibilidade (o texto do Short agora fica sempre acima da faixa)."""
     bare = not text.replace("*", "").strip() and not sub and not badge  # capa sem texto: nem o nome do jogo, nem a sombra
     width, height = SIZES.get(aspect, SIZES["16:9"])
     side = side if side in SIDES else "direita"
-    if aspect == "9:16":
-        # No feed de Shorts o YouTube escreve o título e as views no quarto de baixo da capa e o menu fica no canto
-        # de cima: o texto vai no meio e o nome do jogo no topo, longe dos dois.
-        side = "meio"
-    # Recorte centrado no assunto, sem a interface do jogo nas bordas.
     photo = Image.open(frame).convert("RGB")
-    x, y, crop_w, crop_h = _crop_box(photo.width, photo.height, aspect, focus)
-    image = _grade(photo.crop((int(x), int(y), int(x + crop_w), int(y + crop_h))).resize((width, height), Image.LANCZOS))
-    if not bare:
-        image = Image.composite(Image.new("RGB", (width, height), BLACK), image, _shade(width, height, side, middle))
+    if aspect == "9:16":
+        # A cena numa faixa no meio; o texto vai acima dela (nunca em cima do personagem) e o quarto de baixo fica
+        # livre para o título e as views que o YouTube escreve no feed.
+        side = "meio"
+        image, band_top, _ = _short_canvas(photo, focus)
+    else:
+        x, y, crop_w, crop_h = _crop_box(photo.width, photo.height, aspect, focus)
+        where = (focus * photo.width - x) / crop_w  # onde fica o assunto na capa (0 = esquerda)
+        if side == "direita" and where > 0.56:  # o texto nunca em cima do personagem: vai para o outro lado
+            side = "esquerda"
+        elif side == "esquerda" and where < 0.44:
+            side = "direita"
+        image = _grade(photo.crop((int(x), int(y), int(x + crop_w), int(y + crop_h))).resize((width, height), Image.LANCZOS))
+        if not bare:
+            image = Image.composite(Image.new("RGB", (width, height), BLACK), image, _shade(width, height, side))
 
     marked = _marked(text)
     lines = _lines(" ".join(text.replace("*", "").split()))
+    accent = COLORS.get(color, COLORS["amarelo"])
     if lines and lines[0]:
         layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
         draw = ImageDraw.Draw(layer)
-        box_w = width * {"baixo": 0.9, "meio": 0.8}.get(side, 0.5)
-        box_h = height * (0.24 if aspect == "9:16" else 0.62)
-        size = int(height * (0.1 if aspect == "9:16" else 0.24))
+        if aspect == "9:16":
+            area_top, area_bottom = height * 0.115, band_top - height * 0.02
+            box_w, size = width * 0.9, int(height * 0.1)
+        else:
+            area_top = height * 0.08
+            area_bottom = height * 0.92
+            box_w = width * {"baixo": 0.72}.get(side, 0.48)  # "baixo" não invade o canto do tempo do vídeo
+            size = int(height * 0.24)
+        box_h = area_bottom - area_top
         subs = lambda big: [(t, japanese_font(int(big * 0.34)) if kind == "ja" else _font(int(big * 0.34), font), kind)
                             for t, kind in sub if t and (kind != "ja" or japanese_font(10))]
         sub_h = lambda big: int(big * 0.34 * 1.3) * len(subs(big))
+        ink = lambda fnt, line: fnt.getbbox(line)
+        gap = lambda big: big * 0.1
+        block_h = lambda fnt, big: sum(ink(fnt, l)[3] - ink(fnt, l)[1] for l in lines) + gap(big) * (len(lines) - 1) + sub_h(big)
         while size > 40:
             fnt = _font(size, font)
-            wide = max([draw.textlength(l, font=fnt) for l in lines] + [draw.textlength(t, font=f) for t, f, _ in subs(size)])
-            if wide <= box_w and size * 1.05 * len(lines) + sub_h(size) <= box_h:
+            wide = max([ink(fnt, l)[2] - ink(fnt, l)[0] for l in lines] + [draw.textlength(t, font=f) for t, f, _ in subs(size)])
+            if wide <= box_w and block_h(fnt, size) + size * 0.1 <= (box_h if aspect == "9:16" else box_h * 0.62):
                 break
             size = int(size * 0.94)
         fnt = _font(size, font)
-        line_h = int(size * 1.04)
-        block = line_h * len(lines) + sub_h(size)
-        top = {"baixo": height * 0.86 - block, "meio": height * middle - block / 2}.get(side, (height - block) / 2)
+        block = block_h(fnt, size)
+        if aspect == "9:16":
+            top = area_top + (box_h - block) / 2
+        else:
+            top = {"baixo": height * 0.88 - block}.get(side, area_top)  # ao lado: no terço de cima, longe da ação
         stroke = max(4, size // 9)
-        lefts = [{"esquerda": width * 0.05, "direita": width * 0.95 - draw.textlength(l, font=fnt)}.get(
-            side, (width - draw.textlength(l, font=fnt)) / 2) for l in lines]
-        behind = image.crop((int(min(lefts)), int(top), int(min(width, min(lefts) + box_w)), int(top + line_h * len(lines))))
+
+        def place(line: str, fnt_) -> float:
+            x0, _, x1, _ = ink(fnt_, line)
+            return {"esquerda": width * 0.05 - x0, "direita": width * 0.95 - x1}.get(side, (width - (x1 - x0)) / 2 - x0)
+
+        lefts = [place(l, fnt) for l in lines]
+        behind = image.crop((int(max(0, min(lefts))), int(top), int(min(width, min(lefts) + box_w)), int(min(height, top + block))))
         accent = COLORS[readable(color, behind)]
         hot = marked or {len(lines) - 1: set(range(len(lines[-1].split())))}  # sem destaque marcado: a última linha
+        y = top
         for number, line in enumerate(lines):
-            y, left, space = top + number * line_h, lefts[number], draw.textlength(" ", font=fnt)
+            _, y0, _, y1 = ink(fnt, line)
+            left, space, draw_y = lefts[number], draw.textlength(" ", font=fnt), y - y0
             for index, word in enumerate(line.split()):
                 fill = accent if index in hot.get(number, set()) else WHITE
                 # Sombra deslocada para o texto "saltar" da imagem.
-                draw.text((left + stroke * 0.8, y + stroke * 1.3), word, font=fnt, fill=BLACK, stroke_width=stroke,
+                draw.text((left + stroke * 0.8, draw_y + stroke * 1.3), word, font=fnt, fill=BLACK, stroke_width=stroke,
                           stroke_fill=BLACK)
-                draw.text((left, y), word, font=fnt, fill=fill, stroke_width=stroke, stroke_fill=BLACK)
+                draw.text((left, draw_y), word, font=fnt, fill=fill, stroke_width=stroke, stroke_fill=BLACK)
                 left += draw.textlength(word, font=fnt) + space
-        y = top + len(lines) * line_h + size * 0.08
+            y += (y1 - y0) + gap(size)
+        y += size * 0.02
         for line, small, kind in subs(size):
-            length = draw.textlength(line, font=small)
-            left = {"esquerda": width * 0.05, "direita": width * 0.95 - length}.get(side, (width - length) / 2)
-            draw.text((left, y), line, font=small, fill=accent if kind == "pt" else WHITE,  # o modo ganha a cor
+            x0, y0, x1, _ = small.getbbox(line)
+            left = {"esquerda": width * 0.05 - x0, "direita": width * 0.95 - x1}.get(side, (width - (x1 - x0)) / 2 - x0)
+            draw.text((left, y - y0), line, font=small, fill=accent if kind == "pt" else WHITE,  # o modo ganha a cor
                       stroke_width=max(3, small.size // 8), stroke_fill=BLACK)
             y += int(size * 0.34 * 1.3)
         image.paste(layer, (0, 0), layer)
     if badge:
-        _badge(image, badge, side, accent if lines and lines[0] else COLORS.get(color, COLORS["amarelo"]))
+        _badge(image, badge, side, accent)
     if aspect == "9:16" and game.strip() and not bare:
-        _game_tag(image, game.strip(), COLORS[readable(color, image.crop((0, 0, width, int(height * 0.14))))])
+        _game_tag(image, game.strip(), accent)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     image.save(output, "JPEG", quality=92)

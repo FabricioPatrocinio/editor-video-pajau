@@ -50,7 +50,8 @@ def test_capa_sem_texto_e_so_a_imagem(tmp_path):
     corners = {}
     for name, text in (("limpa", ""), ("texto", "CAIU")):
         path = render_cover(frame, text, tmp_path / f"{name}.jpg", "9:16", game="Onimusha")
-        corners[name] = ImageStat.Stat(Image.open(path).convert("L")).stddev[0]
+        top = Image.open(path).convert("L")
+        corners[name] = ImageStat.Stat(top.crop((0, 0, top.width, int(top.height * 0.33)))).stddev[0]  # onde iria o texto
     assert corners["limpa"] < corners["texto"] / 2
 
 
