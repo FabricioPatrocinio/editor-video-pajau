@@ -38,17 +38,29 @@ def channel(given: str = "") -> str:
     return last_used() if last_used() in linked else (linked[0] if linked else "")
 
 
-def prepare(title: str, description: str, cover: str | Path | None, channel: str) -> dict:
-    """Guarda o pacote da próxima live (troca o anterior, mesmo se ele ainda não foi usado)."""
+def prepare(title: str, description: str, cover: str | Path | None, channel: str, playlist: str = "") -> dict:
+    """Guarda o pacote da próxima live (troca o anterior, mesmo se ele ainda não foi usado).
+    `playlist`: o nome da playlist da série; a live entra nela sozinha (e a playlist é criada se não existir)."""
     if not title.strip():
         raise RuntimeError("Falta o título da live.")
     if cover and not Path(cover).is_file():
         raise RuntimeError(f"A capa não existe: {cover}")
     data = {"titulo": youtube.clean_text(title, 100), "descricao": youtube.clean_text(description, 5000),
-            "capa": str(Path(cover).resolve()) if cover else "", "canal": channel,
+            "capa": str(Path(cover).resolve()) if cover else "", "canal": channel, "playlist": playlist.strip(),
             "preparado": datetime.now().isoformat(timespec="minutes"), "aplicado": None}
     _write(data)
     return data
+
+
+def _into_playlist(package: dict, video_id: str, channel: str, client) -> str:
+    """Põe a live na playlist da série. Se falhar, a live continua certa: só devolve o motivo."""
+    if not package.get("playlist"):
+        return ""
+    try:
+        youtube.add_to_playlist(video_id, package["playlist"], channel, client)
+        return "ok"
+    except Exception as error:  # a live já está pronta; a playlist é um extra
+        return str(error) or "falhou"
 
 
 def pending() -> dict | None:
@@ -74,9 +86,12 @@ def apply(wait: float = 180, pause: float = 10, client=None, sleep=time.sleep) -
         return "Não achei a live no YouTube. Ela começou? O pacote continua guardado: rode de novo quando estiver no ar."
     youtube.update_video(found["id"], package["titulo"], package["descricao"], channel, http())
     notice = youtube.set_thumbnail(found["id"], Path(package["capa"]), channel, http()) if package.get("capa") else ""
-    package["aplicado"] = {"id": found["id"], "quando": datetime.now().isoformat(timespec="minutes"), "capa": notice or "ok"}
+    listed = _into_playlist(package, found["id"], channel, http())
+    package["aplicado"] = {"id": found["id"], "quando": datetime.now().isoformat(timespec="minutes"), "capa": notice or "ok",
+                           "playlist": listed}
     _write(package)
-    return f"Live https://youtu.be/{found['id']} com título, descrição e capa." + (f" Capa: {notice}" if notice else "")
+    return f"Live https://youtu.be/{found['id']} com título, descrição e capa." + (f" Capa: {notice}" if notice else "") + \
+        (f" Playlist: {listed}" if listed else "")
 
 
 def start(client=None) -> str:
@@ -99,8 +114,11 @@ def start(client=None) -> str:
     notice = ""
     if package:
         notice = youtube.set_thumbnail(broadcast, Path(package["capa"]), channel, http()) if package.get("capa") else ""
-        package["aplicado"] = {"id": broadcast, "quando": datetime.now().isoformat(timespec="minutes"), "capa": notice or "ok"}
+        listed = _into_playlist(package, broadcast, channel, http())
+        package["aplicado"] = {"id": broadcast, "quando": datetime.now().isoformat(timespec="minutes"), "capa": notice or "ok",
+                               "playlist": listed}
         _write(package)
+        notice += f" Playlist: {listed}" if listed else ""
     elif last.get("capa") and Path(last["capa"]).is_file():
         notice = youtube.set_thumbnail(broadcast, Path(last["capa"]), channel, http())
     return f"Live criada no canal: https://youtu.be/{broadcast} — entra no ar sozinha quando o OBS começar." + \

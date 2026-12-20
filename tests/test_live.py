@@ -133,3 +133,42 @@ def test_criar_live_sem_permissao_explica(cover):
     live.prepare("Título", "", None, "")
     with pytest.raises(RuntimeError, match="permissão de editar"):
         live.start(client=studio([]))
+
+
+def test_live_entra_na_playlist_da_serie_e_cria_se_nao_existir(cover):
+    connect()
+    live.prepare("DMC5 com VERGIL | Parte 1", "", cover, "", playlist="DMC5 com Vergil: zerando do zero")
+    seen = []
+    base = studio(seen)
+
+    def handler(request):
+        path = request.url.path.split("/youtube/v3/")[-1]
+        if path == "playlists" and request.method == "POST":
+            seen.append(("POST", path, {}, request.content))
+            return httpx.Response(200, json={"id": "PL1"})
+        if path == "playlists":
+            return httpx.Response(200, json={"items": []})
+        if path == "playlistItems":
+            seen.append(("POST", path, {}, request.content))
+            return httpx.Response(200, json={})
+        return base().send(request)
+    text = live.start(client=lambda: httpx.Client(transport=httpx.MockTransport(handler)))
+    created = next(json.loads(b) for m, p, _, b in seen if p == "playlists")
+    item = next(json.loads(b) for m, p, _, b in seen if p == "playlistItems")
+    assert created["snippet"]["title"] == "DMC5 com Vergil: zerando do zero" and created["status"]["privacyStatus"] == "public"
+    assert item["snippet"] == {"playlistId": "PL1", "resourceId": {"kind": "youtube#video", "videoId": "NOVA"}}
+    assert live.load()["aplicado"]["playlist"] == "ok" and "Playlist: ok" in text
+
+
+def test_playlist_falhando_nao_estraga_a_live(cover):
+    connect()
+    live.prepare("Título", "", None, "", playlist="Série")
+    base = studio([])
+
+    def handler(request):
+        if "playlist" in request.url.path:
+            return httpx.Response(403, json={"error": {"message": "sem cota"}})
+        return base().send(request)
+    live.start(client=lambda: httpx.Client(transport=httpx.MockTransport(handler)))
+    done = live.load()["aplicado"]
+    assert done["id"] == "NOVA" and done["playlist"] and done["playlist"] != "ok"

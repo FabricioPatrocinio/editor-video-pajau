@@ -213,7 +213,7 @@ def live_package(args: argparse.Namespace) -> int:
     from . import live, youtube
     channel = live.channel(args.canal)
     description = Path(args.descricao_arquivo).read_text(encoding="utf-8") if args.descricao_arquivo else args.descricao
-    live.prepare(args.titulo, description, args.capa or None, channel)
+    live.prepare(args.titulo, description, args.capa or None, channel, args.playlist)
     youtube.set_options(channel, live=True)
     print(f"Pacote da próxima live guardado (canal {channel or 'padrão'}).")
     if not youtube.edits_videos(channel):
@@ -291,6 +291,7 @@ def build_parser() -> argparse.ArgumentParser:
     pack_parser.add_argument("--descricao", default="")
     pack_parser.add_argument("--descricao-arquivo", help="Lê a descrição de um arquivo de texto")
     pack_parser.add_argument("--capa", default="")
+    pack_parser.add_argument("--playlist", default="", help="Playlist da série: a live entra nela sozinha (cria se não existir)")
     pack_parser.add_argument("--canal", default="", help="Canal do Pajau (padrão: o último usado com YouTube)")
     pack_parser.set_defaults(func=live_package)
 

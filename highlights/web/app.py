@@ -1281,7 +1281,8 @@ def _into_playlist(folder: Path, aspect: str) -> None:
     if aspect == "9:16" or not youtube.options(channel)["playlist"] or not youtube.edits_playlists(channel):
         return
     try:
-        youtube.add_to_playlist(youtube.sent(folder)["id"], str(logic.asked_info(folder).get("jogo") or ""), channel)
+        asked = logic.asked_info(folder)  # "playlist": a série (ex.: zerando com o Vergil); senão a do jogo
+        youtube.add_to_playlist(youtube.sent(folder)["id"], str(asked.get("playlist") or asked.get("jogo") or ""), channel)
         youtube.record(folder, playlist="ok")
     except Exception as error:
         problem("youtube.playlist", error, pasta=folder.name)
