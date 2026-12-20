@@ -72,7 +72,13 @@ Como montar (vale para qualquer jogo, SEMPRE que o pedido não disser outra cois
   na mesma luta. Pausa de 1 ou 2 s entre golpes é respiro, fica. Nunca pule de um bom momento para outro só porque é bom:
   quem assiste perde o fio. Dentro da mesma luta, os trechos ficam na ordem em que aconteceram.
 - SHORT: de 1 a 4 trechos, em geral de 10 a 30 s cada, de uma luta ou assunto só. Trecho de menos de 6 s, só o golpe final
-  pedido. Se o pedido é uma coleção (várias mortes, vários sustos), aí são cenas completas de 5 a 10 s.
+  pedido. O Short TERMINA NUMA RECOMPENSA: o golpe final, a queda do chefe ou a vitória. Nunca numa tentativa perdida, na
+  tela de morte ou no meio do combo com o chefe ainda de pé (salvo pedido de morte/fail). Luta de chefe com várias
+  tentativas: use a que venceu, de trás para a frente a partir do golpe final. O golpe principal aparece até uns 8 s
+  (nos dados do canal, é entre 3 e 10 s que mais gente arrasta). Pode abrir com 2 a 3 s do próprio golpe final como
+  aperitivo e depois voltar para a luta. Um chefe novo por Short: repetir o mesmo chefe derruba as views, e horda ou
+  inimigo comum fazem 1/3 das views de chefe. Cena legível no celular: evite tela tomada por uma cor só ou personagem
+  pequeno em cena escura. Se o pedido é uma coleção (várias mortes, vários sustos), aí são cenas completas de 5 a 10 s.
 - O QUE VIRALIZA EM SHORT DE AÇÃO (medido em canais pequenos que estouraram): HUMILHAR, não só vencer. Um contra-ataque ou
   golpe que acaba com o inimigo sem esforço, seguido da PROVOCAÇÃO (o personagem provoca, fala com desdém, embainha a
   espada) e da fala dele, terminando num ponto que emenda com o começo (loop). A duração é a "duracao_alvo" (no canal,
@@ -91,7 +97,8 @@ Como montar (vale para qualquer jogo, SEMPRE que o pedido não disser outra cois
 - CENA DO JOGO (cutscene, "trailer": o jogador não está no controle, faixas pretas, câmera de cinema). Marque em "cinematica":
   "encontro" (o boss aparece ou se provocam antes da luta), "vitoria" (a cena que fecha a luta vencida), "outra", ou "" para
   jogada normal. Golpe especial com câmera de cinema, dado pelo jogador, é jogada: "". Nunca misture as duas num trecho só.
-  SHORT sem pedido: no máximo uma curta no encontro (até 12 s, o fim dela, que emenda na luta) e uma na vitória (até 10 s).
+  SHORT: NUNCA abre com cutscene (no canal, 14 a 18 s de encontro na abertura fizeram quase todos arrastarem). Encontro
+  só se o pedido pedir, e nunca como primeiro trecho. Vitória no máximo 4 s depois do golpe final.
   VÍDEO LONGO: a história faz parte, mesmo sem pedido. Se a luta do boss entra, entra também o encontro com ele (até 30 s:
   o boss aparece e os dois se provocam; comece e termine numa fala inteira, nunca no meio da frase) e a vitória (até 20 s).
   Com pedido de trailer ou cutscene, os mesmos limites, só daquele boss. "outra" só se ele pedir história. O resto é jogada.
@@ -333,8 +340,9 @@ Sua tarefa é escolher, para o NOVO pedido, quais trechos do índice usar (usar=
   Menu, mapa, loading, ponto de save e só andar são usar=false.
 - O vídeo precisa fazer sentido para quem assiste, não ser só uma lista de golpes. "cena": "encontro" (cutscene ou
   provocação antes da luta de um boss), "vitoria" (cena que fecha a luta vencida), "chegada" (primeiros segundos numa área
-  nova), "" no resto; deduza pela descrição. Se a luta de um boss entra, o encontro e a vitória dele também entram
-  (usar=true), mesmo que o índice tenha marcado usar=false para outro pedido, salvo se o pedido proibir cutscene.
+  nova), "" no resto; deduza pela descrição. Em VÍDEO LONGO (16:9), se a luta de um boss entra, o encontro e a
+  vitória dele também entram (usar=true), mesmo que o índice tenha marcado usar=false para outro pedido, salvo se o pedido
+  proibir cutscene. Em SHORT, nunca: a luta já começa no golpe.
   Em vídeo horizontal, uma chegada por área ajuda a situar quem assiste.
 """
 

@@ -46,7 +46,8 @@ def test_cena_do_jogo_so_no_encontro_e_na_vitoria():
     kept, removed = montage.cutscenes([meet, play, win, other], [], 600, "16:9")
     assert spans(kept) == [(46, 76), (100, 400), (400, 420)] and len(removed) == 3  # vídeo longo conta a história
     kept, _ = montage.cutscenes([meet, play, win, other], [], 600, "9:16")
-    assert spans(kept) == [(72, 76), (100, 400), (400, 403.33)]  # Short: só uma pitada
+    assert spans(kept) == [(100, 400), (400, 403.33)]  # Short: sem encontro (abrir em cutscene espanta), só uma pitada da vitória
+    assert spans(montage.cutscenes([meet, play], ["encontro"], 600, "9:16")[0])[0] == (66, 76)  # pedido: entra
     assert spans(montage.cutscenes([meet, play, win], ["encontro", "vitoria"], 600, "16:9")[0]) == [(46, 76), (100, 400), (400, 420)]
     assert spans(montage.cutscenes([meet, play, other], ["todas"], 600, "16:9")[0]) == spans([meet, play, other])
     assert spans(montage.cutscenes([meet, play], ["nenhuma"], 600, "16:9")[0]) == spans([play])
