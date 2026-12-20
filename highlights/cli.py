@@ -217,8 +217,8 @@ def live_package(args: argparse.Namespace) -> int:
     youtube.set_options(channel, live=True)
     print(f"Pacote da próxima live guardado (canal {channel or 'padrão'}).")
     if not youtube.edits_videos(channel):
-        print("Falta a permissão de editar vídeos: no Pajau, em YouTube, clique em \"Dar a permissão de editar a live\" "
-              "(ou saia e conecte de novo).")
+        print("Falta a permissão de editar vídeos: abra o Pajau na tela Capa de live (127.0.0.1:7860/capa-live) "
+              "e clique uma vez em \"Dar a permissão de editar a live\".")
         return 2
     return 0
 
