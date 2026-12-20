@@ -92,3 +92,44 @@ def test_login_da_live_pede_a_permissao_de_editar_e_a_tela_mostra(cover):
     live.prepare("Bloody Palace com VERGIL", "", None, "")
     page = TestClient(web.app).get("/capa-live").text
     assert "quando a live começar" in page and "Esperando a próxima live" in page and "Bloody Palace com VERGIL" in page
+
+
+def studio(seen, live=False):
+    """Um YouTube sem nenhuma live aberta (ninguém abriu o Studio): o Pajau cria e liga na chave padrão."""
+    def handler(request):
+        path = request.url.path.split("/youtube/v3/")[-1]
+        seen.append((request.method, path, dict(request.url.params), request.content))
+        if path == "liveBroadcasts" and request.method == "GET":
+            return httpx.Response(200, json={"items": [{"id": "OLD", "snippet": {"title": "x"}}] if live else []})
+        if path == "liveStreams":
+            return httpx.Response(200, json={"items": [{"id": "OUTRA", "snippet": {"isDefaultStream": False}},
+                                                       {"id": "PADRAO", "snippet": {"isDefaultStream": True}}]})
+        if path == "liveBroadcasts" and request.method == "POST":
+            return httpx.Response(200, json={"id": "NOVA"})
+        if path == "videos" and request.method == "GET":
+            return httpx.Response(200, json={"items": [{"snippet": {"title": "x", "categoryId": "20"}}]})
+        return httpx.Response(200, json={})
+    return lambda: httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_sem_studio_o_pajau_cria_a_live_ligada_na_chave_do_obs(cover):
+    connect()
+    live.prepare("DMC5 com VERGIL | Parte 1", "Descrição", cover, "")
+    seen = []
+    text = live.start(client=studio(seen))
+    assert "https://youtu.be/NOVA" in text
+    insert = next(json.loads(body) for method, path, _, body in seen if method == "POST" and path == "liveBroadcasts")
+    assert insert["snippet"]["title"] == "DMC5 com VERGIL | Parte 1" and insert["status"]["privacyStatus"] == "public"
+    assert insert["contentDetails"]["enableAutoStart"] is True and insert["status"]["selfDeclaredMadeForKids"] is False
+    bind = next(params for method, path, params, _ in seen if path == "liveBroadcasts/bind")
+    assert bind["id"] == "NOVA" and bind["streamId"] == "PADRAO"
+    assert any(path == "thumbnails/set" and params["videoId"] == "NOVA" for _, path, params, _ in seen)
+    assert live.load()["aplicado"]["id"] == "NOVA" and not live.pending()
+    assert "OLD" in live.start(client=studio([], live=True))  # a próxima usa a que já existe, sem criar outra
+
+
+def test_criar_live_sem_permissao_explica(cover):
+    connect(scope=youtube.SCOPES)
+    live.prepare("Título", "", None, "")
+    with pytest.raises(RuntimeError, match="permissão de editar"):
+        live.start(client=studio([]))

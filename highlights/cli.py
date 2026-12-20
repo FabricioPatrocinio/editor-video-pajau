@@ -233,6 +233,16 @@ def live_apply(args: argparse.Namespace) -> int:
     return 0
 
 
+def live_create(args: argparse.Namespace) -> int:
+    from . import live
+    try:
+        print(live.start())
+    except RuntimeError as error:
+        print(f"Não deu para criar a live no YouTube: {error}")
+        return 1
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="pajau", description="Gerador open-source de cortes de lives")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -283,6 +293,9 @@ def build_parser() -> argparse.ArgumentParser:
     pack_parser.add_argument("--capa", default="")
     pack_parser.add_argument("--canal", default="", help="Canal do Pajau (padrão: o último usado com YouTube)")
     pack_parser.set_defaults(func=live_package)
+
+    create_parser = sub.add_parser("live-criar", help="Cria a transmissão no YouTube com o pacote, antes de o OBS começar")
+    create_parser.set_defaults(func=live_create)
 
     apply_parser = sub.add_parser("live-aplicar", help="Põe o pacote guardado na live que está no ar")
     apply_parser.add_argument("--esperar", type=float, default=180, help="Segundos esperando a live aparecer no YouTube")

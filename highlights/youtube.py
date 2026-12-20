@@ -348,6 +348,35 @@ def current_live(channel: str, client: httpx.Client | None = None) -> dict | Non
     return None
 
 
+def create_live(title: str, description: str, channel: str, client: httpx.Client | None = None,
+                privacy: str = "public") -> str:
+    """Cria a transmissão no canal e liga na chave do OBS (a padrão), com início e fim automáticos: quando o OBS
+    começa a enviar, a live entra no ar sozinha, sem abrir o YouTube Studio. Devolve o id (o mesmo do vídeo)."""
+    if not edits_videos(channel):
+        raise RuntimeError("Falta a permissão de editar vídeos: ligue \"Pôr título e capa na live\" e conecte o YouTube de novo.")
+    from datetime import datetime, timezone
+    with client or httpx.Client(timeout=30) as http:
+        answer = _send(http, channel, "GET", f"{API}/liveStreams", params={"part": "snippet,cdn", "mine": "true", "maxResults": 50})
+        streams = answer.json().get("items") or [] if answer.status_code == 200 else []
+        if not streams:
+            raise RuntimeError(f"O YouTube não mostrou a chave de transmissão do canal: {_error(answer)}")
+        stream = next((s for s in streams if s["snippet"].get("isDefaultStream")), streams[0])
+        body = {"snippet": {"title": clean_text(title, 100), "description": clean_text(description, 5000),
+                            "scheduledStartTime": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")},
+                "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False},
+                "contentDetails": {"enableAutoStart": True, "enableAutoStop": True, "enableDvr": True}}
+        answer = _send(http, channel, "POST", f"{API}/liveBroadcasts", params={"part": "snippet,status,contentDetails"},
+                       json=body)
+        if answer.status_code not in (200, 201):
+            raise RuntimeError(f"O YouTube não criou a live: {_error(answer)}")
+        broadcast = answer.json()["id"]
+        answer = _send(http, channel, "POST", f"{API}/liveBroadcasts/bind",
+                       params={"id": broadcast, "part": "id,contentDetails", "streamId": stream["id"]})
+        if answer.status_code != 200:
+            raise RuntimeError(f"O YouTube criou a live mas não ligou na chave do OBS: {_error(answer)}")
+    return broadcast
+
+
 def update_video(video_id: str, title: str, description: str, channel: str, client: httpx.Client | None = None,
                  tags: list[str] | None = None) -> None:
     """Troca título e descrição de um vídeo (ou live) que já está no canal, mantendo categoria e o resto."""

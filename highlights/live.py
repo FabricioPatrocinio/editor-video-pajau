@@ -1,7 +1,8 @@
 """Título, descrição e capa da live, prontos antes de ela começar.
 
-O pacote fica guardado em data/live.json. Quando a transmissão entra no ar, `apply` acha a live no canal (o YouTube
-leva alguns segundos para criá-la depois que o OBS começa a enviar) e troca título, descrição e capa de uma vez.
+O pacote fica guardado em data/live.json. Antes de o OBS começar, `start` cria a transmissão no canal já com título,
+descrição e capa, ligada na chave do OBS e com início automático: sem abrir o YouTube Studio. Se a live já existe
+(aberta pelo Studio), `apply` acha ela no canal e troca título, descrição e capa de uma vez.
 Cada pacote vale para uma live só: depois de aplicado, fica marcado com o id dela e não é aplicado de novo.
 """
 from __future__ import annotations
@@ -76,3 +77,31 @@ def apply(wait: float = 180, pause: float = 10, client=None, sleep=time.sleep) -
     package["aplicado"] = {"id": found["id"], "quando": datetime.now().isoformat(timespec="minutes"), "capa": notice or "ok"}
     _write(package)
     return f"Live https://youtu.be/{found['id']} com título, descrição e capa." + (f" Capa: {notice}" if notice else "")
+
+
+def start(client=None) -> str:
+    """Antes de o OBS começar: garante uma transmissão no canal para o sinal entrar, com o pacote guardado.
+    Já existe uma agendada? Usa ela. Já está no ar? Só aplica o pacote. Sem pacote novo, repete o título da última."""
+    package = pending()
+    last = package or load()
+    if not last.get("titulo"):
+        raise RuntimeError("Não há pacote de live: guarde um com título antes de começar.")
+    channel = last.get("canal", "")
+    http = client or (lambda: None)
+    found = youtube.current_live(channel, http())
+    if found and not package:
+        return f"Live pronta: https://youtu.be/{found['id']} (sem pacote novo, ficou o título que ela já tinha)."
+    if found:
+        youtube.update_video(found["id"], package["titulo"], package["descricao"], channel, http())
+        broadcast = found["id"]
+    else:
+        broadcast = youtube.create_live(last["titulo"], last.get("descricao", ""), channel, http())
+    notice = ""
+    if package:
+        notice = youtube.set_thumbnail(broadcast, Path(package["capa"]), channel, http()) if package.get("capa") else ""
+        package["aplicado"] = {"id": broadcast, "quando": datetime.now().isoformat(timespec="minutes"), "capa": notice or "ok"}
+        _write(package)
+    elif last.get("capa") and Path(last["capa"]).is_file():
+        notice = youtube.set_thumbnail(broadcast, Path(last["capa"]), channel, http())
+    return f"Live criada no canal: https://youtu.be/{broadcast} — entra no ar sozinha quando o OBS começar." + \
+        (f" Capa: {notice}" if notice else "")
