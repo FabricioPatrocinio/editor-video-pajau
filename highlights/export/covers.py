@@ -367,6 +367,10 @@ def make_covers(video: str | Path, ideas: list[dict], items: list[dict], folder:
     if not ideas:
         ideas = [{"time": (i["start"] + i["end"]) / 2, "text": i.get("chapter", ""), "why": i.get("reason", "")}
                  for i in items[:3]]
+    from .cover_styles import profile
+    look = profile(game)  # sem fonte ou cor escolhida, vale a do público do jogo
+    ideas = [{"font": look["fonte"], "color": look["cor"], **{k: v for k, v in idea.items() if v is not None}}
+             for idea in ideas]
     covers = []
     for number, idea in enumerate(ideas[:3], 1):
         # A foto que a IA viu é a que vale; só procura um quadro mais nítido bem colado nela.
@@ -497,18 +501,75 @@ def _frame_scores(path: Path) -> tuple[float, float, float, float, "np.ndarray"]
     return laplace.var(), colorful, gray.std(), gray.mean(), small
 
 
+SHORT_SCAN = 90.0  # até aqui (Short) olha os trechos inteiros; vídeo maior passa pelo olhar rápido de picos
+
+
+def _snapshot(ffmpeg: str, video: str | Path, seconds: float, path: Path) -> Path | None:
+    """Uma foto pequena num segundo: pula direto para ele, sem decodificar o vídeo até ali."""
+    subprocess.run([ffmpeg, "-v", "error", "-y", "-ss", f"{seconds:.2f}", "-i", str(video), "-frames:v", "1",
+                    "-vf", "scale=320:-2", "-q:v", "4", str(path)], check=False)
+    return path if path.exists() else None
+
+
+def peak_windows(video: str | Path, items: list[dict], folder: Path, windows: int = 6, every: float = 0.0,
+                 snap=None) -> list[tuple[float, float]]:
+    """Vídeo longo: uma foto a cada poucos segundos (pula direto no segundo, rápido mesmo com 15 min) e fica com os
+    `windows` instantes mais fortes (nítido, colorido, mudando de um quadro para o outro, golpe de chefe ou impacto
+    marcado ganham peso), afastados entre si. Só em volta deles a capa é procurada de perto."""
+    import numpy as np
+    ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+    snap = snap or (lambda seconds, path: _snapshot(ffmpeg, video, seconds, path))
+    total = sum(max(0.0, i["end"] - i["start"]) for i in items)
+    every = every or max(3.0, total / 160)  # no máximo ~160 fotos
+    shots: list[tuple[float, Path, float]] = []
+    for number, item in enumerate(items):
+        bonus = 0.25 if re.search(r"boss|chefe|vitoria", str(item.get("kind", ""))) else 0.0
+        seconds = item["start"] + min(1.0, (item["end"] - item["start"]) / 2)
+        while seconds < item["end"]:
+            near_impact = bool(item.get("impact")) and abs(seconds - float(item["impact"])) < every
+            path = snap(seconds, folder / f"olhar-{len(shots):03d}.jpg")
+            if path:
+                shots.append((seconds, path, bonus + (0.3 if near_impact else 0.0)))
+            seconds += every
+    if not shots:
+        return []
+    data = [_frame_scores(path) for _, path, _ in shots]
+    rank = lambda values: np.argsort(np.argsort(values)) / max(1, len(values) - 1)
+    sharp, color = rank(np.array([d[0] for d in data])), rank(np.array([d[1] for d in data]))
+    change = rank(np.array([np.abs(d[4] - data[max(0, i - 1)][4]).mean() for i, d in enumerate(data)]))
+    scores = [0.3 * min(sharp[i], 0.7) + 0.3 * color[i] + 0.4 * change[i] + shots[i][2]
+              - max(0.0, 50 - d[3]) / 25 - max(0.0, d[3] - 200) / 25 for i, d in enumerate(data)]
+    picked: list[float] = []
+    for i in np.argsort(scores)[::-1]:
+        if all(abs(shots[i][0] - t) >= 3 * every for t in picked):
+            picked.append(shots[i][0])
+        if len(picked) == windows:
+            break
+    for _, path, _ in shots:
+        path.unlink(missing_ok=True)
+    return [(max(t - 2.0, 0.0), t + 2.0) for t in sorted(picked)]
+
+
 def scene_candidates(video: str | Path, items: list[dict], folder: Path, count: int = 24) -> list[dict]:
     """As cenas mais chamativas dos trechos do vídeo: nítidas, coloridas, com contraste e sem repetir.
-    Tudo medido no seu PC, sem IA."""
+    Short: olha os trechos inteiros. Vídeo longo: acha antes os instantes mais fortes (`peak_windows`) e só olha de
+    perto 4 s em volta de cada um, em vez de decodificar os minutos todos. Tudo medido no seu PC, sem IA."""
     import numpy as np
     folder.mkdir(parents=True, exist_ok=True)
     for old in folder.glob("cena-*.jpg"):
         old.unlink()
     ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+    if sum(max(0.0, i["end"] - i["start"]) for i in items) > SHORT_SCAN:
+        windows = peak_windows(video, items, folder)
+        spans = [{"start": a, "end": b} for a, b in windows]
+        fps_of = lambda duration: 1 / 0.5  # 8 fotos em 4 s
+    else:
+        spans = items
+        fps_of = lambda duration: 1 / max(0.5, duration / 40)  # até 40 fotos por trecho
     frames: list[tuple[float, Path, int]] = []
-    for number, item in enumerate(items):
+    for number, item in enumerate(spans):
         duration = max(1.0, item["end"] - item["start"])
-        step = max(0.5, duration / 40)  # até 40 fotos por trecho
+        step = 1 / fps_of(duration)
         subprocess.run([ffmpeg, "-v", "error", "-y", "-ss", f"{item['start']:.2f}", "-t", f"{duration:.2f}",
                         "-i", str(video), "-vf", f"fps=1/{step:.3f}:round=up,scale=320:-2", "-q:v", "4",
                         str(folder / f"cena-{number:02d}-%03d.jpg")], check=True)
@@ -516,6 +577,7 @@ def scene_candidates(video: str | Path, items: list[dict], folder: Path, count: 
             frames.append((item["start"] + index * step, path, number))
     if not frames:
         return []
+    items = spans
 
     data = [_frame_scores(path) for _, path, _ in frames]
     rank = lambda values: np.argsort(np.argsort(values)) / max(1, len(values) - 1)

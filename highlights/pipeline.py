@@ -997,7 +997,8 @@ def make_publication_covers(output: Path, publication: dict, items: list[dict], 
                     context += ("\nA capa sai SEM TEXTO: a imagem precisa se segurar sozinha. Prefira o personagem inteiro, em "
                                 "pose forte ou no meio de um golpe, grande no quadro e com o fundo simples.")
                 picked, usage = pick_covers(scenes, folder / "cenas", context, aspect,
-                                            (publication or {}).get("feitos"), (publication or {}).get("idioma", "pt"))
+                                            (publication or {}).get("feitos"), (publication or {}).get("idioma", "pt"),
+                                            game)
                 if picked:
                     ideas = picked
                     notes.append(f"Capas escolhidas pela IA · {usage}")

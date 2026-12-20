@@ -75,7 +75,8 @@ Como montar (vale para qualquer jogo, SEMPRE que o pedido não disser outra cois
   pedido. Se o pedido é uma coleção (várias mortes, vários sustos), aí são cenas completas de 5 a 10 s.
 - O QUE VIRALIZA EM SHORT DE AÇÃO (medido em canais pequenos que estouraram): HUMILHAR, não só vencer. Um contra-ataque ou
   golpe que acaba com o inimigo sem esforço, seguido da PROVOCAÇÃO (o personagem provoca, fala com desdém, embainha a
-  espada) e da fala dele, em 8 a 15 s, terminando num ponto que emenda com o começo (loop). Um momento de domínio claro
+  espada) e da fala dele, terminando num ponto que emenda com o começo (loop). A duração é a "duracao_alvo" (no canal,
+  Shorts de 45 a 50 s de UMA luta seguram melhor que os de 20 s). Um momento de domínio claro
   vale mais que um combo comprido. Candidato com "provocacoes" tem a fala de provocação do jogo: é o melhor material de
   Short, pegue o golpe que veio logo antes e termine logo depois da fala. A prova do domínio fica na tela: barra de vida
   cheia, rank alto, chefe no ar sem conseguir reagir.
