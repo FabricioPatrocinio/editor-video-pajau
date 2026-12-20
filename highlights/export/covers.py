@@ -30,8 +30,8 @@ HUD_TOP, HUD_BOTTOM = 0.12, 0.12
 # Capa de Short (avaliação de 20/12/2026): o recorte de 1/4 da largura ampliado 2,3x deixava o personagem cortado e
 # borrado. Agora é uma faixa quase horizontal (metade da largura) com o próprio quadro desfocado em volta, e o texto
 # fica acima da faixa, nunca em cima do personagem.
-BAND_W = 0.52          # quanto da largura do quadro entra na faixa
-BAND_TOP = 0.335       # onde a faixa começa, em fração da altura da capa
+BAND_W = 0.42          # quanto da largura do quadro entra na faixa (mais zoom no personagem)
+BAND_TOP = 0.30        # onde a faixa começa; ela vai até ~0,85 da altura (sem fundo morto embaixo)
 ZOOM_16_9 = 1.2        # capa de vídeo longo: zoom no assunto, sem a interface do jogo
 
 
@@ -247,7 +247,12 @@ def _short_canvas(photo: Image.Image, focus: float) -> tuple[Image.Image, int, i
     width, height = SIZES["9:16"]
     x, y, crop_w, crop_h = _crop_box(photo.width, photo.height, "9:16", focus)
     piece = photo.crop((int(x), int(y), int(x + crop_w), int(y + crop_h)))
-    band_h = min(int(height * 0.6), int(width * crop_h / crop_w))
+    band_h = min(int(height * 0.56), int(width * crop_h / crop_w))
+    if band_h < height * 0.5:  # quadro largo: corta um pouco das laterais para a faixa ficar alta
+        keep = crop_h * width / (height * 0.5)
+        x, crop_w = x + (crop_w - keep) / 2, keep
+        piece = photo.crop((int(x), int(y), int(x + crop_w), int(y + crop_h)))
+        band_h = int(height * 0.5)
     band = _grade(piece.resize((width, band_h), Image.LANCZOS))
     back = piece.resize((width // 4, height // 4)).filter(ImageFilter.GaussianBlur(10)).resize((width, height), Image.BILINEAR)
     back = ImageEnhance.Brightness(back).enhance(0.45)
@@ -289,7 +294,8 @@ def render_cover(frame: Path, text: str, output: Path, aspect: str = "16:9", fon
         draw = ImageDraw.Draw(layer)
         if aspect == "9:16":
             area_top, area_bottom = height * 0.115, band_top - height * 0.02
-            box_w, size = width * 0.9, int(height * 0.1)
+            box_w, size = width * 0.86, int(height * 0.1)
+            font = "anton"  # no Short, sempre a mesma fonte (marca do canal)
         else:
             area_top = height * 0.08
             area_bottom = height * 0.92

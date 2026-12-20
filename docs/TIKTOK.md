@@ -40,3 +40,9 @@ Pronto. Com **Publicar sozinho** ligado, cada Short vai para o YouTube e para o 
 - O TikTok aceita no máximo **5 rascunhos esperando por dia**. Poste ou apague os que estão na caixa de entrada.
 - O rascunho não leva a legenda: copie na tela do Pajau.
 - Vídeo de até 10 minutos.
+
+### Armadilhas (20/12/2026)
+- Não crie o app como **minijogo** nem dentro de uma organização "empresa": o portal pede verificação comercial (CNPJ) e trava. O app certo abre em `developers.tiktok.com/app/<id>` (não em `/portal/game/`).
+- No Sandbox: **Platforms → Desktop**, e o campo "Web/Desktop URL" pode ser o canal do YouTube.
+- **Direct Post** fica desligado: o Pajau só manda rascunho.
+- Depois de configurar, clique em **Apply changes** e adicione a sua conta em **Sandbox settings → Target users**.
