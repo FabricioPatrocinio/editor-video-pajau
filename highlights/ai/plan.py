@@ -11,6 +11,7 @@ from .prompt import MAP_JSON_INSTRUCTION, MAP_PROMPT, MAP_SCHEMA, SYSTEM_PROMPT
 from .providers import AIProvider, ImagePart, Part, TextPart, get_provider
 from .style import style_prompt
 from .. import language
+from ..analysis import taunts
 from ..export.sheets import build_sheets, build_timeline_sheets
 from ..export.transitions import TRANSITIONS
 
@@ -104,6 +105,7 @@ def _request_parts(
                 "pontuacao_local": round(candidate.score, 3),
                 "sinais": {name: round(value, 2) for name, value in sorted(candidate.signals.items()) if value > 0},
                 "transcricao": candidate.transcript or None,
+                **({"provocacoes": taunts.find(candidate.transcript)} if taunts.find(candidate.transcript) else {}),
                 **({"o_que_e": candidate.description} if candidate.description else {}),
                 **({"proibido_pelo_pedido": candidate.forbidden} if candidate.forbidden else {}),
             }

@@ -25,6 +25,76 @@ SIDES = ("esquerda", "direita", "baixo")
 WHITE, BLACK = (255, 255, 255), (0, 0, 0)
 STYLE_DEFAULTS = {"font": "anton", "color": "amarelo", "side": "direita", "focus": 0.5, "level": "meio"}
 HEIGHTS = {"alto": 0.32, "meio": 0.49, "baixo": 0.62}  # Short: o centro do texto; o quarto de baixo é do título do YouTube
+# Capa de Short: a faixa de cima (cronômetro, barra de vida) e a de baixo da gravação ficam fora do recorte vertical.
+HUD_TOP, HUD_BOTTOM = 0.14, 0.08
+
+
+def _crop_box(photo_w: int, photo_h: int, aspect: str, focus: float) -> tuple[float, float, float, float]:
+    """O recorte da foto (x, y, largura, altura) para a capa: centrado no assunto, sem a interface do jogo nas bordas."""
+    width, height = SIZES.get(aspect, SIZES["16:9"])
+    if aspect == "9:16":
+        top, crop_h = photo_h * HUD_TOP, photo_h * (1 - HUD_TOP - HUD_BOTTOM)
+    else:
+        crop_h = photo_h / 1.15
+        top = (photo_h - crop_h) / 2
+    crop_w = min(photo_w, crop_h * width / height)
+    x = max(0.0, min(photo_w - crop_w, focus * photo_w - crop_w / 2))
+    return x, top, crop_w, crop_h
+
+
+def subject(frame: Path, aspect: str, video: str | Path | None = None, seconds: float | None = None) -> dict:
+    """Onde está a ação na foto, sem IA: o que se mexe em volta daquele segundo (o golpe, o personagem) somado ao que tem
+    mais contraste e cor, fora da faixa da interface. Diz o foco do recorte e, no Short, se o texto vai no alto ou embaixo,
+    para não cobrir o assunto. {"focus": 0 a 1, "level": "alto" | "baixo"}."""
+    import numpy as np
+    small = (160, 90)
+    with Image.open(frame) as photo:
+        still = photo.convert("RGB").resize(small, Image.BILINEAR)
+        ratio = photo.width / photo.height
+    rgb = np.asarray(still, dtype=float) / 255
+    gray = rgb.mean(axis=2)
+    edges = np.abs(np.diff(gray, axis=0, prepend=gray[:1])) + np.abs(np.diff(gray, axis=1, prepend=gray[:, :1]))
+    energy = edges * (0.4 + rgb.max(axis=2) - rgb.min(axis=2))  # borda colorida: golpe, brilho, personagem
+    energy = energy / (energy.sum() or 1)
+    if video is not None and seconds is not None:
+        motion = _motion(video, seconds, small)
+        if motion is not None and motion.sum() > 0:
+            energy = 0.5 * energy + 0.5 * motion / motion.sum()
+    # Em jogo em terceira pessoa a câmera deixa o personagem perto do meio: o que está na beirada só ganha se for muito
+    # mais forte (câmera girando faz o cenário inteiro "se mexer").
+    across = np.exp(-(((np.arange(small[0]) + 0.5) / small[0] - 0.5) ** 2) / (2 * 0.22 ** 2))
+    energy = energy * across[None, :]
+    top, bottom = int(small[1] * HUD_TOP), int(small[1] * (1 - HUD_BOTTOM))
+    energy[:top], energy[bottom:] = 0, 0
+    share = _crop_box(int(ratio * 1000), 1000, aspect, 0.5)[2] / (ratio * 1000)  # quanto da largura o recorte mostra
+    window = max(1, min(small[0], int(round(share * small[0]))))
+    columns = energy.sum(axis=0)
+    sums = np.convolve(columns, np.ones(window), mode="valid")
+    left = int(np.argmax(sums)) if sums.size else 0
+    inside = columns[left:left + window]
+    center = (left + (inside * np.arange(window)).sum() / inside.sum()) if inside.sum() > 0 else left + window / 2
+    rows = energy[:, left:left + window].sum(axis=1)
+    middle = (rows * np.arange(small[1])).sum() / rows.sum() if rows.sum() > 0 else small[1] / 2
+    place = (middle - top) / max(1, bottom - top)  # 0 = topo do recorte, 1 = pé
+    return {"focus": round(float(center / small[0]), 3), "level": "baixo" if place < 0.42 else "alto"}
+
+
+def _motion(video: str | Path, seconds: float, size: tuple[int, int]):
+    """Quanto cada ponto da tela muda em volta do segundo (±0,5 s): o que se mexe é a ação."""
+    import numpy as np
+    ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+    try:
+        raw = subprocess.run([ffmpeg, "-v", "error", "-ss", f"{max(0.0, seconds - 0.5):.2f}", "-t", "1", "-i", str(video),
+                              "-vf", f"fps=8,scale={size[0]}:{size[1]},format=gray", "-f", "rawvideo", "-"],
+                             capture_output=True, check=True, timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    count = len(raw) // (size[0] * size[1])
+    if count < 2:
+        return None
+    frames = np.frombuffer(raw[: count * size[0] * size[1]], dtype=np.uint8).reshape(count, size[1], size[0]).astype(float)
+    change = np.abs(np.diff(frames, axis=0)).mean(axis=0)
+    return np.where(change > change.mean(), change - change.mean(), 0.0)
 
 
 # Japonês: as fontes do jogo não têm, então usa a do sistema (Yu Gothic no Windows, Noto no Linux).
@@ -163,12 +233,9 @@ def render_cover(frame: Path, text: str, output: Path, aspect: str = "16:9", fon
         # No feed de Shorts o YouTube escreve o título e as views no quarto de baixo da capa e o menu fica no canto
         # de cima: o texto vai no meio e o nome do jogo no topo, longe dos dois.
         side = "meio"
-    # Recorte centrado no assunto, com um leve zoom que tira a interface do jogo das bordas.
+    # Recorte centrado no assunto, sem a interface do jogo nas bordas.
     photo = Image.open(frame).convert("RGB")
-    crop_h = photo.height / (1.14 if aspect == "9:16" else 1.15)
-    crop_w = min(photo.width, crop_h * width / height)
-    x = max(0.0, min(photo.width - crop_w, focus * photo.width - crop_w / 2))
-    y = (photo.height - crop_h) / 2
+    x, y, crop_w, crop_h = _crop_box(photo.width, photo.height, aspect, focus)
     image = _grade(photo.crop((int(x), int(y), int(x + crop_w), int(y + crop_h))).resize((width, height), Image.LANCZOS))
     if not bare:
         image = Image.composite(Image.new("RGB", (width, height), BLACK), image, _shade(width, height, side, middle))
@@ -216,9 +283,6 @@ def render_cover(frame: Path, text: str, output: Path, aspect: str = "16:9", fon
             draw.text((left, y), line, font=small, fill=accent if kind == "pt" else WHITE,  # o modo ganha a cor
                       stroke_width=max(3, small.size // 8), stroke_fill=BLACK)
             y += int(size * 0.34 * 1.3)
-        tilt = {"esquerda": 3, "direita": -3}.get(side, 2)
-        center = {"esquerda": (width * 0.28, height / 2), "direita": (width * 0.72, height / 2)}.get(side, None)
-        layer = layer.rotate(tilt, resample=Image.BICUBIC, center=center)
         image.paste(layer, (0, 0), layer)
     if badge:
         _badge(image, badge, side, accent if lines and lines[0] else COLORS.get(color, COLORS["amarelo"]))
@@ -261,7 +325,8 @@ def sharpest_near(video: str | Path, seconds: float, items: list[dict], window: 
         data = [_frame_scores(path) for path in frames]
     rank = lambda values: np.argsort(np.argsort(values)) / max(1, len(values) - 1)
     sharp, color, contrast = (rank(np.array([d[i] for d in data])) for i in range(3))
-    scores = [0.5 * sharp[i] + 0.25 * color[i] + 0.25 * contrast[i] - max(0.0, 50 - d[3]) / 25
+    # Escuro demais ou estourado de branco (o clarão do golpe) não serve de capa.
+    scores = [0.5 * sharp[i] + 0.25 * color[i] + 0.25 * contrast[i] - max(0.0, 50 - d[3]) / 25 - max(0.0, d[3] - 150) / 25
               for i, d in enumerate(data)]
     return low + int(np.argmax(scores)) / 4
 
@@ -283,8 +348,7 @@ def focus_range(frame: Path, aspect: str) -> tuple[float, float]:
     """Até onde o recorte anda para cada lado (o mesmo cálculo de render_cover): fora disso, mover não muda nada."""
     width, height = SIZES.get(aspect, SIZES["16:9"])
     with Image.open(frame) as photo:
-        crop_w = min(photo.width, photo.height / (1.14 if aspect == "9:16" else 1.15) * width / height)
-        half = crop_w / 2 / photo.width
+        half = _crop_box(photo.width, photo.height, aspect, 0.5)[2] / 2 / photo.width
     return round(half, 3), round(1 - half, 3)
 
 
@@ -308,7 +372,11 @@ def make_covers(video: str | Path, ideas: list[dict], items: list[dict], folder:
         # A foto que a IA viu é a que vale; só procura um quadro mais nítido bem colado nela.
         seconds = sharpest_near(video, _scene_time(idea.get("time"), items), items, 0.3 if idea.get("seen") else 1.5)
         frame = grab_frame(video, seconds, folder / f"cena-{number}.jpg")
-        style = _style(idea)
+        # O foco da IA é um palpite em foto pequena: o recorte segue a ação medida na gravação, e no Short o texto vai
+        # onde não cobre o assunto (a não ser que a IA tenha escolhido a altura).
+        found = subject(frame, aspect, video, seconds)
+        style = _style({**idea, "focus": found["focus"], **({"level": found["level"]} if aspect == "9:16" and
+                                                           not idea.get("level") else {})})
         path = render_cover(frame, str(idea.get("text", "")), folder / f"capa-{number}.jpg", aspect, game=game,
                             **series_extras(serie), **style)
         covers.append({"path": str(path), "frame": str(frame), "time": seconds, "text": str(idea.get("text", "")),

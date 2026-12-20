@@ -73,6 +73,12 @@ Como montar (vale para qualquer jogo, SEMPRE que o pedido não disser outra cois
   quem assiste perde o fio. Dentro da mesma luta, os trechos ficam na ordem em que aconteceram.
 - SHORT: de 1 a 4 trechos, em geral de 10 a 30 s cada, de uma luta ou assunto só. Trecho de menos de 6 s, só o golpe final
   pedido. Se o pedido é uma coleção (várias mortes, vários sustos), aí são cenas completas de 5 a 10 s.
+- O QUE VIRALIZA EM SHORT DE AÇÃO (medido em canais pequenos que estouraram): HUMILHAR, não só vencer. Um contra-ataque ou
+  golpe que acaba com o inimigo sem esforço, seguido da PROVOCAÇÃO (o personagem provoca, fala com desdém, embainha a
+  espada) e da fala dele, em 8 a 15 s, terminando num ponto que emenda com o começo (loop). Um momento de domínio claro
+  vale mais que um combo comprido. Candidato com "provocacoes" tem a fala de provocação do jogo: é o melhor material de
+  Short, pegue o golpe que veio logo antes e termine logo depois da fala. A prova do domínio fica na tela: barra de vida
+  cheia, rank alto, chefe no ar sem conseguir reagir.
 - ABERTURA: os 3 primeiros segundos decidem se a pessoa fica. O primeiro trecho já começa no meio de algo acontecendo:
   golpe, explosão, perseguição, boss avançando, susto, reação, frase forte. Nunca andando, menu, loading, mira parada
   ou espera. Ajuste o "start" para cair logo antes do impacto.

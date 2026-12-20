@@ -829,9 +829,9 @@ def export_plan(output: Path, items: list[PlanItem] | list[dict], aspect: str, s
     sources = [row.get("source") or project["video_path"] for row in rows]
 
     stamp = datetime.now().strftime("%H%M%S")
-    if aspect == "9:16" and shorts is None:
+    if aspect == "9:16":  # o que o corte não diz (corte feito por fora, ou só a altura da câmera) vem do que a pessoa salvou
         from .export.shorts import load_settings
-        shorts = load_settings()
+        shorts = {**load_settings(), **(shorts or {})}
     focuses = [float(row.get("focus", 0.5)) for row in rows]
     clips_dir = output / f"clips-{stamp}"
     transitions = [row.get("transition", "corte") for row in rows]
