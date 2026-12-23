@@ -393,8 +393,9 @@ def lessons(videos: list[dict]) -> list[dict]:
     return sorted(found, key=lambda l: (l["formato"], -l["forca"]))
 
 
-def profile(performance: dict, review: dict, items: list[dict], info: dict, same_day: int) -> dict:
-    """O que muda de um vídeo para outro e pode explicar as views (#58)."""
+def profile(performance: dict, review: dict, items: list[dict], info: dict, same_day: int, card: dict | None = None) -> dict:
+    """O que muda de um vídeo para outro e pode explicar as views (#58). `card`: a ficha do corte (#65): versão do editor
+    e opções que valeram; sem ela, versão "desconhecida"."""
     from .ai.who import _key
     short = review.get("aspect") == "9:16"
     line = timeline(items)
@@ -404,7 +405,7 @@ def profile(performance: dict, review: dict, items: list[dict], info: dict, same
     return {"jogo": _key(game), "jogo_nome": game, "duracao": round(seconds, 1), "faixa": length_band(seconds, short),
             "modo": "estilo" if review.get("estilo") else "tutorial" if review.get("tutorial") else "história",
             "idioma": (review.get("publication") or {}).get("idioma", "pt"), "mesmo_dia": same_day,
-            "dia": min(by_day) if by_day else "", "idade": at_age(by_day)}
+            "dia": min(by_day) if by_day else "", "idade": at_age(by_day), "ficha": card or {"versao": "desconhecida"}}
 
 
 def gather(folders: list[Path], channel_of, load_review, kept_items, progress=lambda done, total, text: None,
@@ -432,7 +433,8 @@ def gather(folders: list[Path], channel_of, load_review, kept_items, progress=la
             except Exception as error:
                 problems.append(f"{sent.get('titulo') or folder.name} (antes e depois de ligar): {error}")
         info = info_of(folder)
-        videos.append({"perfil": profile(performance, review, kept_items(review), info, 0), "ligacao": bridge, "id": sent.get("id"), "titulo": sent.get("titulo", ""), "url": sent.get("url", ""), "short": short,
+        from . import ficha
+        videos.append({"perfil": profile(performance, review, kept_items(review), info, 0, ficha.load(folder)), "ligacao": bridge, "id": sent.get("id"), "titulo": sent.get("titulo", ""), "url": sent.get("url", ""), "short": short,
                        "pasta": str(folder), "canal": channel_of(folder), "analise": analyze(performance, kept_items(review), short)})
     for video in videos:  # quantos do mesmo formato e canal saíram no mesmo dia (dividem o público)
         day = video["perfil"]["dia"]

@@ -1,3 +1,5 @@
+> **Histórico:** esta é a proposta do começo do projeto. O estado atual está em [COMO-FUNCIONA.md](COMO-FUNCIONA.md).
+
 # IA assistida para escolher cortes — guia prático
 
 ## Visão curta

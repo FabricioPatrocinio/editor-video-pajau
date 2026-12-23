@@ -873,15 +873,22 @@ def export_cut(folder: Path, report) -> None:
         raise RuntimeError("Todos os trechos estão desligados. Ligue pelo menos um.")
     notes: list[str] = []
     step = lambda done, total, text: report(0.85 * done / max(1, total), f"{text}: trecho {min(done + 1, total)} de {total}")
+    fade_out = 1.5 if review.get("whole") else (0.4 if aspect == "9:16" else 0.0)
     path = export_plan(folder, items, aspect, review.get("shorts") if aspect == "9:16" else None, notes, step,
-                       hook=review.get("hook", "") if aspect == "9:16" else "",
-                       fade_out=1.5 if review.get("whole") else (0.4 if aspect == "9:16" else 0.0), titles=not review.get("estilo"))
+                       hook=review.get("hook", "") if aspect == "9:16" else "", fade_out=fade_out,
+                       titles=not review.get("estilo"))
     write_publication(folder, review.get("publication") or {}, items, aspect)
     report(0.9, "A IA está escolhendo as capas…")
     asked = logic.asked_info(folder)
     make_publication_covers(folder, review.get("publication") or {}, items, aspect, notes,
                             get_channel(asked.get("canal", ""))["sobre"], str(asked.get("jogo") or ""), textless=bool(review.get("estilo")))
     report(0.98, "Finalizando…")
+    try:  # #65: com que versão e opções este vídeo saiu, para o Aprendizado separar o efeito de cada mudança
+        from .. import ficha
+        shorts = {**load_settings(), **(review.get("shorts") or {})} if aspect == "9:16" else None
+        ficha.save(folder, ficha.build(review, items, shorts, load_covers(folder / "capas"), fade_out))
+    except Exception as error:
+        notes.append(f"Ficha do vídeo não gravada ({error})")
     old = youtube.read_result(folder)  # gerar de novo não esquece que este vídeo já foi para o YouTube e o TikTok
     kept = {k: old[k] for k in ("youtube", "tiktok") if k == "youtube" and youtube.sent(folder) or k == "tiktok" and tiktok.sent(folder)}
     (folder / "resultado.json").write_text(json.dumps({"video": str(path), "notes": notes, "trechos": mark, **kept},

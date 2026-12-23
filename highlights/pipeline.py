@@ -979,7 +979,7 @@ def make_publication_covers(output: Path, publication: dict, items: list[dict], 
     """3 capas. A IA escolhe as cenas olhando as 12 mais fortes (uma imagem só, ~2 mil tokens);
     desligue com PAJAU_CAPA_IA=false. Sem IA, usa as ideias de capa que vieram no plano."""
     from .ai.config import env_flag
-    from .export.covers import make_covers, scene_candidates
+    from .export.covers import make_covers, recent_colors, scene_candidates
     notes = notes if notes is not None else []
     video, folder = video_path(output), output / "capas"
     if any(i.get("source") for i in items):  # várias lives (#57): as capas saem da última luta, a do boss final
@@ -998,7 +998,7 @@ def make_publication_covers(output: Path, publication: dict, items: list[dict], 
                                 "pose forte ou no meio de um golpe, grande no quadro e com o fundo simples.")
                 picked, usage = pick_covers(scenes, folder / "cenas", context, aspect,
                                             (publication or {}).get("feitos"), (publication or {}).get("idioma", "pt"),
-                                            game)
+                                            game, recent_colors(folder, game, aspect))
                 if picked:
                     ideas = picked
                     notes.append(f"Capas escolhidas pela IA · {usage}")

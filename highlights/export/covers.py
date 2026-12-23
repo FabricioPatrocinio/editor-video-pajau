@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import threading
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -159,8 +160,9 @@ def _hue(rgb) -> tuple[float, float]:
     return hue, saturation
 
 
-def readable(color: str, behind: Image.Image) -> str:
-    """A cor escolhida, a não ser que ela se perca no fundo (vermelho sobre fogo, ciano sobre céu): aí a mais diferente."""
+def readable(color: str, behind: Image.Image, avoid: list[str] | tuple = ()) -> str:
+    """A cor escolhida, a não ser que ela se perca no fundo (vermelho sobre fogo, ciano sobre céu): aí a mais diferente.
+    `avoid`: cores das últimas capas do jogo, que a troca evita; se nenhuma outra for legível, a legibilidade ganha."""
     pixels = np.asarray(behind.convert("RGB").resize((48, 24)), dtype=float).reshape(-1, 3)
     vivid = pixels[(pixels.max(axis=1) - pixels.min(axis=1)) > 60]
     if len(vivid) < len(pixels) * 0.15:  # fundo apagado ou escuro: qualquer cor viva aparece
@@ -169,7 +171,9 @@ def readable(color: str, behind: Image.Image) -> str:
     gap = lambda name: min(abs(_hue(COLORS[name])[0] - hue), 1 - abs(_hue(COLORS[name])[0] - hue))
     if color in COLORS and gap(color) >= 0.12:
         return color
-    return max(COLORS, key=gap)
+    fresh = [name for name in COLORS if name not in avoid]
+    best = max(fresh, key=gap) if fresh else None
+    return best if best and gap(best) >= 0.12 else max(COLORS, key=gap)
 
 
 def _grade(image: Image.Image) -> Image.Image:
@@ -263,8 +267,10 @@ def _short_canvas(photo: Image.Image, focus: float) -> tuple[Image.Image, int, i
 
 def render_cover(frame: Path, text: str, output: Path, aspect: str = "16:9", font: str = "anton",
                  color: str = "amarelo", side: str = "direita", focus: float = 0.5, game: str = "",
-                 sub: list[tuple[str, str]] = (), badge: str = "", level: str = "meio") -> Path:
+                 sub: list[tuple[str, str]] = (), badge: str = "", level: str = "meio", avoid: list[str] | tuple = (),
+                 info: dict | None = None) -> Path:
     """`sub`: linhas menores embaixo do texto, [(texto, "pt", "en" ou "ja")]. `badge`: etiqueta no topo (a parte da série).
+    `avoid`: cores a evitar se `readable()` precisar trocar. `info` recebe "shown": a cor que saiu de fato na imagem.
     `level`: mantido por compatibilidade (o texto do Short agora fica sempre acima da faixa)."""
     bare = not text.replace("*", "").strip() and not sub and not badge  # capa sem texto: nem o nome do jogo, nem a sombra
     width, height = SIZES.get(aspect, SIZES["16:9"])
@@ -328,7 +334,10 @@ def render_cover(frame: Path, text: str, output: Path, aspect: str = "16:9", fon
 
         lefts = [place(l, fnt) for l in lines]
         behind = image.crop((int(max(0, min(lefts))), int(top), int(min(width, min(lefts) + box_w)), int(min(height, top + block))))
-        accent = COLORS[readable(color, behind)]
+        shown = readable(color, behind, avoid)
+        accent = COLORS[shown]
+        if info is not None:
+            info["shown"] = shown
         hot = marked or {len(lines) - 1: set(range(len(lines[-1].split())))}  # sem destaque marcado: a última linha
         y = top
         for number, line in enumerate(lines):
@@ -437,15 +446,51 @@ def text_side(side: str, focus: float) -> str:
     return side
 
 
+def _plain_game(game: str) -> str:
+    return " ".join((game or "").lower().split())
+
+
+def recent_colors(folder: Path, game: str, aspect: str, count: int = 2) -> list[str]:
+    """A cor que saiu de fato na capa escolhida dos últimos cortes do mesmo jogo e formato (#64), da mais nova para a
+    mais velha. Conta os cortes do lote que ainda não foram publicados: cada um já gravou o seu capas.json."""
+    found = []
+    for path in folder.resolve().parent.parent.glob("*/capas/capas.json"):
+        if path.parent == folder.resolve():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            cover = data["covers"][int(data.get("selected", 1)) - 1]
+        except (OSError, ValueError, KeyError, IndexError, TypeError):
+            continue
+        if _plain_game(data.get("jogo", "")) != _plain_game(game) or data.get("aspect") != aspect:
+            continue
+        if not str(cover.get("text", "")).replace("*", "").strip():  # capa sem texto não mostra cor
+            continue
+        color = cover.get("shown") or cover.get("color")
+        if color not in COLORS:
+            continue
+        try:
+            when = datetime.fromisoformat(data["feita"]).timestamp()
+        except (KeyError, TypeError, ValueError):  # capas de antes do #64: vale a hora do arquivo
+            when = path.stat().st_mtime
+        found.append((when, color))
+    found.sort(reverse=True)
+    return [color for _, color in found[:count]]
+
+
 def make_covers(video: str | Path, ideas: list[dict], items: list[dict], folder: Path, aspect: str,
                 game: str = "", serie: dict | None = None) -> list[dict]:
     """Gera até 3 capas. Sem ideias da IA, usa o meio dos primeiros trechos com o nome do capítulo."""
     if not ideas:
         ideas = [{"time": (i["start"] + i["end"]) / 2, "text": i.get("chapter", ""), "why": i.get("reason", "")}
                  for i in items[:3]]
-    from .cover_styles import profile
-    look = profile(game)  # sem fonte ou cor escolhida, vale a do público do jogo
-    ideas = [{"font": look["fonte"], "color": look["cor"], **{k: v for k, v in idea.items() if v is not None}}
+    from .cover_styles import next_color, profile
+    look = profile(game)  # sem fonte escolhida, vale a do público do jogo
+    avoid = [] if serie else recent_colors(folder, game, aspect)  # capa de live: a série mantém a mesma cor de propósito
+    fresh = next_color(game, avoid)
+    # A cor nunca repete as 2 últimas do jogo: a IA é avisada, mas quem confere é o código.
+    ideas = [{"font": look["fonte"], **{k: v for k, v in idea.items() if v is not None}} for idea in ideas]
+    ideas = [{**idea, "color": idea["color"] if idea.get("color") in COLORS and idea["color"] not in avoid else fresh}
              for idea in ideas]
     covers = []
     for number, idea in enumerate(ideas[:3], 1):
@@ -459,11 +504,13 @@ def make_covers(video: str | Path, ideas: list[dict], items: list[dict], folder:
                                                            not idea.get("level") else {})})
         if aspect != "9:16":
             style["side"] = text_side(style["side"], found["focus"])
+        info: dict = {}
         path = render_cover(frame, str(idea.get("text", "")), folder / f"capa-{number}.jpg", aspect, game=game,
-                            **series_extras(serie), **style)
+                            avoid=avoid, info=info, **series_extras(serie), **style)
         covers.append({"path": str(path), "frame": str(frame), "time": seconds, "text": str(idea.get("text", "")),
-                       "why": str(idea.get("why", "")), **style})
-    _save(folder, {"aspect": aspect, "jogo": game.strip(), "covers": covers, **({"serie": serie} if serie else {})})
+                       "why": str(idea.get("why", "")), **style, **info})
+    _save(folder, {"aspect": aspect, "jogo": game.strip(), "feita": datetime.now().isoformat(timespec="seconds"),
+                   "covers": covers, **({"serie": serie} if serie else {})})
     return covers
 
 
@@ -556,8 +603,11 @@ def _restyle(folder: Path, number: int, move: int = 0, **changes) -> list[dict]:
         cover["focus"] = round(max(low, min(high, now + (1 if move > 0 else -1) * (low * 2) / 4)), 3)
     style = _style(cover)
     cover.update(style)
+    info: dict = {}  # a cor escolhida na tela vale; guarda a que saiu de fato
     render_cover(Path(cover["frame"]), cover["text"], Path(cover["path"]), data["aspect"], game=data.get("jogo", ""),
-                 **series_extras(data.get("serie")), **style)
+                 info=info, **series_extras(data.get("serie")), **style)
+    cover.pop("shown", None)
+    cover.update(info)
     _save(folder, data)
     return data["covers"]
 
