@@ -687,6 +687,8 @@ def publish(folder: Path, channel: str, title: str, description: str, vertical: 
             visibility: str = "", publish_at: str = "", progress=lambda fraction, text: None, pace: bool = True,
             choice: str = "pt", translation: dict | None = None) -> dict:
     """Envia o vídeo pronto desta pasta e anota o que foi enviado. pace=False: a pessoa pediu "todos agora"."""
+    from .export.soundtrack import with_credit
+    description = with_credit(description, read_result(folder))
     key = str(folder.resolve())
     with _LOCK:
         if key in _SENDING:

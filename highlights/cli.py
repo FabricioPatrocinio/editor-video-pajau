@@ -209,6 +209,17 @@ def gerar(args: argparse.Namespace) -> int:
     return 0
 
 
+def musica(args: argparse.Namespace) -> int:
+    """Põe música de fundo no vídeo pronto de um corte."""
+    from .export.soundtrack import add
+    try:
+        print(f"Com música: {add(Path(args.pasta), Path(args.faixa), args.credito, args.nome, args.inicio, args.abaixo)}")
+    except (RuntimeError, ValueError, KeyError) as error:
+        print(f"Não deu para pôr a música: {error}")
+        return 1
+    return 0
+
+
 def live_package(args: argparse.Namespace) -> int:
     from . import live, youtube
     channel = live.channel(args.canal)
@@ -285,6 +296,15 @@ def build_parser() -> argparse.ArgumentParser:
     gen_parser.add_argument("--pasta", required=True)
     gen_parser.add_argument("--aspect", choices=["16:9", "9:16"], default="16:9")
     gen_parser.set_defaults(func=gerar)
+
+    music_parser = sub.add_parser("musica", help="Põe música de fundo, baixa, no vídeo pronto de um corte")
+    music_parser.add_argument("--pasta", required=True, help="Pasta do corte (a que tem o resultado.json)")
+    music_parser.add_argument("--faixa", required=True, help="Arquivo da música, livre para usar")
+    music_parser.add_argument("--credito", required=True, help="Vai para a descrição ao publicar")
+    music_parser.add_argument("--nome", default="", help="Nome da faixa na ficha")
+    music_parser.add_argument("--inicio", type=float, default=None, help="Segundo da música (padrão: onde ela entra forte)")
+    music_parser.add_argument("--abaixo", type=float, default=10.0, help="Quanto fica abaixo do som do jogo, em LU")
+    music_parser.set_defaults(func=musica)
 
     pack_parser = sub.add_parser("live-pacote", help="Guarda título, descrição e capa da próxima live")
     pack_parser.add_argument("--titulo", required=True)

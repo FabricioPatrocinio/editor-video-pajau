@@ -57,7 +57,7 @@ O FFmpeg corta e monta tudo em **1440p a 60 fps** (Short em 1440×2560). No Shor
 - **TikTok:** o Short chega como rascunho na caixa de entrada do app.
 
 ### 8. Aprender
-**Música no Short:** na tela Pronto, o Pajau mede em que segundos o Short corta e os golpes acertam, e diz qual BPM faz a batida cair neles, onde a música deve começar e onde fica o golpe mais forte (o lugar do refrão). A música em si você escolhe no app do TikTok, porque a biblioteca dele não abre para programas.
+**Música no Short:** na tela Pronto, o Pajau mede em que segundos o Short corta e os golpes acertam, e diz qual BPM faz a batida cair neles, onde a música deve começar e onde fica o golpe mais forte (o lugar do refrão). A música em si você escolhe no app do TikTok, porque a biblioteca dele não abre para programas. Para já publicar com uma música livre para usar (ex.: NCS), rode `main.py musica --pasta <corte> --faixa <mp3> --credito "..."`: ela entra na parte forte, cerca de 10 LU abaixo do jogo, e abaixa mais quando o golpe soa. A imagem não é recomprimida, o vídeo sem música fica guardado, o crédito entra na descrição do YouTube e a ficha anota a faixa.
 
 **Várias lives num vídeo:** em "🎬 Juntar várias lives", na tela inicial, marque as lives do mesmo jogo. O Pajau usa o índice que já tem de cada uma (só uma chamada de texto, barata), junta as lutas por boss e marca a melhor vitória de cada: menos golpes sofridos pela barra de vida, depois a mais curta. Você corrige nomes e tentativas antes de montar, e em Conferir troca a luta de um boss pelas outras vitórias. Cada boss vira um capítulo. "Sem tomar dano" só se for verdade em todas as lutas.
 

@@ -41,8 +41,9 @@ def plan(output: Path) -> dict:
                          {p.parent for p in output.glob("*/video-final-*.mp4")}):
         result = youtube.read_result(folder)
         current = re.split(r"[\\/]", result.get("video") or "")[-1]  # vale para caminho do Windows e do Linux
+        clean = re.split(r"[\\/]", (result.get("musica") or {}).get("sem_musica") or "")[-1]  # para refazer com outra faixa
         for video in sorted(folder.glob("video-final-*.mp4")):
-            if video.name != current or _done(folder, result):
+            if video.name not in (current, clean) or _done(folder, result):
                 videos.append(video)
     cache = _size(CACHE) if CACHE.exists() else 0
     return {"cache": cache, "videos": videos, "total": cache + sum(v.stat().st_size for v in videos)}

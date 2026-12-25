@@ -19,7 +19,7 @@ Depois do push, atualize a `-main` (rodar `atualizar.bat` com o Pajau fechado, o
 | `ai/` | tudo que chama a IA: `intent.py` (pedido vira ficha), `plan.py` e `prompt.py` (escolha dos trechos), `director.py`, `check.py` (fiscal), `scout.py` (olheiro), `who.py` (quem é quem), `covers_ai.py`, `framing.py`, `providers.py` (Claude/OpenAI, assinatura ou chave) |
 | `analysis/` | medições sem IA: `audio.py`, `transcribe.py`, `health.py` (vida do jogador), `boss.py` (vida do boss), `camera.py`, `scenes.py`, `rules.py` (intervalos proibidos) |
 | `montage.py` | ordem, câmera lenta, zoom, prévia do golpe mais forte |
-| `export/` | FFmpeg e imagem: `shorts.py` e `framing.py` (Short vertical), `track.py` (câmera inteligente), `covers.py` + `cover_styles.py` (capas), `ffmpeg.py`, `transitions.py`, `series.py` (playlists) |
+| `export/` | FFmpeg e imagem: `shorts.py` e `framing.py` (Short vertical), `track.py` (câmera inteligente), `covers.py` + `cover_styles.py` (capas), `ffmpeg.py`, `transitions.py`, `series.py` (playlists), `soundtrack.py` (música de fundo) |
 | `learn.py` | 📈 Aprendizado: números do YouTube por vídeo, lições, testes do canal |
 | `youtube.py`, `tiktok.py`, `live.py` | publicar, agendar, transmissão |
 | `web/` | a interface (`app.py` FastAPI, `logic.py`, templates) em `127.0.0.1:7860` |
