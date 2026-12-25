@@ -303,7 +303,7 @@ def render_cover(frame: Path, text: str, output: Path, aspect: str = "16:9", fon
             box_w, size = width * 0.86, int(height * 0.1)
             font = "anton"  # no Short, sempre a mesma fonte (marca do canal)
         else:
-            area_top = height * 0.08
+            area_top = height * (0.205 if badge and side != "baixo" else 0.08)  # abaixo da etiqueta da parte
             area_bottom = height * 0.92
             box_w = width * {"baixo": 0.72}.get(side, 0.48)  # "baixo" não invade o canto do tempo do vídeo
             size = int(height * 0.24)

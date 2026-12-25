@@ -148,3 +148,17 @@ def test_capa_do_short_anda_e_texto_sobe(tmp_path):
     assert cover()["level"] == "alto" and cover()["text"] == "BOSS *CAIU*"
     restyle_cover(folder, 1, level="no teto")
     assert cover()["level"] == "meio"
+
+
+def test_etiqueta_da_parte_nao_cobre_o_texto(tmp_path):
+    """A etiqueta fica no topo, do lado do texto: o texto grande começa abaixo dela."""
+    from PIL import Image, ImageChops
+
+    from highlights.export.covers import render_cover
+    frame = tmp_path / "cena.jpg"
+    Image.new("RGB", (1920, 1080), (60, 60, 60)).save(frame)
+    text = "VERGIL *DANTE MUST DIE*"
+    with_tag = Image.open(render_cover(frame, text, tmp_path / "a.jpg", badge="MISSÃO 15", focus=0.2)).convert("L")
+    empty = Image.open(render_cover(frame, "", tmp_path / "b.jpg", badge="MISSÃO 15", focus=0.2)).convert("L")
+    box = ImageChops.difference(with_tag, empty).point(lambda v: 255 if v > 60 else 0).getbbox()
+    assert box[1] >= with_tag.height * 0.175  # a etiqueta termina em 17,5% da altura
