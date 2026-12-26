@@ -16,7 +16,7 @@ Depois do push, atualize a `-main` (rodar `atualizar.bat` com o Pajau fechado, o
 | Onde | O quê |
 |---|---|
 | `pipeline.py` | o fluxo inteiro: pedido → mapa → medições → plano → montagem |
-| `ai/` | tudo que chama a IA: `intent.py` (pedido vira ficha), `plan.py` e `prompt.py` (escolha dos trechos), `director.py`, `check.py` (fiscal), `scout.py` (olheiro), `who.py` (quem é quem), `covers_ai.py`, `framing.py`, `providers.py` (Claude/OpenAI, assinatura ou chave) |
+| `ai/` | tudo que chama a IA: `intent.py` (pedido vira ficha), `plan.py` e `prompt.py` (escolha dos trechos), `director.py`, `check.py` (fiscal), `jury.py` (jurado do Short pronto), `scout.py` (olheiro), `who.py` (quem é quem), `covers_ai.py`, `framing.py`, `providers.py` (Claude/OpenAI, assinatura ou chave) |
 | `analysis/` | medições sem IA: `audio.py`, `transcribe.py`, `health.py` (vida do jogador), `boss.py` (vida do boss), `camera.py`, `scenes.py`, `rules.py` (intervalos proibidos) |
 | `montage.py` | ordem, câmera lenta, zoom, prévia do golpe mais forte |
 | `export/` | FFmpeg e imagem: `shorts.py` e `framing.py` (Short vertical), `track.py` (câmera inteligente), `covers.py` + `cover_styles.py` (capas), `ffmpeg.py`, `transitions.py`, `series.py` (playlists), `soundtrack.py` (música de fundo) |
@@ -37,6 +37,7 @@ Depois do push, atualize a `-main` (rodar `atualizar.bat` com o Pajau fechado, o
 - O que o pedido proíbe (golpe sofrido, morte, cutscene) é medido no PC e cortado à força, não fica só no prompt.
 - Corte nunca começa nem termina no meio de uma frase.
 - **Short:** nunca abre com cutscene; abre com o golpe mais forte e termina na recompensa (golpe final + até 2,5 s); câmera centraliza o jogador, sem punch zoom; fundo sem HUD borrado; sem legenda gravada; fade curto no fim.
+- **Jurado:** Short reprovado (`ai/jury.py`) não é publicado sozinho, venham os trechos da IA ou escolhidos à mão. Só a pessoa, no botão da tela Pronto, passa por cima; não use `by_hand=True` para desviar dele.
 - **Capa de Short:** cena numa faixa larga com o texto acima, longe do título que o YouTube escreve embaixo; texto legível (`readable()` em `covers.py`) e a cor do destaque não repete a das 2 últimas capas do jogo (paleta em `cover_styles.py`; capa de live mantém a cor da série).
 - Modo Estilo: sem dano, sem cutscene, sem texto.
 - A pessoa sempre pode trocar na tela o que a IA escolheu, e a troca dela vale.

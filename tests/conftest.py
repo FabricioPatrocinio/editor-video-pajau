@@ -28,6 +28,7 @@ def own_files(tmp_path, monkeypatch):
     from highlights import realtime
     monkeypatch.setattr(realtime, "offset", lambda: 0.0)  # nunca pergunta a hora à internet
     monkeypatch.setenv("PAJAU_ENQUADRAR", "0")
+    monkeypatch.setenv("PAJAU_JURADO", "0")  # o jurado do Short pergunta à IA: só nos testes dele
     monkeypatch.setenv("PAJAU_BARRA_BOSS", "0")  # a barra do boss pergunta à IA: só nos testes dela  # câmera inteligente: nunca chama a IA de verdade
     monkeypatch.setenv("PAJAU_QUEM", "0")  # quem é quem e olheiro perguntam à IA: só nos testes deles
     monkeypatch.setenv("PAJAU_OLHEIRO", "0")

@@ -685,10 +685,14 @@ def _book(channel: str, when: str, short: bool | None = None, keep: bool = True)
 
 def publish(folder: Path, channel: str, title: str, description: str, vertical: bool, tags: list[str], cover: Path | None,
             visibility: str = "", publish_at: str = "", progress=lambda fraction, text: None, pace: bool = True,
-            choice: str = "pt", translation: dict | None = None) -> dict:
-    """Envia o vídeo pronto desta pasta e anota o que foi enviado. pace=False: a pessoa pediu "todos agora"."""
+            choice: str = "pt", translation: dict | None = None, by_hand: bool = False) -> dict:
+    """Envia o vídeo pronto desta pasta e anota o que foi enviado. pace=False: a pessoa pediu "todos agora".
+    Short só sai sem clique (by_hand=False) se o jurado (ai/jury.py) não reprovou: vale também para quem chama daqui."""
+    from .ai import jury
     from .export.soundtrack import with_credit
     description = with_credit(description, read_result(folder))
+    if vertical and not by_hand:
+        jury.require(folder, read_result(folder).get("video", ""), title)
     key = str(folder.resolve())
     with _LOCK:
         if key in _SENDING:

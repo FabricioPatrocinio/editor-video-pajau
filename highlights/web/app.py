@@ -882,6 +882,12 @@ def export_cut(folder: Path, report) -> None:
     asked = logic.asked_info(folder)
     make_publication_covers(folder, review.get("publication") or {}, items, aspect, notes,
                             get_channel(asked.get("canal", ""))["sobre"], str(asked.get("jogo") or ""), textless=bool(review.get("estilo")))
+    if aspect == "9:16":  # o jurado assiste ao Short pronto, com o 1º título, e o parecer aparece na tela Pronto
+        from ..ai import jury
+        report(0.95, "O jurado está assistindo ao Short pronto…")
+        titles = publication_parts(review.get("publication") or {}, items, aspect)["titles"]
+        said = jury.note(jury.verdict_for(folder, path, (titles or [""])[0]))
+        notes += [said] * bool(said)
     report(0.98, "Finalizando…")
     try:  # #65: com que versão e opções este vídeo saiu, para o Aprendizado separar o efeito de cada mudança
         from .. import ficha
@@ -1264,8 +1270,10 @@ def _day_hour(iso: str) -> str:
 
 
 def _publish(folder: Path, report, title: str = "", visibility: str = "", publish_at: str = "",
-             description: str | None = None, pace: bool = True, translation: dict | None = None) -> None:
-    """`translation`: {"titulo", "descricao"} como a pessoa deixou na tela Pronto. Sem isso, vale a que a IA escreveu."""
+             description: str | None = None, pace: bool = True, translation: dict | None = None,
+             by_hand: bool = False) -> None:
+    """`by_hand`: a pessoa clicou em publicar neste vídeo, e a escolha dela vale mais que a do jurado.
+    `translation`: {"titulo", "descricao"} como a pessoa deixou na tela Pronto. Sem isso, vale a que a IA escreveu."""
     review = load_review(folder)
     aspect = review.get("aspect", "16:9")
     pub = publication_parts(review.get("publication") or {}, kept_items(review), aspect)
@@ -1278,7 +1286,8 @@ def _publish(folder: Path, report, title: str = "", visibility: str = "", publis
     youtube.publish(folder, _cut_channel(folder), title,
                     pub["description"] if description is None else description, aspect == "9:16",
                     (review.get("publication") or {}).get("hashtags") or [], cover, visibility, publish_at, report, pace,
-                    choice=(review.get("publication") or {}).get("idioma", "pt"), translation=translation if other else None)
+                    choice=(review.get("publication") or {}).get("idioma", "pt"), translation=translation if other else None,
+                    by_hand=by_hand)
     _into_playlist(folder, aspect)
 
 
@@ -1326,7 +1335,17 @@ def _link_status(folder: Path, everyone: list[dict] | None = None) -> dict | Non
 
 
 def _publish_alone(folder: Path, report, batch: list[Path] = ()) -> None:
-    """Depois de gerar. Se falhar, o vídeo continua pronto e a tela diz o motivo. Short vai também para o TikTok."""
+    """Depois de gerar. Se falhar, o vídeo continua pronto e a tela diz o motivo. Short vai também para o TikTok.
+    Short que o jurado reprovou não sai sozinho para lugar nenhum."""
+    review = load_review(folder)
+    if review.get("aspect") == "9:16" and not youtube.sent(folder):
+        from ..ai import jury
+        titles = publication_parts(review.get("publication") or {}, kept_items(review), "9:16")["titles"]
+        try:
+            jury.require(folder, youtube.read_result(folder).get("video", ""), (titles or [""])[0])
+        except jury.Refused as refused:
+            youtube.note_failure(folder, refused)
+            return
     if _tiktok_goes(folder):
         youtube_part, report = report, lambda f, t: youtube_part(f * 0.8, t)
         try:
@@ -1711,7 +1730,7 @@ def youtube_publish(name: str, titulo: str = Form(""), descricao: str | None = F
     def work(job: jobs.Job) -> str:
         try:
             edited = {k: v for k, v in (("titulo", titulo2), ("descricao", descricao2)) if v is not None}
-            _publish(folder, job.report, titulo, visibilidade, publish_at, descricao, translation=edited)
+            _publish(folder, job.report, titulo, visibilidade, publish_at, descricao, translation=edited, by_hand=True)
         except Exception as error:
             problem("youtube.publicar", error, pasta=web_name(folder))
             _NOTICE[web_name(folder)] = str(error)
