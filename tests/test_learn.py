@@ -168,6 +168,10 @@ def test_views_na_mesma_idade_sem_inventar_o_que_falta():
     assert learn.at_age(days, date(2026, 12, 20)) == {"1d": 100, "3d": 180, "7d": 190}
     assert learn.at_age(days, date(2026, 12, 5)) == {"1d": 100, "3d": 180}  # o 7º dia ainda não fechou
     assert learn.at_age(days, date(2026, 12, 2)) == {}
+    padded = {"2020-01-01": 0, "2020-01-02": 0, "2026-11-30": 0, **days}  # o YouTube manda os dias zerados antes do vídeo
+    assert learn.at_age(padded, date(2026, 12, 20)) == {"1d": 100, "3d": 180, "7d": 190}
+    assert learn.profile({"por_dia": padded}, {}, [], {}, 0)["dia"] == min(days)
+    assert learn.at_age({"2020-01-01": 0, "2026-12-01": 0}, date(2026, 12, 20)) == {}  # agendado: sem idade, não 0 views
     assert learn.length_band(64, True) == "50 a 75 s" and learn.length_band(30, True) == "até 30 s"
 
 

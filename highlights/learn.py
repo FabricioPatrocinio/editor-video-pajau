@@ -112,13 +112,20 @@ AGES = (1, 3, 7)  # 24 h, 72 h e 7 dias
 LATE = 2  # o YouTube leva uns 2 dias para fechar os números de um dia
 
 
+def _born(by_day: dict[str, int]) -> str:
+    """O primeiro dia com views. O YouTube manda também os dias zerados desde o começo da consulta (2020), antes de o
+    vídeo existir. "" se ainda não teve views (agendado)."""
+    return min((d for d, n in by_day.items() if n), default="")
+
+
 def at_age(by_day: dict[str, int], today: date | None = None) -> dict[str, int]:
     """Views com 1, 3 e 7 dias de vida, contadas do primeiro dia com views. Só o que o YouTube já fechou: a idade que
     ainda não chegou (ou não fechou) fica de fora, nunca estimada."""
-    if not by_day:
+    born = _born(by_day)
+    if not born:
         return {}
     days = {date.fromisoformat(d): n for d, n in by_day.items()}
-    first, closed = min(days), (today or date.today()) - timedelta(days=LATE)
+    first, closed = date.fromisoformat(born), (today or date.today()) - timedelta(days=LATE)
     return {f"{age}d": sum(n for d, n in days.items() if d < first + timedelta(days=age))
             for age in AGES if first + timedelta(days=age - 1) <= closed}
 
@@ -405,7 +412,7 @@ def profile(performance: dict, review: dict, items: list[dict], info: dict, same
     return {"jogo": _key(game), "jogo_nome": game, "duracao": round(seconds, 1), "faixa": length_band(seconds, short),
             "modo": "estilo" if review.get("estilo") else "tutorial" if review.get("tutorial") else "história",
             "idioma": (review.get("publication") or {}).get("idioma", "pt"), "mesmo_dia": same_day,
-            "dia": min(by_day) if by_day else "", "idade": at_age(by_day), "ficha": card or {"versao": "desconhecida"}}
+            "dia": _born(by_day), "idade": at_age(by_day), "ficha": card or {"versao": "desconhecida"}}
 
 
 def gather(folders: list[Path], channel_of, load_review, kept_items, progress=lambda done, total, text: None,
