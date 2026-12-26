@@ -22,9 +22,9 @@ def youtube(rows_by_metric, subs=800, born="2026-01-01", fail=""):
     return httpx.Client(transport=httpx.MockTransport(api))
 
 
-ROWS = {"estimatedMinutesWatched": lambda days: [["VIDEO_ON_DEMAND", 60 * days], ["LIVE_STREAM", 60 * days],
-                                                 ["SHORTS", 999999]],  # horas de Short: muitas, e não contam
-        "engagedViews": lambda days: [["SHORTS", 1000 * days], ["VIDEO_ON_DEMAND", 5]],
+ROWS = {"estimatedMinutesWatched": lambda days: [["videoOnDemand", 60 * days], ["liveStream", 60 * days],
+                                                 ["shorts", 999999]],  # horas de Short: muitas, e não contam
+        "engagedViews": lambda days: [["shorts", 1000 * days], ["videoOnDemand", 5]],
         "subscribersGained,subscribersLost": lambda days: [[30, 2]]}
 
 
@@ -40,6 +40,14 @@ def test_horas_de_short_nao_contam_e_falta_o_certo():
     assert subs["falta"] == 0 and hours["falta"] == 2270 and hours["quando"] == "no ritmo das últimas 4 semanas, a janela fecha com uns 730 h; para chegar, precisa de uns 8 h por dia"
     assert subs["quando"] == ""
     assert shorts["falta"] == 2910000
+
+
+def test_nome_do_formato_no_outro_jeito_do_youtube_tambem_conta():
+    connect()
+    rows = {**ROWS, "estimatedMinutesWatched": lambda days: [["VIDEO_ON_DEMAND", 60 * days], ["LIVE_STREAM", 60 * days], ["SHORTS", 999999]],
+            "engagedViews": lambda days: [["SHORTS", 1000 * days], ["VIDEO_ON_DEMAND", 5]]}
+    numbers = goal.fetch("", youtube(rows), date(2026, 12, 17))
+    assert numbers["horas"] == 730 and numbers["shorts"] == 90000
 
 
 def test_regra_de_anuncios_muda_sozinha_em_fevereiro():

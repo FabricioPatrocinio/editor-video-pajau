@@ -16,7 +16,7 @@ from . import youtube
 from .learn import ANALYTICS, _rows
 
 RULES = Path(__file__).with_name("monetizacao.json")
-COUNTED = ("VIDEO_ON_DEMAND", "LIVE_STREAM")  # horas de Short não contam para a meta
+COUNTED = ("videoondemand", "livestream")  # horas de Short não contam para a meta
 PACE_DAYS = 28
 
 
@@ -27,8 +27,13 @@ def stages(today: date | None = None) -> list[dict]:
     return [s for s in data["etapas"] if s["desde"] <= day <= s.get("ate", "9999")]
 
 
+def _format(row: dict) -> str:
+    """O formato da linha. O YouTube já escreveu dos dois jeitos: "videoOnDemand" e "VIDEO_ON_DEMAND"."""
+    return str(row.get("creatorContentType") or "").replace("_", "").lower()
+
+
 def _hours(rows: list[dict]) -> float:
-    return sum(float(r.get("estimatedMinutesWatched") or 0) for r in rows if r.get("creatorContentType") in COUNTED) / 60
+    return sum(float(r.get("estimatedMinutesWatched") or 0) for r in rows if _format(r) in COUNTED) / 60
 
 
 def fetch(channel: str, client: httpx.Client | None = None, today: date | None = None) -> dict:
@@ -55,7 +60,7 @@ def fetch(channel: str, client: httpx.Client | None = None, today: date | None =
                 found["erros"].append(str(error))
                 continue
             found[key] = round(_hours(rows), 1) if metrics.startswith("estimated") else \
-                sum(int(r.get("engagedViews") or 0) for r in rows if r.get("creatorContentType") == "SHORTS")
+                sum(int(r.get("engagedViews") or 0) for r in rows if _format(r) == "shorts")
         try:
             row = (report(PACE_DAYS, "subscribersGained,subscribersLost") or [{}])[0]
             found["inscritos_28"] = int(row.get("subscribersGained") or 0) - int(row.get("subscribersLost") or 0)
