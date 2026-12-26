@@ -112,21 +112,28 @@ AGES = (1, 3, 7)  # 24 h, 72 h e 7 dias
 LATE = 2  # o YouTube leva uns 2 dias para fechar os números de um dia
 
 
-def _born(by_day: dict[str, int]) -> str:
-    """O primeiro dia com views. O YouTube manda também os dias zerados desde o começo da consulta (2020), antes de o
-    vídeo existir. "" se ainda não teve views (agendado)."""
-    return min((d for d, n in by_day.items() if n), default="")
+CHECKS = 10  # menos views que isso antes da estreia é o dono conferindo o vídeo agendado, não público
 
 
-def at_age(by_day: dict[str, int], today: date | None = None) -> dict[str, int]:
+def _born(by_day: dict[str, int], planned: str = "") -> str:
+    """O primeiro dia com views de público. O YouTube manda também os dias zerados desde o começo da consulta (2020), antes
+    de o vídeo existir. `planned`: a estreia agendada; as poucas views de antes dela não contam, mas se já eram muitas o
+    vídeo saiu antes do combinado e vale o dia real. "" se ainda não estreou."""
+    seen = {d: n for d, n in by_day.items() if n}
+    if planned and sum(n for d, n in seen.items() if d < planned[:10]) < CHECKS:
+        seen = {d: n for d, n in seen.items() if d >= planned[:10]}
+    return min(seen, default="")
+
+
+def at_age(by_day: dict[str, int], today: date | None = None, planned: str = "") -> dict[str, int]:
     """Views com 1, 3 e 7 dias de vida, contadas do primeiro dia com views. Só o que o YouTube já fechou: a idade que
     ainda não chegou (ou não fechou) fica de fora, nunca estimada."""
-    born = _born(by_day)
+    born = _born(by_day, planned)
     if not born:
         return {}
     days = {date.fromisoformat(d): n for d, n in by_day.items()}
     first, closed = date.fromisoformat(born), (today or date.today()) - timedelta(days=LATE)
-    return {f"{age}d": sum(n for d, n in days.items() if d < first + timedelta(days=age))
+    return {f"{age}d": sum(n for d, n in days.items() if first <= d < first + timedelta(days=age))
             for age in AGES if first + timedelta(days=age - 1) <= closed}
 
 
@@ -400,9 +407,10 @@ def lessons(videos: list[dict]) -> list[dict]:
     return sorted(found, key=lambda l: (l["formato"], -l["forca"]))
 
 
-def profile(performance: dict, review: dict, items: list[dict], info: dict, same_day: int, card: dict | None = None) -> dict:
+def profile(performance: dict, review: dict, items: list[dict], info: dict, same_day: int, card: dict | None = None,
+            planned: str = "") -> dict:
     """O que muda de um vídeo para outro e pode explicar as views (#58). `card`: a ficha do corte (#65): versão do editor
-    e opções que valeram; sem ela, versão "desconhecida"."""
+    e opções que valeram; sem ela, versão "desconhecida". `planned`: a estreia agendada."""
     from .ai.who import _key
     short = review.get("aspect") == "9:16"
     line = timeline(items)
@@ -412,7 +420,7 @@ def profile(performance: dict, review: dict, items: list[dict], info: dict, same
     return {"jogo": _key(game), "jogo_nome": game, "duracao": round(seconds, 1), "faixa": length_band(seconds, short),
             "modo": "estilo" if review.get("estilo") else "tutorial" if review.get("tutorial") else "história",
             "idioma": (review.get("publication") or {}).get("idioma", "pt"), "mesmo_dia": same_day,
-            "dia": _born(by_day), "idade": at_age(by_day), "ficha": card or {"versao": "desconhecida"}}
+            "dia": _born(by_day, planned), "idade": at_age(by_day, planned=planned), "ficha": card or {"versao": "desconhecida"}}
 
 
 def gather(folders: list[Path], channel_of, load_review, kept_items, progress=lambda done, total, text: None,
@@ -441,7 +449,7 @@ def gather(folders: list[Path], channel_of, load_review, kept_items, progress=la
                 problems.append(f"{sent.get('titulo') or folder.name} (antes e depois de ligar): {error}")
         info = info_of(folder)
         from . import ficha
-        videos.append({"perfil": profile(performance, review, kept_items(review), info, 0, ficha.load(folder)), "ligacao": bridge, "id": sent.get("id"), "titulo": sent.get("titulo", ""), "url": sent.get("url", ""), "short": short,
+        videos.append({"perfil": profile(performance, review, kept_items(review), info, 0, ficha.load(folder), sent.get("agendado") or ""), "ligacao": bridge, "id": sent.get("id"), "titulo": sent.get("titulo", ""), "url": sent.get("url", ""), "short": short,
                        "pasta": str(folder), "canal": channel_of(folder), "analise": analyze(performance, kept_items(review), short)})
     for video in videos:  # quantos do mesmo formato e canal saíram no mesmo dia (dividem o público)
         day = video["perfil"]["dia"]

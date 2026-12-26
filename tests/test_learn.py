@@ -172,6 +172,10 @@ def test_views_na_mesma_idade_sem_inventar_o_que_falta():
     assert learn.at_age(padded, date(2026, 12, 20)) == {"1d": 100, "3d": 180, "7d": 190}
     assert learn.profile({"por_dia": padded}, {}, [], {}, 0)["dia"] == min(days)
     assert learn.at_age({"2020-01-01": 0, "2026-12-01": 0}, date(2026, 12, 20)) == {}  # agendado: sem idade, não 0 views
+    checked = {"2026-11-28": 1, "2026-11-29": 2, **days}  # o dono conferiu o vídeo antes da estreia
+    assert learn.at_age(checked, date(2026, 12, 20), min(days)) == {"1d": 100, "3d": 180, "7d": 190}
+    assert learn.at_age({"2026-11-28": 1}, date(2026, 12, 20), "2026-12-01T12:00:00-03:00") == {}
+    assert learn.at_age(days, date(2026, 12, 20), "2026-12-15") == {"1d": 100, "3d": 180, "7d": 190}  # saiu antes do agendado
     assert learn.length_band(64, True) == "50 a 75 s" and learn.length_band(30, True) == "até 30 s"
 
 
