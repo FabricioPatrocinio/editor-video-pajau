@@ -6,25 +6,36 @@ calcula para onde a câmera olha e quanto da cena mostra, andando suave.
   não perder o começo do golpe, e fecha de novo quando volta a caber.
 - Se nem aberto cabe tudo (boss enorme), o jogador fica no quadro, puxado para o lado do inimigo: nunca vira uma
   faixa fina com o jogo inteiro.
-- Não aproxima além do recorte de sempre (no canal, o zoom a mais tirava nitidez e escondia o inimigo).
+- Aproxima na hora de mostrar o personagem: na pose ou provocação (a IA marca "pose") e quando jogador e inimigo estão
+  juntos e parados, até encher a tela. Na correria e no golpe largo não aproxima, para não esconder o inimigo. Só fecha
+  se o momento durar (HOLD): zoom que entra e sai toda hora cansa.
 - Não treme: mudança pequena é ignorada, e a câmera só anda quando precisa.
 """
 from __future__ import annotations
 
-MAX_ZOOM = 1.0   # não aproxima além do recorte de sempre (pedido do canal, 20/12/2026)
-MOVING_ZOOM = 1.0
-OPEN_MAX = 0.8   # abre no máximo 80% da largura: o jogo fica grande (~1080x760 num Short), nunca a faixa fina
-BASE_MIN = 0.5   # o recorte de sempre mostra pelo menos metade da largura: menos zoom, mais luta na tela
+# De 20 a 27/12/2026 o zoom ficou travado em 1.0 e a câmera só sabia abrir. Os Shorts de Vergil mais vistos (SafeSaves,
+# Vzenro) mostram ~42% da largura na luta e enchem a tela na pose: os números abaixo seguem isso.
+MAX_ZOOM = 1.45  # jogador e inimigo juntos e parados: até encher a tela (~31% da largura)
+MOVING_ZOOM = 1.0  # em movimento, não aproxima
+POSE_MIN = 0.28  # pose ou provocação: o mais perto que chega (mais que isso perde nitidez na gravação 1440p)
+POSE_BOTH = 0.34  # na pose, o inimigo só entra junto se couber nisto: senão a câmera abre e fecha no meio dela
+OPEN_MAX = 0.7   # abre no máximo 70% da largura: o jogo fica grande, nunca a faixa fina
+LOST_OPEN = 0.55  # perdeu o jogador no meio da luta: abre até aqui
+BASE_MIN = 0.42  # o recorte de sempre mostra pelo menos isto da largura
+TALL = (16 / 9) ** 2  # quanto da altura da gravação aparece para cada fração da largura (16:9 dentro de 9:16)
+HOLD = 0.4       # segundos de cada lado que o momento precisa durar para a câmera fechar
 STILL_MOVE = 0.03  # o jogador andou menos que isso (fração da tela) em volta da foto: está parado
 SMOOTH = 0.5     # segundos de cada lado na média da câmera (com marcas densas, do rastreio)
 PAD_X, PAD_Y = 0.04, 0.08   # folga em volta de quem importa (fração da tela)
-STILL_X, STILL_ZOOM = 0.05, 0.08  # abaixo disso, a câmera não se mexe
+STILL_X, STILL_Y, STILL_ZOOM = 0.05, 0.04, 0.08  # abaixo disso, a câmera não se mexe
 
 
 def _target(mark: dict, width: float, most: float = MOVING_ZOOM) -> tuple[float, float, float] | None:
     """Centro (x, y) e quanto da largura da tela mostrar, para uma foto. `width`: o recorte de sempre, em fração da
     tela. Mostra entre width / most e OPEN_MAX. O jogador nunca sai do quadro."""
     player, enemy = mark.get("jogador"), mark.get("alvo")
+    if mark.get("pose") and (player or enemy):
+        return _pose(player, enemy, width)
     if not player:
         return None
     boxes = [player] + ([enemy] if enemy else [])
@@ -38,8 +49,29 @@ def _target(mark: dict, width: float, most: float = MOVING_ZOOM) -> tuple[float,
             p_left, p_right = player["x"] - PAD_X, player["x"] + player["w"] + PAD_X
             center = min(max(center, p_right - shown / 2), p_left + shown / 2)
         return center, 0.5, shown
-    zoom = max(1.0, min(most, width / need_w, 1 / need_h))
+    zoom = max(1.0, min(most, width / need_w, width * TALL / need_h))
     return (left + right) / 2, ((top + bottom) / 2 + 0.5) / 2, width / zoom
+
+
+def _pose(player: dict | None, enemy: dict | None, width: float) -> tuple[float, float, float]:
+    """Pose ou provocação: o personagem grande na tela. O inimigo entra junto se couber de perto; se não
+    couber (boss enorme), o quadro fica no jogador, puxado para o lado dele. Só o boss na tela: o quadro é dele."""
+    def fit(boxes: list[dict]) -> tuple[float, float, float]:
+        left, right = min(b["x"] for b in boxes), max(b["x"] + b["w"] for b in boxes)
+        top, bottom = min(b["y"] for b in boxes), max(b["y"] + b["h"] for b in boxes)
+        need = max(right - left + 2 * PAD_X, (bottom - top + 2 * PAD_Y) / TALL)
+        return (left + right) / 2, (top + bottom) / 2, need
+
+    if player and enemy:
+        x, y, need = fit([player, enemy])
+        if need <= min(width, POSE_BOTH):
+            return x, y, max(POSE_MIN, need)
+    x, y, need = fit([player or enemy])
+    shown = min(width, max(POSE_MIN, need))
+    if player and enemy:
+        room = max(0.0, shown / 2 - player["w"] / 2 - PAD_X) / 2  # metade da folga: o jogador não encosta na borda
+        x += max(-room, min(room, enemy["x"] + enemy["w"] / 2 - x))
+    return x, y, shown
 
 
 def path(marks: list[dict], width: float) -> list[tuple[float, float, float, float]] | None:
@@ -48,30 +80,35 @@ def path(marks: list[dict], width: float) -> list[tuple[float, float, float, flo
     marks = sorted(marks, key=lambda m: m["t"])
     width = max(width, BASE_MIN)
     gaps = sorted(b["t"] - a["t"] for a, b in zip(marks, marks[1:]))
-    near = max(1, round(SMOOTH / max(0.05, gaps[len(gaps) // 2]))) if gaps else 1  # vizinhos de cada lado
+    step = max(0.05, gaps[len(gaps) // 2]) if gaps else 1.0
+    near, hold = max(1, round(SMOOTH / step)), max(1, round(HOLD / step))  # vizinhos de cada lado
     center = lambda m: m["jogador"]["x"] + m["jogador"]["w"] / 2 if m.get("jogador") else None
 
     def most(i: int) -> float:  # perto e parado: pode aproximar mais
         around = [c for c in map(center, marks[max(0, i - near): i + near + 1]) if c is not None]
         return MAX_ZOOM if len(around) > 1 and max(around) - min(around) < STILL_MOVE else MOVING_ZOOM
 
-    found = [(m["t"], _target(m, width, most(i)), bool(m.get("incerto"))) for i, m in enumerate(marks)]
+    # Na pose o personagem está parado: perder o rastreio por um instante não é motivo para abrir a câmera.
+    found = [(m["t"], None if m.get("incerto") else _target(m, width, most(i)),
+              bool(m.get("incerto")) and not m.get("pose")) for i, m in enumerate(marks)]
     if not found or sum(1 for _, aim, lost in found if aim or lost) * 2 < len(found):
         return None
     x, y, shown = next(aim for _, aim, _ in found if aim)
     keys = []
     for t, aim, lost in found:
-        if lost:  # o rastreio perdeu o jogador: abre o máximo, sem virar faixa fina
-            shown, y = max(shown, OPEN_MAX), 0.5
+        if lost:  # o rastreio perdeu o jogador: abre um pouco, sem ir ao máximo por causa de um clarão
+            shown, y = max(shown, LOST_OPEN), 0.5
         elif aim:
             if abs(aim[0] - x) > STILL_X * width:
                 x = aim[0]
             if abs(aim[2] - shown) > STILL_ZOOM * shown:
                 shown = aim[2]
-            y = aim[1] if shown < width else 0.5
+            if abs(aim[1] - y) > STILL_Y:
+                y = aim[1]
         keys.append((t, x, y, shown))
     # Abre antes: em cada foto vale a maior abertura dela e das vizinhas, assim o golpe largo já começa enquadrado.
-    opened = [max(k[3] for k in keys[max(0, i - near): i + near + 1]) for i in range(len(keys))]
+    # Vale também para fechar: só fecha se o momento todo em volta (HOLD) pede perto.
+    opened = [max(k[3] for k in keys[max(0, i - hold): i + hold + 1]) for i in range(len(keys))]
     keys = [(t, x, y, max(shown, wide)) for (t, x, y, shown), wide in zip(keys, opened)]
     # Média com os vizinhos: a câmera chega ao novo ponto aos poucos, sem tranco.
     # Com marcas densas, a média olha 0,5 s para a frente também: a câmera chega junto com o golpe, não depois.

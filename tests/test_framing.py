@@ -16,7 +16,7 @@ def test_segue_jogador_e_alvo_sem_tremer():
     moved = shaky[:3] + [{"t": t * 1.5, "jogador": box(0.70, 0.6), "alvo": box(0.80, 0.5, 0.15, 0.3)} for t in range(3, 6)]
     keys = framing.path(moved, 0.42)
     assert keys[0][1] < 0.5 and keys[-1][1] > 0.7
-    assert all(abs(k[3] - framing.BASE_MIN) < 1e-3 for k in keys)  # cabem: o recorte de sempre, sem zoom
+    assert all(k[3] <= framing.BASE_MIN + 1e-3 for k in keys)  # cabem: nunca mais aberto que o recorte de sempre
 
 
 def test_golpe_largo_abre_a_camera_antes_e_fecha_depois():
@@ -114,12 +114,65 @@ def test_rastreio_segue_entre_as_fotos_da_ia():
     lost = [m for m in long if m.get("incerto")]
     assert lost and all(not m["jogador"] for m in lost)
     keys = framing.path(long, 0.42)
-    assert max(k[3] for k in keys) == framing.OPEN_MAX and min(k[3] for k in keys) < 0.6  # abre no buraco, fecha fora dele
+    assert max(k[3] for k in keys) == framing.LOST_OPEN and min(k[3] for k in keys) < 0.5  # abre no buraco, fecha fora dele
 
 
-def test_parado_e_perto_nao_aproxima():
-    """Sem zoom além do recorte de sempre (pedido do canal): parado e perto fica igual."""
+def test_parado_e_perto_aproxima():
+    """27/12/2026: o zoom estava travado em 1.0. Jogador e inimigo juntos e parados: a câmera chega perto."""
     still = [{"t": t * 0.1, "jogador": box(0.48, 0.6, 0.04, 0.12), "alvo": box(0.53, 0.6, 0.04, 0.12)} for t in range(30)]
     keys = framing.path(still, 0.42)
-    assert min(k[3] for k in keys) >= framing.BASE_MIN - 1e-3
+    assert max(k[3] for k in keys) < 0.33  # enche a tela
     assert len(keys) <= 8  # um ponto a cada 0,5 s para o FFmpeg
+
+
+def test_correndo_nao_aproxima():
+    run = [{"t": t * 0.1, "jogador": box(0.2 + 0.015 * t, 0.6, 0.04, 0.12), "alvo": None} for t in range(40)]
+    assert min(k[3] for k in framing.path(run, 0.42)) >= framing.BASE_MIN - 1e-3
+
+
+def test_pose_chega_perto_do_personagem_e_volta():
+    """Provocação: fecha no personagem, mesmo com boss enorme atrás, e abre de novo quando a luta volta."""
+    huge = {"x": 0.35, "y": 0.0, "w": 0.6, "h": 0.9}
+    marks = [{"t": t * 0.1, "jogador": box(0.45 + 0.004 * (t % 9), 0.6, 0.07, 0.3), "alvo": huge,
+              **({"pose": True} if 30 <= t < 60 else {})} for t in range(90)]
+    keys = framing.path(marks, 0.42)
+    close = [k for k in keys if 4.0 <= k[0] <= 5.0]
+    assert close and all(k[3] <= 0.32 for k in close)
+    for _, x, _, shown in close:  # o jogador inteiro no quadro
+        assert x - shown / 2 <= 0.415 and x + shown / 2 >= 0.52
+    assert keys[0][3] > 0.6 and keys[-1][3] > 0.6
+
+
+def test_pose_com_rastreio_perdido_continua_perto():
+    """No fim do Urizen a câmera abria no meio da pose porque o rastreio perdia o Vergil."""
+    marks = [{"t": t * 0.1, "jogador": None if 12 <= t < 30 else box(0.45, 0.6, 0.07, 0.3), "alvo": None, "pose": True,
+              **({"incerto": True} if 12 <= t < 30 else {})} for t in range(45)]
+    assert max(k[3] for k in framing.path(marks, 0.42)) <= 0.32
+
+
+def test_pose_nao_abre_e_fecha_quando_o_boss_muda_de_tamanho():
+    """Cerberus caindo: a caixa do boss encolhia e a câmera abria e fechava no meio da pose."""
+    marks = [{"t": t * 0.1, "jogador": box(0.45, 0.7, 0.06, 0.3), "pose": True,
+              "alvo": {"x": 0.3, "y": 0.1, "w": 0.3 if 15 <= t < 30 else 0.6, "h": 0.7}} for t in range(45)]
+    widths = [k[3] for k in framing.path(marks, 0.42)]
+    assert max(widths) - min(widths) < 0.03
+
+
+def test_pose_de_um_instante_nao_fecha():
+    """Zoom que entra e sai toda hora cansa: pose de meio segundo não mexe na câmera."""
+    marks = [{"t": t * 0.1, "jogador": box(0.3 + 0.01 * t, 0.6, 0.07, 0.3), "alvo": None,
+              **({"pose": True} if 20 <= t < 25 else {})} for t in range(45)]
+    assert min(k[3] for k in framing.path(marks, 0.42)) >= framing.BASE_MIN - 1e-3
+
+
+def test_pose_com_inimigo_que_cabe_mostra_os_dois():
+    x, _, shown = framing._target({"jogador": box(0.45, 0.6), "alvo": box(0.6, 0.5, 0.1, 0.4), "pose": True}, 0.45)
+    assert shown <= 0.45 and x - shown / 2 <= 0.42 and x + shown / 2 >= 0.65
+
+
+def test_rastreio_leva_a_pose_para_os_quadros_vizinhos():
+    from highlights.export import track
+    at = lambda i: {"x": (40 + 2 * i) / 320, "y": 80 / 180, "w": 16 / 320, "h": 24 / 180}
+    dense = track.propagate(_moving(), [{"t": 0.0, "jogador": at(0), "alvo": None},
+                                        {"t": 5.0, "jogador": at(50), "alvo": None, "pose": True}])
+    assert not dense[10].get("pose") and dense[45].get("pose")

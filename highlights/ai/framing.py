@@ -24,6 +24,8 @@ Em cada foto, marque com uma caixa:
 - "alvo": o inimigo ou boss com quem ele está lutando naquele momento (o mais perto ou o que ele ataca). Se houver vários,
   só o principal.
 Em vídeo que não é de luta, "alvo" é o que mais chama atenção junto do jogador.
+- "pose": true só quando vale a pena ver o personagem de perto: o jogador provocando, fazendo pose, parado encarando o
+  inimigo, guardando a espada depois do golpe final, ou o boss se apresentando. Lutando, correndo ou desviando: false.
 Caixas em frações da foto (0 a 1): x e y do canto superior esquerdo, w e h. Use a grade para acertar. Caixa justa no corpo,
 sem a barra de vida nem o texto da tela. Se não aparecer (cutscene sem o jogador, menu, tela preta, borrão), w = 0.
 Responda todas as fotos de todas as folhas.
@@ -36,14 +38,15 @@ SCHEMA: dict = {
     "properties": {"trechos": {"type": "array", "items": {
         "type": "object",
         "properties": {"trecho": {"type": "integer"}, "fotos": {"type": "array", "items": {
-            "type": "object", "properties": {"t": {"type": "number"}, "jogador": _BOX, "alvo": _BOX},
-            "required": ["t", "jogador", "alvo"], "additionalProperties": False}}},
+            "type": "object", "properties": {"t": {"type": "number"}, "jogador": _BOX, "alvo": _BOX,
+                                              "pose": {"type": "boolean"}},
+            "required": ["t", "jogador", "alvo", "pose"], "additionalProperties": False}}},
         "required": ["trecho", "fotos"], "additionalProperties": False}}},
     "required": ["trechos"],
     "additionalProperties": False,
 }
 JSON_HINT = ('Responda só com JSON: {"trechos": [{"trecho": 1, "fotos": [{"t": 0.3, "jogador": {"x": 0.45, "y": 0.4, '
-             '"w": 0.08, "h": 0.3}, "alvo": {"x": 0.55, "y": 0.3, "w": 0.2, "h": 0.4}}]}]}')
+             '"w": 0.08, "h": 0.3}, "alvo": {"x": 0.55, "y": 0.3, "w": 0.2, "h": 0.4}, "pose": false}]}]}')
 
 
 def key(start: float, end: float) -> str:
@@ -124,7 +127,8 @@ def mark(video: str | Path, cuts: list[tuple[float, float]], folder: Path) -> tu
             except (KeyError, TypeError, ValueError):
                 continue
             if 0 <= moment <= end - start:
-                marks.append({"t": moment, "jogador": _box(photo.get("jogador")), "alvo": _box(photo.get("alvo"))})
+                marks.append({"t": moment, "jogador": _box(photo.get("jogador")), "alvo": _box(photo.get("alvo")),
+                              **({"pose": True} if photo.get("pose") is True else {})})
         saved[key(start, end)] = marks
     saved_path.write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
     return {key(s, e): saved.get(key(s, e), []) for s, e in cuts}, usage.text

@@ -36,7 +36,7 @@ Depois do push, atualize a `-main` (rodar `atualizar.bat` com o Pajau fechado, o
 - A gravação original nunca é alterada nem apagada.
 - O que o pedido proíbe (golpe sofrido, morte, cutscene) é medido no PC e cortado à força, não fica só no prompt.
 - Corte nunca começa nem termina no meio de uma frase.
-- **Short:** nunca abre com cutscene; abre com o golpe mais forte e termina na recompensa (golpe final + até 2,5 s); câmera centraliza o jogador, sem punch zoom; fundo sem HUD borrado; sem legenda gravada; fade curto no fim.
+- **Short:** nunca abre com cutscene; abre com o golpe mais forte e termina na recompensa (golpe final + até 2,5 s); câmera centraliza o jogador e chega perto na pose, na provocação e na queda do boss (enche a tela), abrindo na luta larga; sem punch zoom; fundo sem HUD borrado; sem legenda gravada; fade curto no fim.
 - **Jurado:** Short reprovado (`ai/jury.py`) não é publicado sozinho, venham os trechos da IA ou escolhidos à mão. Só a pessoa, no botão da tela Pronto, passa por cima; não use `by_hand=True` para desviar dele.
 - **Capa de Short:** cena numa faixa larga com o texto acima, longe do título que o YouTube escreve embaixo; texto legível (`readable()` em `covers.py`) e a cor do destaque não repete a das 2 últimas capas do jogo (paleta em `cover_styles.py`; capa de live mantém a cor da série).
 - Modo Estilo: sem dano, sem cutscene, sem texto.

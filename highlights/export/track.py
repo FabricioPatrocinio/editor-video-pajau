@@ -116,6 +116,8 @@ def propagate(video_frames: np.ndarray, marks: list[dict]) -> list[dict]:
     for frame in range(count):
         player, target = dense[0].get(frame), dense[1].get(frame)
         mark = {"t": round(frame / FPS, 2), "jogador": player[0] if player else None, "alvo": target[0] if target else None}
+        if min(keys, key=lambda k: abs(k[0] - frame))[1].get("pose"):  # vale a foto mais perto
+            mark["pose"] = True
         # Perdeu entre fotos em que a IA viu o jogador: incerto. Longe delas (cutscene, menu), é só ausência.
         if not player and any(abs(frame - index) <= 3 * FPS for index in seen):
             mark["incerto"] = True
@@ -128,6 +130,8 @@ def inside(marks: list[dict], keys: list[tuple[float, float, float, float]]) -> 
     checked = ok = 0
     for mark in marks:
         boxes = [b for b in (mark.get("jogador"), mark.get("alvo")) if b]
+        if mark.get("pose"):  # de perto, o boss enorme sai do quadro de propósito: vale o jogador
+            boxes = boxes[:1]
         if not boxes:
             continue
         before = [k for k in keys if k[0] <= mark["t"]] or keys[:1]
