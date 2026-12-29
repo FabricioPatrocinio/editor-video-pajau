@@ -882,12 +882,11 @@ def export_cut(folder: Path, report) -> None:
     asked = logic.asked_info(folder)
     make_publication_covers(folder, review.get("publication") or {}, items, aspect, notes,
                             get_channel(asked.get("canal", ""))["sobre"], str(asked.get("jogo") or ""), textless=bool(review.get("estilo")))
-    if aspect == "9:16":  # o jurado assiste ao Short pronto, com o 1º título, e o parecer aparece na tela Pronto
-        from ..ai import jury
-        report(0.95, "O jurado está assistindo ao Short pronto…")
-        titles = publication_parts(review.get("publication") or {}, items, aspect)["titles"]
-        said = jury.note(jury.verdict_for(folder, path, (titles or [""])[0]))
-        notes += [said] * bool(said)
+    from ..ai import jury  # o jurado assiste ao vídeo pronto, com o 1º título, e o parecer aparece na tela Pronto
+    report(0.95, "O jurado está assistindo ao vídeo pronto…")
+    titles = publication_parts(review.get("publication") or {}, items, aspect)["titles"]
+    said = jury.note(jury.verdict_for(folder, path, (titles or [""])[0]))
+    notes += [said] * bool(said)
     report(0.98, "Finalizando…")
     try:  # #65: com que versão e opções este vídeo saiu, para o Aprendizado separar o efeito de cada mudança
         from .. import ficha
@@ -1336,11 +1335,11 @@ def _link_status(folder: Path, everyone: list[dict] | None = None) -> dict | Non
 
 def _publish_alone(folder: Path, report, batch: list[Path] = ()) -> None:
     """Depois de gerar. Se falhar, o vídeo continua pronto e a tela diz o motivo. Short vai também para o TikTok.
-    Short que o jurado reprovou não sai sozinho para lugar nenhum."""
+    Vídeo que o jurado reprovou não sai sozinho para lugar nenhum."""
     review = load_review(folder)
-    if review.get("aspect") == "9:16" and not youtube.sent(folder):
+    if not youtube.sent(folder):
         from ..ai import jury
-        titles = publication_parts(review.get("publication") or {}, kept_items(review), "9:16")["titles"]
+        titles = publication_parts(review.get("publication") or {}, kept_items(review), review.get("aspect", "16:9"))["titles"]
         try:
             jury.require(folder, youtube.read_result(folder).get("video", ""), (titles or [""])[0])
         except jury.Refused as refused:

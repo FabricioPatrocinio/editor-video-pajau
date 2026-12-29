@@ -7,6 +7,7 @@ A IA só diz uma vez onde a barra fica na tela (locate_bar); a medição é toda
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -223,3 +224,85 @@ def life_bar(video: str | Path, times: list[float], box: dict, spans: list[tuple
         if calm:
             return bars[min(calm, key=lambda i: habits[i][0] * habits[i][1])]
     return bars[0]
+
+
+# ---------------- A luta toda: quanto o jogador apanhou ----------------
+LOOK_BACK = 360.0  # procura o começo da luta até 6 min antes do primeiro trecho
+GONE = 4.0         # barra sumida por esse tempo e de volta cheia = morreu ou começou outra luta
+ENTRY = 15.0       # o trecho pode abrir na entrada do chefe, com a barra ainda escondida
+
+
+def life_total(frames: np.ndarray) -> np.ndarray:
+    """Vida por quadro, em colunas da barra, somando as fileiras da mesma cor (o DMC5 guarda a vida em duas).
+    `frames`: recorte de 6 alturas de barra, com a barra conhecida na 3ª (ver fight_life)."""
+    rgb = frames.astype(np.float32)
+    lit = (rgb.max(axis=3) > 90) & (rgb.max(axis=3) - rgb.min(axis=3) > 45)
+    tone = rgb / np.maximum(rgb.sum(axis=3, keepdims=True), 1)
+    unit = frames.shape[1] // 6
+    own = slice(2 * unit, 3 * unit)
+    start = lit[:, own, 5:30]
+    if not start.any():
+        return np.zeros(len(frames))
+    usual = np.median(tone[:, own, 5:30][start], axis=0)
+    same = lit & (np.abs(tone - usual).sum(axis=3) < 0.2)
+    total = np.zeros(len(frames))
+    for band in (slice(0, 2 * unit - 1), own, slice(3 * unit + 1, 6 * unit)):
+        columns = same[:, band].sum(axis=1) >= 2
+        for index, row in enumerate(columns):
+            if row[5:30].mean() < 0.6:  # a fileira começa sempre na mesma ponta; solto no meio é cenário
+                continue
+            off = np.where(~row[5:])[0] + 5
+            ends = [c for c in off if not row[c:c + 8].any()]  # as divisórias da barra têm poucas colunas
+            total[index] += ends[0] if ends else len(row)
+    return total
+
+
+def fight_life(video: str | Path, start: float, end: float, box: dict) -> list[tuple[float, float]]:
+    """(segundo, vida) só nos quadros-chave: dezenas de vezes mais rápido que decodificar tudo, e a perda de vida não
+    precisa do instante exato."""
+    ffmpeg, width, height = shutil.which("ffmpeg") or "ffmpeg", SAMPLE_W, 48
+    start, top = max(0.0, start), max(0.0, box["y"] - 2 * box["h"])
+    wide = min(box["w"] * 1.7, 1 - box["x"])
+    run = subprocess.run([ffmpeg, "-v", "info", "-nostats", "-skip_frame", "nokey", "-ss", f"{start:.2f}", "-t",
+                          f"{end - start:.2f}", "-i", str(video), "-an", "-fps_mode", "passthrough", "-vf",
+                          f"crop=iw*{wide:.4f}:ih*{min(6 * box['h'], 1 - top):.4f}:iw*{box['x']:.4f}:ih*{top:.4f},"
+                          f"showinfo,scale={width}:{height}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True)
+    size = width * height * 3
+    frames = np.frombuffer(run.stdout[: len(run.stdout) // size * size], np.uint8).reshape(-1, height, width, 3)
+    times = [start + float(t) for t in re.findall(rb"pts_time:([\d.]+)", run.stderr)]
+    if not len(frames):
+        return []
+    found: list[tuple[float, float]] = []
+    for moment, life in zip(times, life_total(frames)):  # gravação com quadro-chave demais: 1 leitura por segundo basta
+        if not found or moment - found[-1][0] >= 0.95:
+            found.append((moment, float(life)))
+    return found
+
+
+def beaten(series: list[tuple[float, float]], first: float) -> dict | None:
+    """Da luta que contém o segundo `first`: {"perdida": barras de vida perdidas, "fim": vida no fim, "segundos"}.
+    None se a barra quase não aparece (não dá para afirmar nada)."""
+    top = max((life for _, life in series), default=0.0)
+    if top < 20:
+        return None
+    begin, gone = 0, None
+    for index, (moment, life) in enumerate(series):
+        if life <= 0.02 * top:
+            gone = moment if gone is None else gone
+            continue
+        back = max(v for _, v in series[index:index + 4])  # a barra volta enchendo aos poucos
+        if gone is not None and moment - gone >= GONE and back >= 0.9 * top and moment <= first + ENTRY:
+            begin = index
+        gone = None
+    fight = series[begin:]
+    seen = [(moment, life / top) for moment, life in fight if life > 0.02 * top]
+    if len(seen) < 8 or len(seen) < 0.6 * len(fight):
+        return None
+    now, lost = seen[0][1], 0.0
+    for (_, life), (_, after) in zip(seen[1:], seen[2:] + seen[-1:]):
+        steady = max(life, after)  # um quadro só, coberto por um clarão, não é golpe
+        if now - steady >= 0.025:
+            lost, now = lost + now - steady, steady
+        elif min(life, after) > now:
+            now = min(life, after)
+    return {"perdida": round(lost, 2), "fim": round(seen[-1][1], 2), "segundos": round(seen[-1][0] - seen[0][0])}
